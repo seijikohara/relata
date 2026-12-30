@@ -1,0 +1,160 @@
+//! The SQL editor.
+
+use super::*;
+
+#[gpui_kit::test]
+fn a_dangerous_statement_waits_for_the_user(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql("staging", "DELETE FROM search_terms");
+    desk.press("cmd-enter");
+    assert_eq!(desk.answers(&sql).0, [""; 0]);
+    desk.click("run-anyway");
+    assert_eq!(desk.answers(&sql).0, ["2 rows changed"]);
+}
+
+#[gpui_kit::test]
+fn a_protected_connection_refuses_a_change(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql("production", "SELECT 1; DELETE FROM orders WHERE id = 1");
+    desk.press("shift-cmd-enter");
+    // Not even the first statement runs.
+    assert_eq!(desk.answers(&sql), (Vec::new(), Vec::new()));
+    desk.press("cmd-enter");
+    assert_eq!(desk.answers(&sql).1, [1]);
+}
+
+#[gpui_kit::test]
+fn a_result_has_more_rows_on_the_server(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql("staging", "SELECT * FROM orders; SELECT 1");
+    desk.press("cmd-enter");
+    assert_eq!(desk.answers(&sql).1, [1_000]);
+    desk.click("load-more");
+    assert_eq!(desk.answers(&sql).1, [1_240]);
+}
+
+#[gpui_kit::test]
+fn an_open_transaction_keeps_the_tab(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql(
+        "staging",
+        "BEGIN; DELETE FROM search_terms WHERE hits > 0; SELECT nothing",
+    );
+    desk.press("shift-cmd-enter");
+    let (messages, _) = desk.answers(&sql);
+    assert_eq!(messages[..2], ["Done", "2 rows changed"]);
+    assert!(messages[2].contains("nothing"), "{messages:?}");
+
+    desk.press("cmd-w");
+    desk.press("escape");
+    assert!(desk.cx.update(|cx| desk.shell.read(cx).sql().is_some()));
+    desk.click("roll-back");
+    assert_eq!(
+        desk.answers(&sql).0.last().unwrap(),
+        "The changes are discarded"
+    );
+    desk.press("cmd-w");
+    assert!(desk.cx.update(|cx| desk.shell.read(cx).sql().is_none()));
+}
+
+#[gpui_kit::test]
+fn the_next_start_shows_the_editors_again(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_sql("staging", "SELECT 7");
+    desk.press("cmd-enter");
+    desk.press("cmd-down");
+    desk.write(" + 1");
+    let settings = Store::in_folder(&desk.folder.path().join("settings"));
+    let (store, secrets) = (settings.clone(), desk.secrets.clone());
+    let shell = desk.act(|window, cx| cx.new(|cx| Shell::new(store, secrets, window, cx)));
+    let text = desk.cx.update(|cx| {
+        let sql = shell.read(cx).sql().unwrap().read(cx);
+        assert_eq!(sql.connection().unwrap(), "staging");
+        sql.editor().read(cx).value()
+    });
+    assert_eq!(text, "SELECT 7 + 1");
+    let (history, _) = relata::model::History::load(settings);
+    assert_eq!(history.runs()[0].sql, "SELECT 7");
+}
+
+#[gpui_kit::test]
+fn the_editor_suggests_the_tables(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql("staging", "SELECT * FROM ");
+    desk.press("cmd-down");
+    for key in ["o", "r", "d", "e", "r", "_"] {
+        desk.press(key);
+    }
+    desk.press("enter");
+    let text = desk.cx.update(|cx| sql.read(cx).editor().read(cx).value());
+    assert_eq!(text, "SELECT * FROM order_items");
+}
+
+#[gpui_kit::test]
+fn the_history_stays_until_the_user_confirms(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_sql("staging", "SELECT 7");
+    desk.press("cmd-enter");
+    let settings = Store::in_folder(&desk.folder.path().join("settings"));
+    let runs = || {
+        relata::model::History::load(settings.clone())
+            .0
+            .runs()
+            .len()
+    };
+    desk.press("cmd-,");
+    desk.click("clear-history");
+    desk.press("enter");
+    assert_eq!(runs(), 1);
+    desk.click("clear-history");
+    desk.click("perform");
+    assert_eq!(runs(), 0);
+}
+
+#[gpui_kit::test]
+fn the_history_contains_no_password_of_a_statement(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let statement = "ALTER ROLE leo WITH PASSWORD 'se@cret' VALID UNTIL '2027-01-01'";
+    desk.open_sql("staging", statement);
+    desk.press("cmd-enter");
+    let settings = Store::in_folder(&desk.folder.path().join("settings"));
+    let (history, _) = relata::model::History::load(settings);
+    assert_eq!(
+        history.runs()[0].sql,
+        "ALTER ROLE leo WITH PASSWORD <hidden> VALID UNTIL '2027-01-01'"
+    );
+}
+
+#[gpui_kit::test]
+fn the_format_command_follows_the_setting_for_keywords(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql("staging", "select  1 as One");
+    let mut format = |uppercase_keywords| {
+        desk.cx.update(|cx| {
+            Settings::update(cx, |values| values.uppercase_keywords = uppercase_keywords);
+        });
+        desk.press("shift-cmd-f");
+        let text = desk.cx.update(|cx| sql.read(cx).editor().read(cx).value());
+        text.trim_end().to_owned()
+    };
+    assert_eq!(format(false), "select 1 as One");
+    assert_eq!(format(true), "SELECT 1 AS One");
+    // Without the setting, the command keeps the case of the text.
+    assert_eq!(format(false), "SELECT 1 AS One");
+}
+
+#[gpui_kit::test]
+fn the_keys_stop_a_statement_in_the_editor(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql(
+        "staging",
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 5000000) \
+         SELECT COUNT(*) FROM n",
+    );
+    desk.act(|window, cx| {
+        window.press("cmd-enter", cx);
+        window.press("cmd-.", cx);
+    });
+    let (messages, rows) = desk.answers(&sql);
+    assert_eq!(rows, [0; 0], "{messages:?}");
+}

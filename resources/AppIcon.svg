@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- A row of a table refers to a row of another table. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#5B3A78"/>
+  <path d="M452 443H512C560 443 520 603 572 603H600" fill="none" stroke="#FFB38A" stroke-width="28" stroke-linecap="round"/>
+  <rect x="186" y="258" width="280" height="370" rx="26" fill="#FBF7FF"/>
+  <path d="M186 332V284A26 26 0 0 1 212 258H440A26 26 0 0 1 466 284V332Z" fill="#C9A8E6"/>
+  <rect x="216" y="357" width="220" height="24" rx="12" fill="#D9CCE6"/>
+  <rect x="216" y="431" width="145" height="24" rx="12" fill="#E8743B"/>
+  <rect x="216" y="505" width="220" height="24" rx="12" fill="#D9CCE6"/>
+  <rect x="216" y="579" width="220" height="24" rx="12" fill="#D9CCE6"/>
+  <rect x="586" y="418" width="252" height="370" rx="26" fill="#FBF7FF"/>
+  <path d="M586 492V444A26 26 0 0 1 612 418H812A26 26 0 0 1 838 444V492Z" fill="#C9A8E6"/>
+  <rect x="616" y="517" width="192" height="24" rx="12" fill="#D9CCE6"/>
+  <rect x="616" y="591" width="127" height="24" rx="12" fill="#E8743B"/>
+  <rect x="616" y="665" width="192" height="24" rx="12" fill="#D9CCE6"/>
+  <rect x="616" y="739" width="192" height="24" rx="12" fill="#D9CCE6"/>
+</svg>
