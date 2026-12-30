@@ -1,0 +1,32 @@
+[package]
+name = "relata"
+description = "A database client for Macs with Apple silicon that shows every change before it runs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+env_logger.workspace = true
+futures-channel.workspace = true
+futures-util.workspace = true
+gpui-kit.workspace = true
+jiff.workspace = true
+log.workspace = true
+lsp-types.workspace = true
+relata_core.workspace = true
+relata_macos.workspace = true
+relata_sql.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+image.workspace = true

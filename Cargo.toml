@@ -1,0 +1,87 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+repository = "https://github.com/seijikohara/relata"
+publish = false
+
+[workspace.dependencies]
+relata_core = { path = "crates/relata_core" }
+relata_macos = { path = "crates/relata_macos" }
+relata_sql = { path = "crates/relata_sql" }
+
+# The library contains GPUI, so the app always has a matching version of both.
+gpui-kit = { version = "1.2.0", features = ["syntect"] }
+
+anyhow = "1"
+bytes = "1"
+encoding_rs = "0.8"
+env_logger = "0.11"
+fallible-iterator = "0.2"
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+jiff = "1"
+log = "0.4"
+# The editor of gpui-kit uses the types of this version.
+lsp-types = "0.97"
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "rustls-tls", "tls12", "aws-lc-rs"] }
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+postgres-protocol = "0.6"
+raw-window-handle = "0.6"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "column_decltype", "hooks"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
+secrecy = "0.10"
+security-framework = "3"
+serde = { version = "1", features = ["derive"] }
+# A JSON value of a database can have more digits than a floating-point number.
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+socket2 = "0.6"
+tempfile = "3"
+thiserror = "2"
+tiberius = { version = "0.13", default-features = false, features = ["rustls", "tds73"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+
+# The certificates of Mozilla have the license CDLA-Permissive-2.0. Relata reads
+# the certificates of macOS instead, so the replacement contains none.
+[patch.crates-io]
+webpki-roots = { path = "crates/webpki_roots" }
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+borrow_as_ptr = "warn"
+dbg_macro = "warn"
+missing_errors_doc = "warn"
+ptr_as_ptr = "warn"
+ptr_cast_constness = "warn"
+ref_as_ptr = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+
+# The debug information of the dependencies uses several gigabytes. Line tables are
+# sufficient for a backtrace.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+panic = "abort"
