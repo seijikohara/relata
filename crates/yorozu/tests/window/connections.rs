@@ -1,0 +1,162 @@
+//! The settings of the connections, and the work that ends with a connection.
+
+use gpui_kit::{ClipboardItem, component::WindowExt as _};
+use yorozu::model::{ConnectionId, State};
+
+use super::*;
+
+impl Desk<'_> {
+    /// Returns the connection with the staging database.
+    fn staging(&mut self) -> ConnectionId {
+        ConnectionId::from("staging".to_owned())
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.cx.update(|cx| {
+            let connections = self.shell.read(cx).connections().read(cx);
+            let entry = connections.entry("staging");
+            entry.is_some_and(|entry| matches!(entry.state, State::Open(_)))
+        })
+    }
+
+    fn is_known(&mut self) -> bool {
+        self.cx.update(|cx| {
+            let connections = self.shell.read(cx).connections().read(cx);
+            connections.entry("staging").is_some()
+        })
+    }
+
+    /// Copies the text of the field with the focus.
+    fn copied_text(&mut self) -> Option<String> {
+        self.act(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("nothing".to_owned())));
+        self.press("cmd-a");
+        self.press("cmd-c");
+        self.act(|_, cx| cx.read_from_clipboard())
+            .and_then(|item| item.text())
+            .filter(|text| text != "nothing")
+    }
+
+    pub(super) fn has_dialog(&mut self) -> bool {
+        self.act(|window, cx| window.has_active_dialog(cx))
+    }
+
+    /// Opens a table, and changes one of its values.
+    fn start_work(&mut self) {
+        self.open("staging", "customers");
+        self.edit(6, 3, "Osaka");
+        assert!(self.unfinished_work().is_some());
+    }
+}
+
+#[gpui_kit::test]
+fn other_settings_do_not_discard_the_changes_without_a_question(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.start_work();
+    let id = desk.staging();
+    desk.shell(|shell, window, cx| shell.edit_connection(&id, window, cx));
+    desk.click("protected");
+    desk.click("perform");
+    assert!(desk.is_open(), "the connection closed without a question");
+    assert!(desk.unfinished_work().is_some());
+
+    // The question gives the focus to "Cancel", which returns to the settings.
+    desk.press("enter");
+    assert!(desk.has_dialog());
+    assert!(desk.is_open());
+    desk.click("perform");
+    desk.press("tab");
+    desk.press("enter");
+    assert!(!desk.has_dialog());
+    assert!(!desk.is_open());
+    assert!(desk.cx.update(|cx| desk.shell.read(cx).table().is_none()));
+}
+
+#[gpui_kit::test]
+fn a_new_name_keeps_the_changes_and_asks_nothing(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.start_work();
+    let id = desk.staging();
+    desk.shell(|shell, window, cx| shell.edit_connection(&id, window, cx));
+    desk.click(("color", 5usize));
+    desk.click("perform");
+    assert!(!desk.has_dialog());
+    assert!(desk.is_open());
+    assert!(desk.unfinished_work().is_some());
+}
+
+#[gpui_kit::test]
+fn the_deletion_of_a_connection_asks_first(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.start_work();
+    let id = desk.staging();
+    desk.shell(|shell, window, cx| shell.delete_connection(&id, window, cx));
+    desk.click("cancel");
+    assert!(desk.is_open());
+    desk.shell(|shell, window, cx| shell.delete_connection(&id, window, cx));
+    desk.click("perform");
+    assert!(!desk.is_known());
+}
+
+#[gpui_kit::test]
+fn the_end_of_a_connection_asks_first(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.start_work();
+    let id = desk.staging();
+    desk.shell(|shell, window, cx| shell.disconnect(&id, window, cx));
+    assert!(desk.is_open());
+    desk.click("perform");
+    assert!(!desk.is_open());
+}
+
+#[gpui_kit::test]
+fn the_settings_are_saved_although_the_user_presses_escape(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.press("cmd-n");
+    desk.write("mysql://leo:se%40cret@db.example.com:3307/shop");
+    // The Keychain answers after both steps.
+    desk.act(|window, cx| {
+        window.click("perform", cx);
+        window.press("escape", cx);
+        assert!(window.has_active_dialog(cx));
+    });
+    assert!(!desk.has_dialog());
+    let saved = desk.cx.update(|cx| {
+        let connections = desk.shell.read(cx).connections().read(cx);
+        connections.entries().last().unwrap().saved.clone()
+    });
+    assert_eq!(saved.name, "shop on db.example.com");
+    let password = desk.secrets.read(&saved.id).unwrap();
+    assert_eq!(password.as_deref(), Some("se@cret"));
+}
+
+#[gpui_kit::test]
+fn the_field_for_a_url_does_not_keep_the_password(cx: &mut TestAppContext) {
+    let url = "mysql://leo:cat@db.example.com/shop";
+    let mut desk = Desk::new(cx);
+    // Only the front window reports that a field lost the focus.
+    desk.act(|window, _| window.activate_window());
+    desk.press("cmd-n");
+    desk.act(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned())));
+    desk.press("cmd-v");
+    assert_eq!(desk.copied_text(), None);
+    desk.press("escape");
+
+    // The user can also type the text. The field keeps it until the user leaves
+    // the field.
+    desk.press("cmd-n");
+    for character in url.chars() {
+        desk.write(&character.to_string());
+    }
+    assert_eq!(desk.copied_text().as_deref(), Some(url));
+    desk.press("tab");
+    desk.press("shift-tab");
+    assert_eq!(desk.copied_text(), None);
+    desk.press("enter");
+    let saved = desk.cx.update(|cx| {
+        let connections = desk.shell.read(cx).connections().read(cx);
+        connections.entries().last().unwrap().saved.clone()
+    });
+    assert_eq!(saved.name, "shop on db.example.com");
+    let password = desk.secrets.read(&saved.id).unwrap();
+    assert_eq!(password.as_deref(), Some("cat"));
+}

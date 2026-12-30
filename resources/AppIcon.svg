@@ -1,17 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- A row of a table refers to a row of another table. -->
+  <!-- A chest with many drawers. Each drawer holds another kind of thing. -->
   <rect x="100" y="100" width="824" height="824" rx="186" fill="#5B3A78"/>
-  <path d="M452 443H512C560 443 520 603 572 603H600" fill="none" stroke="#FFB38A" stroke-width="28" stroke-linecap="round"/>
-  <rect x="186" y="258" width="280" height="370" rx="26" fill="#FBF7FF"/>
-  <path d="M186 332V284A26 26 0 0 1 212 258H440A26 26 0 0 1 466 284V332Z" fill="#C9A8E6"/>
-  <rect x="216" y="357" width="220" height="24" rx="12" fill="#D9CCE6"/>
-  <rect x="216" y="431" width="145" height="24" rx="12" fill="#E8743B"/>
-  <rect x="216" y="505" width="220" height="24" rx="12" fill="#D9CCE6"/>
-  <rect x="216" y="579" width="220" height="24" rx="12" fill="#D9CCE6"/>
-  <rect x="586" y="418" width="252" height="370" rx="26" fill="#FBF7FF"/>
-  <path d="M586 492V444A26 26 0 0 1 612 418H812A26 26 0 0 1 838 444V492Z" fill="#C9A8E6"/>
-  <rect x="616" y="517" width="192" height="24" rx="12" fill="#D9CCE6"/>
-  <rect x="616" y="591" width="127" height="24" rx="12" fill="#E8743B"/>
-  <rect x="616" y="665" width="192" height="24" rx="12" fill="#D9CCE6"/>
-  <rect x="616" y="739" width="192" height="24" rx="12" fill="#D9CCE6"/>
+  <rect x="196" y="204" width="632" height="616" rx="44" fill="#3F2558"/>
+  <g fill="#C9A8E6">
+    <rect x="224" y="232" width="176" height="170" rx="18"/>
+    <rect x="424" y="232" width="176" height="170" rx="18"/>
+    <rect x="624" y="232" width="176" height="170" rx="18"/>
+    <rect x="224" y="427" width="176" height="170" rx="18"/>
+    <rect x="424" y="427" width="176" height="170" rx="18"/>
+    <rect x="224" y="622" width="176" height="170" rx="18"/>
+    <rect x="424" y="622" width="176" height="170" rx="18"/>
+    <rect x="624" y="622" width="176" height="170" rx="18"/>
+  </g>
+  <g fill="none" stroke="#5B3A78" stroke-width="16">
+    <path d="M282 317H342M482 317H542M682 317H742M282 512H342M482 512H542M282 707H342M482 707H542M682 707H742" stroke-linecap="round"/>
+  </g>
+  <!-- The open drawer with its content. -->
+  <path d="M624 445A18 18 0 0 1 642 427H782A18 18 0 0 1 800 445V520H624Z" fill="#2A1640"/>
+  <path d="M646 452A10 10 0 0 1 656 442H716A10 10 0 0 1 726 452V520H646Z" fill="#FBF7FF"/>
+  <path d="M702 474A10 10 0 0 1 712 464H768A10 10 0 0 1 778 474V520H702Z" fill="#FFD9C2"/>
+  <rect x="600" y="500" width="224" height="182" rx="22" fill="#E8743B"/>
+  <path d="M676 591H748" stroke="#FBF7FF" stroke-width="18" stroke-linecap="round"/>
 </svg>

@@ -1,0 +1,36 @@
+[package]
+name = "yorozu_core"
+description = "Connects to databases, reads their structure, and runs statements"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+encoding_rs.workspace = true
+fallible-iterator.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+log.workspace = true
+mysql_async.workspace = true
+postgres-protocol.workspace = true
+yorozu_sql.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tiberius.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true

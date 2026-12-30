@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ARCHIVE: Relata-nightly-arm64.zip
+  ARCHIVE: Yorozu-nightly-arm64.zip
 
 jobs:
   version:

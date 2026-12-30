@@ -7,13 +7,13 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.101"
 license = "MIT"
-repository = "https://github.com/seijikohara/relata"
+repository = "https://github.com/seijikohara/yorozu"
 publish = false
 
 [workspace.dependencies]
-relata_core = { path = "crates/relata_core" }
-relata_macos = { path = "crates/relata_macos" }
-relata_sql = { path = "crates/relata_sql" }
+yorozu_core = { path = "crates/yorozu_core" }
+yorozu_macos = { path = "crates/yorozu_macos" }
+yorozu_sql = { path = "crates/yorozu_sql" }
 
 # The library contains GPUI, so the app always has a matching version of both.
 gpui-kit = { version = "1.2.0", features = ["syntect"] }
@@ -52,7 +52,7 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 
-# The certificates of Mozilla have the license CDLA-Permissive-2.0. Relata reads
+# The certificates of Mozilla have the license CDLA-Permissive-2.0. Yorozu reads
 # the certificates of macOS instead, so the replacement contains none.
 [patch.crates-io]
 webpki-roots = { path = "crates/webpki_roots" }
