@@ -10,9 +10,6 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tempfile::NamedTempFile;
 
-/// The folder in Application Support.
-const FOLDER: &str = "Yorozu";
-
 /// Reads and writes the files of the app.
 #[derive(Clone, Debug)]
 pub struct Store {
@@ -32,11 +29,11 @@ pub struct Loaded<T> {
 }
 
 impl Store {
-    /// Uses the folder of the user.
-    pub fn standard() -> Self {
+    /// Uses the folder of an app in Application Support.
+    pub fn of_app(name: &str) -> Self {
         Self {
             folder: std::env::home_dir()
-                .map(|home| home.join("Library/Application Support").join(FOLDER)),
+                .map(|home| home.join("Library/Application Support").join(name)),
         }
     }
 
@@ -50,6 +47,33 @@ impl Store {
     /// Saves nothing.
     pub fn temporary() -> Self {
         Self { folder: None }
+    }
+
+    /// Copies all files of an earlier app, unless this store already has a folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a file is not readable, or if the disk is full. This
+    /// store then has no folder.
+    pub fn take_over(&self, earlier: &Self) -> io::Result<()> {
+        let (Some(folder), Some(earlier)) = (&self.folder, &earlier.folder) else {
+            return Ok(());
+        };
+        if folder.exists() || !earlier.is_dir() {
+            return Ok(());
+        }
+        let parent = folder.parent().unwrap_or(folder);
+        let copy = tempfile::Builder::new()
+            .prefix(".yorozu-")
+            .tempdir_in(parent)?;
+        for entry in std::fs::read_dir(earlier)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                std::fs::copy(entry.path(), copy.path().join(entry.file_name()))?;
+            }
+        }
+        // The rename is the last step, so an incomplete copy never counts.
+        std::fs::rename(copy.path(), folder)
     }
 
     /// Reads a file. A missing file has the default content. A damaged file
@@ -189,6 +213,47 @@ mod tests {
         let loaded = store.read::<Vec<u8>>("a.json");
         assert_eq!(loaded.content, [1, 2]);
         assert_eq!(loaded.problem, None);
+    }
+
+    #[test]
+    fn a_new_store_takes_over_the_files_of_an_earlier_app() {
+        let folder = tempfile::tempdir().unwrap();
+        let earlier = Store::in_folder(&folder.path().join("Earlier"));
+        let store = Store::in_folder(&folder.path().join("New"));
+        store.take_over(&earlier).unwrap();
+        assert!(!folder.path().join("New").exists());
+
+        earlier.write("a.json", &[1]).unwrap();
+        store.take_over(&earlier).unwrap();
+        assert_eq!(store.read::<Vec<u8>>("a.json").content, [1]);
+        assert_eq!(earlier.read::<Vec<u8>>("a.json").content, [1]);
+        let names = std::fs::read_dir(folder.path()).unwrap().count();
+        assert_eq!(names, 2, "no temporary folder stays");
+    }
+
+    #[test]
+    fn a_store_with_a_folder_takes_over_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let earlier = Store::in_folder(&folder.path().join("Earlier"));
+        let store = Store::in_folder(&folder.path().join("New"));
+        earlier.write("a.json", &[1]).unwrap();
+        store.write("a.json", &[2]).unwrap();
+        store.take_over(&earlier).unwrap();
+        assert_eq!(store.read::<Vec<u8>>("a.json").content, [2]);
+    }
+
+    #[test]
+    fn an_incomplete_copy_leaves_no_folder() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = tempfile::tempdir().unwrap();
+        let earlier = Store::in_folder(&folder.path().join("Earlier"));
+        let store = Store::in_folder(&folder.path().join("New"));
+        earlier.write("a.json", &[1]).unwrap();
+        let file = folder.path().join("Earlier/a.json");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(store.take_over(&earlier).is_err());
+        assert!(!folder.path().join("New").exists());
     }
 
     #[test]

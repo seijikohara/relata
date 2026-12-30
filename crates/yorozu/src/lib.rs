@@ -27,9 +27,23 @@ use gpui_kit::{
 use yorozu_macos::WindowFrame;
 
 use crate::{
-    assets::Assets, quit::QuitQuestion, secrets::Keychain, settings::Settings, store::Store,
-    ui::Shell,
+    assets::Assets,
+    quit::QuitQuestion,
+    secrets::{Keychain, WithEarlier},
+    settings::Settings,
+    store::Store,
+    ui::{Shell, notices},
 };
+
+/// The folder in Application Support.
+const FOLDER: &str = "Yorozu";
+/// The name of the passwords in the Keychain.
+const KEYCHAIN_SERVICE: &str = "io.github.seijikohara.yorozu";
+/// The name of the app in its first release. The app takes over the data of the
+/// first release, and leaves the old copy unchanged.
+const EARLIER_FOLDER: &str = "Relata";
+/// The identifier of the first release, and the name of its passwords.
+const EARLIER_IDENTIFIER: &str = "io.github.seijikohara.relata";
 
 const WINDOW_SIZE: Size<Pixels> = size(px(1_280.), px(800.));
 const MIN_WINDOW_SIZE: Size<Pixels> = size(px(960.), px(600.));
@@ -63,10 +77,30 @@ pub fn run() {
     app.run(move |cx| {
         gpui_kit::init(cx);
         theme::init(cx);
+        yorozu_macos::copy_missing_texts(EARLIER_IDENTIFIER, &[settings::KEY, WindowFrame::KEY]);
         Settings::load(cx);
         actions::init(cx);
+        let store = Store::of_app(FOLDER);
+        let earlier = Store::of_app(EARLIER_FOLDER);
+        let result = store.take_over(&earlier);
+        let secrets = Arc::new(WithEarlier {
+            current: Keychain {
+                service: KEYCHAIN_SERVICE,
+            },
+            earlier: Keychain {
+                service: EARLIER_IDENTIFIER,
+            },
+        });
         let window = gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-            cx.new(|cx| Shell::new(Store::standard(), Arc::new(Keychain), window, cx))
+            if let Err(error) = result {
+                notices::show_error(
+                    "Yorozu cannot copy the connections of Relata",
+                    format!("{error}. Quit Yorozu, and copy the files of the folder {EARLIER_FOLDER} to the folder {FOLDER}. Both folders are in ~/Library/Application Support."),
+                    window,
+                    cx,
+                );
+            }
+            cx.new(|cx| Shell::new(store, secrets, window, cx))
         });
         cx.spawn(async move |cx| {
             let (window, shell) = window.await?;

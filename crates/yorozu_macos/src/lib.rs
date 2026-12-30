@@ -10,7 +10,7 @@ mod keychain;
 mod termination;
 mod window_frame;
 
-pub use defaults::{read_text, write_text};
+pub use defaults::{copy_missing_texts, read_text, write_text};
 pub use files::file_from_url;
 pub use instance::show_earlier_instance;
 pub use keychain::{delete_password, read_password, write_password};

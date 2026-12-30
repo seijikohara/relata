@@ -75,6 +75,20 @@ You can install only one of the two casks.
 
 To update the app, repeat these steps. Yorozu does not update itself.
 
+### Change from Relata
+
+Relata is the earlier name of Yorozu.
+
+1. Install Yorozu:
+   - **With Homebrew:** Run `brew update`, and then `brew upgrade --cask yorozu`. Homebrew replaces the cask `relata`.
+   - **Without Homebrew:** Download Yorozu, and move **Relata** to the Trash.
+2. [Approve the app](#approve-the-app).
+
+Yorozu takes over the data of Relata:
+
+- **Connections, history, and settings:** Yorozu copies them at its first start. The old files stay in `~/Library/Application Support/Relata/`.
+- **Passwords:** At the first connection, macOS asks whether Yorozu can read the password of Relata. Select **Allow**.
+
 ### Approve the app
 
 Apple has not notarized Yorozu, so macOS blocks the first start.

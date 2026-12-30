@@ -11,8 +11,6 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::{read_text, write_text};
 
-/// The name of the frame in the user defaults.
-const FRAME_KEY: &str = "WindowFrame";
 /// The height of the part of a window that moves it.
 const TITLE_BAR_HEIGHT: f64 = 44.;
 /// The visible width of the title bar that the pointer needs to move a window.
@@ -30,6 +28,9 @@ pub struct WindowFrame {
 }
 
 impl WindowFrame {
+    /// The name of the frame in the user defaults.
+    pub const KEY: &str = "WindowFrame";
+
     /// Returns `None` if `window` has no AppKit window, for example in a test.
     pub fn new(window: &impl HasWindowHandle) -> Option<Self> {
         let main_thread = MainThreadMarker::new()?;
@@ -49,7 +50,7 @@ impl WindowFrame {
     pub fn save(&self) {
         let NSRect { origin, size } = self.window.frame();
         let values = [origin.x, origin.y, size.width, size.height];
-        write_text(FRAME_KEY, &values.map(|value| value.to_string()).join(" "));
+        write_text(Self::KEY, &values.map(|value| value.to_string()).join(" "));
     }
 
     /// Returns the window to the saved frame. The window keeps its current frame
@@ -60,7 +61,7 @@ impl WindowFrame {
             .iter()
             .map(|screen| screen.visibleFrame())
             .collect();
-        let saved = read_text(FRAME_KEY)
+        let saved = read_text(Self::KEY)
             .and_then(|text| parse_frame(&text, minimum))
             .filter(|&frame| shows_title_bar(frame, &displays));
         if let Some(frame) = saved {

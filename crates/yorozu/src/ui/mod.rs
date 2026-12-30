@@ -7,7 +7,7 @@ pub mod elements;
 pub mod exchange;
 pub mod grid;
 mod history;
-mod notices;
+pub(crate) mod notices;
 pub mod palette;
 pub mod shell;
 mod sidebar;
