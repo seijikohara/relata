@@ -1,0 +1,16 @@
+[package]
+name = "webpki-roots"
+description = "Replaces the certificates of Mozilla with an empty list"
+# `mysql_async` accepts every version that starts with 1.
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustls-pki-types = { version = "1", default-features = false }
