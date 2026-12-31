@@ -1,0 +1,291 @@
+//! Writes the commands of changes.
+
+use std::{
+    collections::hash_map::RandomState,
+    hash::{BuildHasher as _, Hasher as _},
+    sync::OnceLock,
+    time::Duration,
+};
+
+use super::{ChangePlan, KeyChange, words::join};
+use crate::{Data, KeyItems, StreamEntry};
+
+/// The words of a command.
+pub(super) type Words = Vec<Vec<u8>>;
+
+/// The identifier of an entry that the server chooses.
+const NEXT_ENTRY: &str = "*";
+
+/// Writes the commands for the review. The console accepts them as one command.
+pub(super) fn plan(changes: &[KeyChange]) -> ChangePlan {
+    let mut texts = Vec::new();
+    if !changes.is_empty() {
+        let commands = changes.iter().flat_map(commands);
+        let commands = commands.map(|words| join(words.iter().map(Vec::as_slice)));
+        texts.push("MULTI".to_owned());
+        texts.extend(commands);
+        texts.push("EXEC".to_owned());
+    }
+    ChangePlan {
+        commands: texts,
+        is_atomic: true,
+    }
+}
+
+/// Creates a command from texts and bytes.
+macro_rules! words {
+    ($($word:expr),+ $(,)?) => {
+        vec![$(AsRef::<[u8]>::as_ref(&$word).to_vec()),+]
+    };
+}
+pub(super) use words;
+
+/// Returns the commands of a change.
+pub(super) fn commands(change: &KeyChange) -> Vec<Words> {
+    match change {
+        KeyChange::Create {
+            name,
+            items,
+            expires_in,
+        } => create(&name.0, items, *expires_in),
+        KeyChange::SetText { name, after, .. } => {
+            vec![words!["SET", name.0, after, "KEEPTTL"]]
+        }
+        KeyChange::SetField {
+            name,
+            field,
+            before,
+            after,
+        } => match (before, after) {
+            (_, Some(after)) => vec![words!["HSET", name.0, field, after]],
+            (Some(_), None) => vec![words!["HDEL", name.0, field]],
+            (None, None) => Vec::new(),
+        },
+        KeyChange::SetItem {
+            name, index, after, ..
+        } => {
+            let index = index.to_string();
+            match after {
+                Some(after) => vec![words!["LSET", name.0, index, after]],
+                // The server has no command to remove a position.
+                None => vec![
+                    words!["LSET", name.0, index, marker()],
+                    words!["LREM", name.0, "1", marker()],
+                ],
+            }
+        }
+        KeyChange::Push {
+            name,
+            item,
+            is_first,
+        } => {
+            let command = if *is_first { "LPUSH" } else { "RPUSH" };
+            vec![words![command, name.0, item]]
+        }
+        KeyChange::SetMember {
+            name,
+            member,
+            is_member,
+        } => {
+            let command = if *is_member { "SADD" } else { "SREM" };
+            vec![words![command, name.0, member]]
+        }
+        KeyChange::SetScore {
+            name,
+            member,
+            before,
+            after,
+        } => match (before, after) {
+            (_, Some(after)) => vec![words!["ZADD", name.0, after, member]],
+            (Some(_), None) => vec![words!["ZREM", name.0, member]],
+            (None, None) => Vec::new(),
+        },
+        KeyChange::AddEntry { name, fields } => vec![entry(&name.0, NEXT_ENTRY, fields)],
+        KeyChange::RemoveEntry { name, id } => vec![words!["XDEL", name.0, id]],
+        KeyChange::SetJson { name, after, .. } => vec![json(&name.0, after)],
+        KeyChange::SetExpiry { name, expires_in } => vec![match expires_in {
+            Some(time) => expire(&name.0, *time),
+            None => words!["PERSIST", name.0],
+        }],
+        KeyChange::Rename { name, to } => vec![words!["RENAMENX", name.0, to.0]],
+        KeyChange::Delete { name } => vec![words!["UNLINK", name.0]],
+        KeyChange::Restore {
+            name,
+            dump,
+            expires_at,
+        } => {
+            let time = expires_at.unwrap_or_default().to_string();
+            vec![words!["RESTORE", name.0, time, dump, "ABSTTL"]]
+        }
+    }
+}
+
+/// Returns the commands for a new key.
+fn create(name: &[u8], items: &KeyItems, expires_in: Option<Duration>) -> Vec<Words> {
+    let with = |command: &str, items: &mut dyn Iterator<Item = &Vec<u8>>| {
+        let mut words = words![command, name];
+        words.extend(items.cloned());
+        words
+    };
+    let mut commands = match items {
+        KeyItems::Text(text) => vec![words!["SET", name, text]],
+        KeyItems::List(items) => vec![with("RPUSH", &mut items.iter())],
+        KeyItems::Set(items) => vec![with("SADD", &mut items.iter())],
+        KeyItems::Hash(fields) => {
+            let mut words = fields.iter().flat_map(|(field, value)| [field, value]);
+            vec![with("HSET", &mut words)]
+        }
+        KeyItems::SortedSet(members) => {
+            let mut words = words!["ZADD", name];
+            for (member, score) in members {
+                words.push(score.clone().into_bytes());
+                words.push(member.clone());
+            }
+            vec![words]
+        }
+        // The newest entry is the first one, but the server needs it at the end.
+        KeyItems::Stream(entries) => entries
+            .iter()
+            .rev()
+            .map(|StreamEntry { id, fields }| {
+                let id = if id.is_empty() { NEXT_ENTRY } else { id };
+                entry(name, id, fields)
+            })
+            .collect(),
+        KeyItems::Json(document) => vec![json(name, document)],
+        KeyItems::Unknown => Vec::new(),
+    };
+    commands.extend(expires_in.map(|time| expire(name, time)));
+    commands
+}
+
+fn entry(name: &[u8], id: &str, fields: &[(Vec<u8>, Vec<u8>)]) -> Words {
+    let mut words = words!["XADD", name, id];
+    for (field, value) in fields {
+        words.extend([field.clone(), value.clone()]);
+    }
+    words
+}
+
+fn json(name: &[u8], document: &Data) -> Words {
+    words!["JSON.SET", name, "$", document.to_text()]
+}
+
+fn expire(name: &[u8], time: Duration) -> Words {
+    words!["PEXPIRE", name, time.as_millis().to_string()]
+}
+
+/// Returns a text that no list contains. It replaces an element before its removal.
+fn marker() -> &'static str {
+    static MARKER: OnceLock<String> = OnceLock::new();
+    MARKER.get_or_init(|| {
+        let random = || RandomState::new().build_hasher().finish();
+        format!("yorozu:removed:{:016x}{:016x}", random(), random())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{KeyName, store::redis::words::split};
+
+    fn name() -> KeyName {
+        KeyName::new("a key")
+    }
+
+    fn texts(change: KeyChange) -> Vec<String> {
+        let mut plan = plan(&[change]);
+        assert!(plan.is_atomic);
+        assert_eq!(plan.commands.remove(0), "MULTI");
+        assert_eq!(plan.commands.pop().unwrap(), "EXEC");
+        plan.commands
+    }
+
+    #[test]
+    fn a_change_of_a_text_keeps_the_expiry() {
+        let change = KeyChange::SetText {
+            name: name(),
+            before: b"1".into(),
+            after: b"\xff\n".into(),
+        };
+        assert_eq!(texts(change), [r#"SET "a key" "\xff\n" KEEPTTL"#]);
+        assert_eq!(plan(&[]).commands, [""; 0]);
+    }
+
+    #[test]
+    fn a_new_key_has_its_elements_and_its_expiry() {
+        let create = |items| {
+            texts(KeyChange::Create {
+                name: name(),
+                items,
+                expires_in: Some(Duration::from_secs(1)),
+            })
+        };
+        let expire = r#"PEXPIRE "a key" 1000"#;
+        let pair = (b"f".to_vec(), b"v".to_vec());
+        for (items, command) in [
+            (KeyItems::Text(Vec::new()), r#"SET "a key" """#),
+            (
+                KeyItems::List(vec![b"1".into(), b"2".into()]),
+                r#"RPUSH "a key" 1 2"#,
+            ),
+            (KeyItems::Set(vec![b"1".into()]), r#"SADD "a key" 1"#),
+            (KeyItems::Hash(vec![pair.clone()]), r#"HSET "a key" f v"#),
+            (
+                KeyItems::SortedSet(vec![(b"m".into(), "1.5".to_owned())]),
+                r#"ZADD "a key" 1.5 m"#,
+            ),
+            (
+                KeyItems::Json(Data::parse("{a: 1}").unwrap()),
+                r#"JSON.SET "a key" $ "{\"a\": 1}""#,
+            ),
+        ] {
+            assert_eq!(create(items), [command, expire]);
+        }
+        let entry = |id: &str| StreamEntry {
+            id: id.to_owned(),
+            fields: vec![pair.clone()],
+        };
+        assert_eq!(
+            create(KeyItems::Stream(vec![entry(""), entry("5-1")])),
+            [r#"XADD "a key" 5-1 f v"#, r#"XADD "a key" * f v"#, expire]
+        );
+    }
+
+    #[test]
+    fn an_element_in_the_middle_disappears() {
+        let change = |after| KeyChange::SetItem {
+            name: name(),
+            index: 3,
+            before: b"x".into(),
+            after,
+        };
+        assert_eq!(texts(change(Some(b"y".into()))), [r#"LSET "a key" 3 y"#]);
+        let commands = texts(change(None));
+        let marker = commands[0].strip_prefix(r#"LSET "a key" 3 "#).unwrap();
+        assert_eq!(commands[1], format!(r#"LREM "a key" 1 {marker}"#));
+    }
+
+    #[test]
+    fn every_command_returns_from_its_text() {
+        let dump: Vec<u8> = (0..=u8::MAX).collect();
+        let change = KeyChange::Restore {
+            name: KeyName(b"\x00\xfe'\"".to_vec()),
+            dump: dump.clone(),
+            expires_at: Some(5),
+        };
+        let commands = texts(change);
+        let words = split(&commands[0]).unwrap();
+        let values: Vec<&[u8]> = words.iter().map(|word| word.bytes.as_slice()).collect();
+        assert_eq!(
+            values,
+            [
+                b"RESTORE".as_slice(),
+                b"\x00\xfe'\"",
+                b"5",
+                &dump,
+                b"ABSTTL"
+            ]
+        );
+    }
+}
