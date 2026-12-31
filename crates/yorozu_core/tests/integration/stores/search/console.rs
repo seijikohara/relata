@@ -396,35 +396,45 @@ fn a_change_of_the_aliases_can_delete_an_index() {
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
 fn a_canceled_statement_ends_on_the_server() {
-    /// The time for the confirmations. A shorter time shows that the server never received
-    /// the statement.
-    const CONFIRMATION: Duration = Duration::from_millis(600);
+    const ATTEMPTS: u64 = 200;
     let server = TestServer::shared();
     fill(&server, "halted");
     let store = protected(&server);
+    // Only the statements of the test search the index.
+    let searches = || {
+        let answer = server.send("GET", "/halted/_stats/search", "");
+        let count = ["_all", "total", "search", "query_total"]
+            .iter()
+            .try_fold(&answer, |part, name| part.get(name));
+        count.and_then(Data::as_integer).unwrap()
+    };
     for text in [
         "POST /_plugins/_sql\n{\"query\": \"SELECT name, COUNT(*) FROM halted GROUP BY name\"}",
         "POST /_plugins/_ppl\n{\"query\": \"source=halted | stats count() by name\"}",
     ] {
-        // The statement can end before the cancellation, so the test needs several attempts.
-        let is_confirmed = (1..200).any(|pause| {
+        let mut has_reached_server = false;
+        for attempt in 0..ATTEMPTS {
+            let before = searches();
             let control = Control::default();
-            thread::scope(|scope| {
+            let result = thread::scope(|scope| {
                 let statement = scope.spawn(|| try_run(&store, text, &control));
-                thread::sleep(Duration::from_millis(pause % 20));
-                let start = Instant::now();
+                thread::sleep(Duration::from_millis(attempt % 20));
                 control.cancel();
-                match statement.join().unwrap() {
-                    Err(Error::Canceled) => start.elapsed() >= CONFIRMATION,
-                    Err(error) => panic!("{text}: {error:?}"),
-                    Ok(_) => false,
+                statement.join().unwrap()
+            });
+            match result {
+                Err(Error::Canceled) => {
+                    // The other tests also run statements on the server.
+                    let tasks = server.send("GET", "/_tasks?detailed", "");
+                    assert!(!tasks.to_text().contains("halted"), "{attempt}: {tasks:?}");
+                    has_reached_server |= searches() > before;
                 }
-            })
-        });
-        assert!(is_confirmed, "{text}");
-        // The other tests also run statements on the server.
-        let tasks = server.send("GET", "/_tasks?detailed", "");
-        assert!(!tasks.to_text().contains("halted"), "{tasks:?}");
+                Err(error) => panic!("{text}: {error:?}"),
+                // The statement can end before the cancellation.
+                Ok(_) => {}
+            }
+        }
+        assert!(has_reached_server, "{text}");
         // The connection continues.
         assert!(!run(&store, text).is_empty());
     }

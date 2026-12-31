@@ -26,12 +26,8 @@ use crate::{
 /// after the first attempt.
 const STOP_INTERVAL: Duration = Duration::from_millis(100);
 
-/// The time between two looks for the parts of a statement with SQL or PPL.
-const STATEMENT_INTERVAL: Duration = Duration::from_millis(200);
-/// The number of looks without a part that prove the end of a statement. The statement itself
-/// can be missing in the list of the server, which then shows only its searches. A single look
-/// can fall between two of them.
-const STATEMENT_LOOKS: usize = 3;
+/// The explanation for a statement whose connection ended first.
+const NO_ANSWER: &str = "The connection ended before the answer of the server.";
 
 /// The access to one server.
 #[derive(Debug)]
@@ -75,7 +71,8 @@ impl Api {
     /// Runs work in the thread of the caller. After a cancellation, the server ends the
     /// requests of the work.
     ///
-    /// Work that only reads stops at once. Work that changes something continues until the
+    /// Work that only reads stops at once, except for a statement with SQL or PPL, which
+    /// ends with its answer. Work that changes something continues until the
     /// end of its last request, so its result tells what the server changed. The work
     /// cannot start another request.
     pub fn run<T>(
@@ -128,11 +125,15 @@ impl Api {
         if access == Access::Write {
             return self.finish_change(&handle.tag, running);
         }
+        if handle.is_waiting.get() && handle.is_statement.get() {
+            self.finish_statement(&handle, running)?;
+            return Err(reason);
+        }
         // The server ends a search as soon as its connection closes.
         drop(running);
         // Before the sign-in, only the short question for the version runs.
         if handle.is_waiting.get() && self.release.get().is_some() {
-            self.confirm_end(&handle.tag, handle.is_statement.get())?;
+            self.confirm_end(&handle.tag)?;
         }
         Err(reason)
     }
@@ -197,25 +198,48 @@ impl Api {
         end.unwrap_or_else(|| Err(cancel_failed(failure)))
     }
 
-    /// Waits until the server has no request of an operation.
-    fn confirm_end(&self, tag: &str, is_statement: bool) -> Result<(), Error> {
-        let (interval, looks) = match is_statement {
-            true => (STATEMENT_INTERVAL, STATEMENT_LOOKS),
-            false => (STOP_INTERVAL, 1),
-        };
+    /// Waits for the answer to a statement with SQL or PPL. The server continues a statement
+    /// after the end of its connection, and the list of the server shows nothing before the
+    /// first search of the statement. Only the answer proves the end.
+    fn finish_statement<T>(
+        &self,
+        statement: &Work<'_>,
+        running: impl Future<Output = Result<T, Error>>,
+    ) -> Result<(), Error> {
         let work = self.background();
         let mut result = Err(None);
         self.context.executor.finish(CANCEL_TIMEOUT, async {
-            let mut empty = 0;
-            result = loop {
-                sleep(interval).await;
-                match work.terminate(tag).await {
-                    Ok(0) => empty += 1,
-                    Ok(_) => empty = 0,
-                    Err(error) => break Err(Some(error)),
+            let stop = async {
+                loop {
+                    sleep(STOP_INTERVAL).await;
+                    if let Err(error) = work.terminate(&statement.tag).await {
+                        break error;
+                    }
                 }
-                if empty == looks {
-                    break Ok(());
+            };
+            result = select! {
+                biased;
+                _ = running => match statement.is_waiting.get() {
+                    true => Err(Some(Error::ConnectionLost(NO_ANSWER.to_owned()))),
+                    false => Ok(()),
+                },
+                error = stop => Err(Some(error)),
+            };
+        });
+        result.map_err(cancel_failed)
+    }
+
+    /// Waits until the server has no request of an operation.
+    fn confirm_end(&self, tag: &str) -> Result<(), Error> {
+        let work = self.background();
+        let mut result = Err(None);
+        self.context.executor.finish(CANCEL_TIMEOUT, async {
+            result = loop {
+                sleep(STOP_INTERVAL).await;
+                match work.terminate(tag).await {
+                    Ok(0) => break Ok(()),
+                    Ok(_) => {}
+                    Err(error) => break Err(Some(error)),
                 }
             };
         });

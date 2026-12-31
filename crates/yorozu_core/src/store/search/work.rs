@@ -158,7 +158,9 @@ impl Work<'_> {
             })
         };
         let result = result.await;
-        self.is_waiting.set(false);
+        // The server can continue the request after the loss of the connection.
+        let is_lost = matches!(result, Err(Error::ConnectionLost(_)));
+        self.is_waiting.set(is_lost);
         result
     }
 

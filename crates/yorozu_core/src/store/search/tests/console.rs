@@ -1,6 +1,9 @@
 //! The console with the server of the other tests.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::{
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+    time::Instant,
+};
 
 use hyper::Method;
 
@@ -8,7 +11,7 @@ use super::{
     super::{access::rate, product::Release, request::Message},
     *,
 };
-use crate::{Access, Reply, connection::lock, store::Command};
+use crate::{Access, Reply, connection::lock, link::CANCEL_TIMEOUT, store::Command};
 
 /// The largest number of documents of a reply.
 const LIMIT: usize = 10;
@@ -315,49 +318,128 @@ fn a_canceled_search_closes_its_connection() {
     );
 }
 
-/// The parts of a statement can have a pause between them. The list of the server then shows
-/// nothing, although the statement continues.
+/// What ends the statement of [`host_with_statement`].
+#[derive(Clone, Copy, Debug)]
+enum End {
+    /// The server answers after the cancellation of the search.
+    Answer(u16, &'static str),
+    /// The connection ends before an answer.
+    Loss,
+}
+
+const OPEN_SEARCH: &str = r#"{"name": "node", "version": {"distribution": "opensearch",
+    "number": "3.10.1"}, "tagline": "The OpenSearch Project: https://opensearch.org/"}"#;
+const SQL: &str = "POST /_plugins/_sql\n{\"query\": \"SELECT 1\"}";
+const PPL: &str = "POST /_plugins/_ppl\n{\"query\": \"source=orders\"}";
+/// The number of looks at the list of the server before the search of the statement appears.
+const EMPTY_LOOKS: usize = 4;
+
+/// Starts a server with a statement that the list of the server does not show at first. The
+/// value tells whether the statement ended.
+fn host_with_statement(end: End) -> (Host, Arc<AtomicBool>) {
+    let has_ended = Arc::new(AtomicBool::new(false));
+    let is_released = AtomicBool::new(false);
+    let looks = AtomicUsize::new(0);
+    let tag = Mutex::new(String::new());
+    let host = Host::start_with("elastic", Password::text("pw"), {
+        let has_ended = has_ended.clone();
+        move |line, head, _| match line {
+            "GET /" => ok(OPEN_SEARCH),
+            "GET /_tasks?group_by=none" => {
+                if looks.fetch_add(1, SeqCst) < EMPTY_LOOKS {
+                    return ok(NO_TASKS);
+                }
+                if matches!(end, End::Loss) {
+                    is_released.store(true, SeqCst);
+                    return ok(NO_TASKS);
+                }
+                let tag = lock(&tag).clone();
+                ok(format!(
+                    r#"{{"tasks": [{{"node": "n1", "id": 7, "cancellable": true, "headers":
+                    {{"X-Opaque-Id": "{tag}"}}}}]}}"#
+                ))
+            }
+            "POST /_tasks/n1%3A7/_cancel" => {
+                is_released.store(true, SeqCst);
+                ok("{}")
+            }
+            _ => {
+                let mut lines = head.lines();
+                let header = lines.find_map(|line| line.strip_prefix("x-opaque-id: "));
+                *lock(&tag) = header.unwrap().to_owned();
+                while !is_released.load(SeqCst) {
+                    thread::sleep(PAUSE);
+                }
+                has_ended.store(true, SeqCst);
+                match end {
+                    End::Answer(status, body) => Answer::Json(status, body.to_owned()),
+                    End::Loss => Answer::Close,
+                }
+            }
+        }
+    });
+    (host.unwrap(), has_ended)
+}
+
+/// The list of the server shows nothing before the first search of a statement, although the
+/// statement continues.
 #[test]
-fn a_canceled_statement_needs_several_confirmations() {
-    let sql = "POST /_sql\n{\"query\": \"SELECT 1\"}";
-    for (text, tasks, looks) in [
-        (sql, "", 3),
-        // One task appears after two empty lists, so the count starts again.
-        (sql, "001000", 6),
-        ("GET /orders/_search", "", 1),
-    ] {
-        let tag = Mutex::new(String::new());
-        let count = AtomicUsize::new(0);
-        let host = Host::start_with(
-            "elastic",
-            Password::text("pw"),
-            move |line, head, _| match line {
-                "GET /" => ok(DESCRIPTION),
-                "GET /_tasks?group_by=none" => {
-                    let look = count.fetch_add(1, SeqCst);
-                    if tasks.as_bytes().get(look) != Some(&b'1') {
-                        return ok(NO_TASKS);
-                    }
-                    let tag = lock(&tag).clone();
-                    ok(format!(
-                        r#"{{"tasks": [{{"node": "n1", "id": 7, "cancellable": true, "headers":
-                        {{"X-Opaque-Id": "{tag}"}}}}]}}"#
-                    ))
-                }
-                "POST /_tasks/n1%3A7/_cancel" => ok("{}"),
-                _ => {
-                    let mut lines = head.lines();
-                    let header = lines.find_map(|line| line.strip_prefix("x-opaque-id: "));
-                    *lock(&tag) = header.unwrap().to_owned();
-                    thread::sleep(Duration::from_secs(60));
-                    Answer::Close
-                }
-            },
-        );
-        let host = host.unwrap();
-        assert_eq!(cancel(&host, text), Err(Error::Canceled), "{text}");
-        assert_eq!(host.requests("/_tasks?").len(), looks, "{text} {tasks}");
+fn a_canceled_statement_ends_with_its_answer() {
+    let rows = r#"{"columns": [{"name": "1", "type": "integer"}], "rows": [[1]]}"#;
+    let canceled = r#"{"error": {"type": "task_cancelled_exception",
+        "reason": "by user request"}, "status": 500}"#;
+    for text in [SQL, PPL] {
+        for end in [End::Answer(200, rows), End::Answer(500, canceled)] {
+            let (host, has_ended) = host_with_statement(end);
+            assert_eq!(cancel(&host, text), Err(Error::Canceled), "{end:?}");
+            assert!(has_ended.load(SeqCst), "{text} {end:?}");
+            assert!(host.requests("/_tasks?").len() > EMPTY_LOOKS);
+            assert_eq!(host.requests(text.lines().next().unwrap()).len(), 1);
+            assert!(!host.requests("/_cancel").is_empty());
+        }
     }
+}
+
+/// Without an answer, nobody knows whether the statement continues.
+#[test]
+fn a_canceled_statement_without_an_answer_is_a_failure() {
+    let (host, _) = host_with_statement(End::Loss);
+    let error = cancel(&host, SQL).unwrap_err();
+    assert!(matches!(error, Error::CancelFailed(_)), "{error:?}");
+    assert_eq!(host.requests("/_sql").len(), 1);
+}
+
+#[test]
+fn a_statement_that_the_user_cannot_end_is_a_failure() {
+    let host = Host::start(|line, _| match line {
+        "GET /_tasks?group_by=none" => Answer::Json(403, FORBIDDEN.to_owned()),
+        _ => {
+            thread::sleep(Duration::from_secs(60));
+            Answer::Close
+        }
+    });
+    let start = Instant::now();
+    let error = cancel(&host, SQL).unwrap_err();
+    let is_explained = matches!(&error, Error::CancelFailed(text) if text.contains("unauthorized"));
+    assert!(is_explained, "{error:?}");
+    // More attempts have the same end.
+    assert!(start.elapsed() < CANCEL_TIMEOUT);
+    assert_eq!(host.requests("/_tasks?").len(), 1);
+}
+
+/// The server accepts the cancellation, but the statement continues.
+#[test]
+fn a_statement_that_continues_is_a_failure() {
+    let host = Host::start(|line, _| match line {
+        "GET /_tasks?group_by=none" => ok(NO_TASKS),
+        _ => {
+            thread::sleep(Duration::from_secs(60));
+            Answer::Close
+        }
+    });
+    let error = cancel(&host, SQL).unwrap_err();
+    let is_explained = matches!(&error, Error::CancelFailed(text) if text.contains("in time"));
+    assert!(is_explained, "{error:?}");
 }
 
 /// Starts a server with a change that runs until its cancellation, and then has an answer.
