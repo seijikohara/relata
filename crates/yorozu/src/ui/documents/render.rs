@@ -1,8 +1,8 @@
 //! The layout of a tab with documents.
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window,
+    AnyElement, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -203,9 +203,14 @@ impl DocumentsTab {
         }
     }
 
+    /// Returns whether the tab has an answer for the table. Otherwise it shows a text.
+    fn has_table(&self, cx: &App) -> bool {
+        self.content.query.is_some() || !self.grid.read(cx).rows(cx).is_empty()
+    }
+
     fn render_table(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_rows = !self.grid.read(cx).rows(cx).is_empty();
-        if self.content.query.is_none() && !has_rows {
+        if !self.has_table(cx) {
             let title = format!("Yorozu cannot read the {}s", self.words.one);
             return match &self.reading {
                 Reading::Failed(error) => empty(IconName::CircleAlert, title, Some(error.clone()))
@@ -413,6 +418,7 @@ impl DocumentsTab {
 
 impl Render for DocumentsTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shows_grid = self.view == View::Documents && self.has_table(cx);
         let content = match self.view {
             View::Structure => self.render_structure(cx),
             View::Documents => self.render_documents(cx),
@@ -420,6 +426,8 @@ impl Render for DocumentsTab {
         v_flex()
             .id("documents")
             .size_full()
+            // The tab keeps the keyboard focus until the grid appears.
+            .when(!shows_grid, |this| this.track_focus(&self.focus_handle(cx)))
             .bg(cx.theme().background)
             .child(self.render_header(cx))
             .child(div().flex_1().min_h_0().child(content))

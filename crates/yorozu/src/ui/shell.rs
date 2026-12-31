@@ -111,6 +111,7 @@ impl Shell {
             cx.observe(&connections, |_, _, cx| cx.notify()),
             cx.subscribe_in(&connections, window, Self::handle_connection),
             cx.subscribe_in(&sidebar, window, Self::handle_sidebar),
+            cx.on_focus_lost(window, Self::keep_focus),
         ];
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -146,6 +147,20 @@ impl Shell {
         };
         shell.restore_editors(window, cx);
         shell
+    }
+
+    /// Moves the keyboard focus to the window after the element with the focus
+    /// disappeared. Without a focus, the commands of the window have no keys.
+    ///
+    /// The window itself has no operation for the key Return, so a second press performs
+    /// nothing.
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        self.focus.focus(window, cx);
+        // GPUI draws no frame for a focus that changes now.
+        window.defer(cx, |window, _| window.refresh());
     }
 
     /// Returns the connections.

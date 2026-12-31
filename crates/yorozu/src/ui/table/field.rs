@@ -155,6 +155,11 @@ impl TableTab {
 
     /// Edits the selected cell.
     pub(super) fn edit_selected_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.grid.focus_handle(cx).is_focused(window) {
+            // The key Return presses the button with the keyboard focus.
+            cx.propagate();
+            return;
+        }
         if let Some((row, column)) = self.grid.read(cx).selected_cell(cx) {
             self.edit_cell(row, column, window, cx);
         }

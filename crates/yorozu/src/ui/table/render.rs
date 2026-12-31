@@ -1,8 +1,8 @@
 //! The layout of a tab with a table.
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window,
+    AnyElement, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         alert::AlertVariant,
@@ -195,6 +195,12 @@ impl TableTab {
             .into_any_element()
     }
 
+    /// Returns whether the tab shows the grid. A table without its columns shows a text.
+    fn shows_grid(&self) -> bool {
+        let has_no_answer = matches!(self.reading, Reading::First(_) | Reading::Failed(_));
+        self.view == View::Rows && !(self.content.columns.is_empty() && has_no_answer)
+    }
+
     fn render_rows(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_first = matches!(self.reading, Reading::First(_));
         if is_first && self.content.columns.is_empty() {
@@ -371,6 +377,10 @@ impl Render for TableTab {
         v_flex()
             .id("table")
             .size_full()
+            // The tab keeps the keyboard focus until the grid appears.
+            .when(!self.shows_grid(), |this| {
+                this.track_focus(&self.focus_handle(cx))
+            })
             .bg(cx.theme().background)
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.go_back(window, cx)))
             .children(self.render_trail(cx))

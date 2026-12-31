@@ -12,6 +12,7 @@ mod data_tree;
 mod documents;
 mod fields;
 mod files;
+mod focus;
 mod graph;
 mod held_keys;
 mod keys;
