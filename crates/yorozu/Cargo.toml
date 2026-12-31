@@ -26,6 +26,7 @@ yorozu_sql.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+unicode-width.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
