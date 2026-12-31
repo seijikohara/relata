@@ -1,6 +1,6 @@
 //! The sheet that shows the statements before the database runs them.
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
@@ -432,22 +432,20 @@ impl Review {
         } else {
             format!("Reverted {count}")
         };
-        match undo {
-            Some(undo) => {
-                let open = move |window: &mut Window, cx: &mut App| {
-                    let _ = tab.update(cx, |tab, cx| {
-                        tab.review_undo(table.clone(), undo.clone(), window, cx);
-                    });
-                };
-                notices::offer(title, "Undo…", open, window, cx);
-            }
-            None if is_apply => {
-                let reason = "Yorozu cannot undo them, because it does not find all changed rows \
-                              again.";
-                notices::inform(title, reason, window, cx);
-            }
-            None => notices::inform(title, "", window, cx),
-        }
+        let message = if is_apply && undo.is_none() {
+            "Yorozu cannot undo them, because it does not find all changed rows again."
+        } else {
+            ""
+        };
+        let undo = undo.map(|undo| {
+            let open = move |window: &mut Window, cx: &mut App| {
+                let _ = tab.update(cx, |tab, cx| {
+                    tab.review_undo(table.clone(), undo.clone(), window, cx);
+                });
+            };
+            Rc::new(open) as _
+        });
+        notices::report_changes(title, message, false, undo, window, cx);
     }
 
     fn show_undo(&mut self, shows_undo: bool, window: &mut Window, cx: &mut Context<Self>) {

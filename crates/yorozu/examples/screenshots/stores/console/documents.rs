@@ -198,10 +198,10 @@ fn execute(
             }
             Ok(documents(found))
         }
-        "findOne" => {
-            let first = find(data)?.into_iter().next();
-            Ok(vec![Reply::Value(first.unwrap_or(Data::Null))])
-        }
+        "findOne" => Ok(vec![match find(data)?.into_iter().next() {
+            Some(document) => Reply::Documents(vec![document]),
+            None => Reply::Message("No document fits the condition.".to_owned()),
+        }]),
         "countDocuments" => {
             let count = find(data)?.len();
             Ok(vec![Reply::Value(Data::integer(count as i64))])
@@ -225,7 +225,7 @@ fn execute(
         "insertOne" => {
             let document = Data::Object(first.fields());
             let id = data.insert(database, name, &document).to_text();
-            Ok(vec![Reply::Message(format!("Added the document {id}."))])
+            Ok(vec![Reply::Message(format!("Inserted the document {id}."))])
         }
         "deleteMany" => {
             let conditions = read(&first.fields())?;

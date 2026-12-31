@@ -24,6 +24,7 @@ use yorozu_core::KeyKind;
 
 use super::{
     KeysTab, Reading,
+    export::Exported,
     list::{EXPIRY_WIDTH, ListView, SIZE_WIDTH},
 };
 use crate::{
@@ -345,10 +346,15 @@ impl KeysTab {
     /// Shows how many keys the file has.
     fn render_export(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let export = self.export.as_ref()?;
-        let total = format::count(export.total, "key");
-        let done = format::digits(export.done as usize);
-        let mut text = format!("Exporting {total}, {done} finished.");
-        if !self.pending.is_empty() {
+        let mut text = match export.content {
+            Exported::Keys { done, total } => {
+                let total = format::count(total, "key");
+                let done = format::digits(done as usize);
+                format!("Exporting {total}, {done} finished.")
+            }
+            Exported::Value => "Saving the value.".to_owned(),
+        };
+        if matches!(export.content, Exported::Keys { .. }) && !self.pending.is_empty() {
             text.push_str(" The file does not contain the changes that you did not apply.");
         }
         let text = SharedString::from(text);

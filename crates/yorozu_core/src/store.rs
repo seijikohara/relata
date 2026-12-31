@@ -126,6 +126,9 @@ pub struct ChangePlan {
     /// One text for each command that the server receives, in the language of
     /// [`Console`].
     pub commands: Vec<String>,
+    /// Sentences about commands that depend on the present data, so `commands` does not have
+    /// them. No sentence occurs twice.
+    pub notes: Vec<String>,
     /// Whether the server performs all changes or none.
     pub is_atomic: bool,
 }

@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use yorozu_core::{Data, Document, DocumentChange};
 
-use super::columns::Words;
+use super::{columns::Words, unclear::Finding};
 use crate::format;
 
 /// Identifies a row of the table. The identifier stays after the table reads the documents
@@ -13,6 +13,10 @@ use crate::format;
 pub enum Key {
     /// The text of the identifier that the database has.
     Stored(String),
+    /// The position in the result of the server, for a document without an identifier. The user
+    /// can select the document, but not change it, because the next result can have another
+    /// document at the position.
+    Position(usize),
     /// The number of a new document.
     New(u64),
 }
@@ -69,6 +73,8 @@ pub struct Pending {
     future: Vec<Vec<Change>>,
     /// The number of the next new document.
     next: u64,
+    /// Whether the server possibly has the changes, because it did not answer.
+    is_unclear: bool,
 }
 
 impl Pending {
@@ -85,6 +91,50 @@ impl Pending {
         self.changes.get(*self.positions.get(key)?)
     }
 
+    /// Remembers that the server possibly has the changes.
+    pub fn doubt(&mut self) {
+        self.is_unclear = true;
+    }
+
+    /// Returns whether the server possibly has the changes.
+    pub(super) fn is_unclear(&self) -> bool {
+        self.is_unclear
+    }
+
+    /// Removes and returns the changes that the server has. "Undo" cannot use the earlier states
+    /// after that. The list is clear again if the server has none of the remaining changes.
+    pub(super) fn resolve(&mut self, find: impl Fn(&Change) -> Finding) -> Vec<Change> {
+        let mut found = Vec::new();
+        let mut is_unclear = false;
+        for change in std::mem::take(&mut self.changes) {
+            match find(&change) {
+                Finding::Present => {
+                    found.push(change);
+                    continue;
+                }
+                Finding::Absent => {}
+                Finding::Unknown => is_unclear = true,
+            }
+            self.changes.push(change);
+        }
+        if !found.is_empty() {
+            self.past.clear();
+            self.future.clear();
+            self.index();
+        }
+        self.is_unclear = is_unclear;
+        found
+    }
+
+    /// Explains whether the database has the changes.
+    pub fn explain(&self) -> &'static str {
+        if self.is_unclear {
+            "The database possibly has them already."
+        } else {
+            "The database does not have them yet."
+        }
+    }
+
     /// Returns a number for a new document.
     pub fn take_number(&mut self) -> u64 {
         self.next += 1;
@@ -94,6 +144,9 @@ impl Pending {
     /// Adds changes, or replaces the changes of the same rows. The user undoes all of them
     /// with one step.
     pub fn put(&mut self, changes: impl IntoIterator<Item = Change>) {
+        if self.changes.is_empty() {
+            self.is_unclear = false;
+        }
         self.step(|list, positions| {
             for change in changes {
                 let key = change.key();
@@ -170,6 +223,7 @@ impl Pending {
     /// Forgets the first changes, because the server has them. The earlier states have them
     /// too, so "Undo" cannot use the earlier states.
     pub fn forget(&mut self, count: usize) {
+        self.is_unclear = false;
         self.changes.drain(..count.min(self.changes.len()));
         self.past.clear();
         self.future.clear();

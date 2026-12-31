@@ -28,6 +28,7 @@ postgres-protocol.workspace = true
 yorozu_sql.workspace = true
 redis.workspace = true
 rusqlite.workspace = true
+rustix.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 secrecy.workspace = true

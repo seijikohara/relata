@@ -2,10 +2,15 @@
 
 use std::time::Duration;
 
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 use yorozu_core::{KeyChange, KeyKind, KeyName};
 
-use super::{KeysTab, elements::Source, scan::now};
+use super::{
+    KeysTab,
+    elements::{Cell, Source},
+    scan::now,
+    value::OpenKey,
+};
 use crate::{
     format,
     ui::changes::{self, KeyChanges, ReviewEvent},
@@ -13,15 +18,15 @@ use crate::{
 
 impl KeysTab {
     /// Explains what the user loses if the tab closes now.
-    pub fn unfinished_work(&self) -> Option<String> {
+    pub fn unfinished_work(&self, cx: &App) -> Option<String> {
         if let Some(work) = &self.work {
             return Some(work.clone());
         }
         if !self.pending.is_empty() {
             let changes = self.describe_changes();
-            return Some(format!("{changes}. The database does not have them yet."));
+            return Some(format!("{changes}. {}", self.pending.explain()));
         }
-        self.has_new_text
+        (self.has_new_text || self.field_is_changed(cx))
             .then(|| "The new text of a value. The database does not have it yet.".to_owned())
     }
 
@@ -66,6 +71,10 @@ impl KeysTab {
     fn handle_review(&mut self, event: ReviewEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ReviewEvent::Working(work) => self.work = work,
+            ReviewEvent::Applied(0) => {
+                self.pending.doubt();
+                self.read_again(window, cx);
+            }
             ReviewEvent::Applied(count) => {
                 self.follow_new_names(count);
                 self.forget_changes(count, window, cx);
@@ -93,6 +102,7 @@ impl KeysTab {
 
     /// Removes the first changes of the list, because the server received them.
     fn forget_changes(&mut self, count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_selection(cx);
         self.pending.applied(count);
         self.read_again(window, cx);
     }
@@ -139,7 +149,7 @@ impl KeysTab {
                 && !open.is_gone
                 && !open.reading.is_running()
                 && self.pending.created(&open.name).is_none()
-                && self.scan.key(&open.name).is_none()
+                && self.scan.key(&open.name).is_none_or(|key| key.is_gone)
         });
         if is_lost {
             // The key existed only in the changes.
@@ -160,6 +170,9 @@ impl KeysTab {
         let is_open = |name: &KeyName| self.open.as_ref().is_some_and(|open| open.name == *name);
         if names.iter().any(is_open) {
             self.close_editors(window, cx);
+        } else if !self.settle(window, cx) {
+            // The step can move the changes that the open editor belongs to.
+            return;
         }
         if names.iter().all(|name| self.pending.is_deleted(name)) {
             self.pending
@@ -193,33 +206,35 @@ impl KeysTab {
         None
     }
 
-    /// Changes the name of the open key.
-    pub(super) fn rename(&mut self, to: KeyName, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = &mut self.open else {
-            return;
-        };
-        let name = open.name.clone();
-        if self.pending.created(&name).is_some() {
-            open.name = to.clone();
+    /// Changes the name of a key.
+    pub(super) fn rename(
+        &mut self,
+        name: KeyName,
+        to: KeyName,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The list shows a new key under its last name.
+        let is_created = self.pending.created(&name).is_some();
+        let shown = if is_created { to.clone() } else { name.clone() };
+        if let Some(open) = self.open.as_mut().filter(|open| open.name == name) {
+            open.name = shown.clone();
         }
         self.pending.add(KeyChange::Rename { name, to });
-        let shown = open.name.clone();
         self.show_changes(window, cx);
         self.select_name(&shown);
     }
 
-    /// Changes the time until the server deletes the open key.
+    /// Changes the time until the server deletes a key.
     pub(super) fn set_expiry(
         &mut self,
+        name: KeyName,
         expires_in: Option<Duration>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(open) = &self.open else {
-            return;
-        };
-        let name = open.name.clone();
-        let stays = open.remaining(now(cx)).is_none() && self.pending.created(&name).is_none();
+        let is_created = self.pending.created(&name).is_some();
+        let stays = !is_created && self.remaining(&name, now(cx)).is_none();
         if expires_in.is_none() && stays {
             self.pending.keep_expiry(&name);
         } else {
@@ -239,6 +254,14 @@ impl KeysTab {
             return;
         };
         let name = name.clone();
+        let is_open = |open: &OpenKey| open.name == name;
+        if self.open.as_ref().is_some_and(is_open) {
+            // The right side still shows the end of an earlier key with the name.
+            if !self.settle(window, cx) {
+                return;
+            }
+            self.close_key(window, cx);
+        }
         self.pending.add(change);
         self.update_rows();
         if self.open_key(name.clone(), window, cx) {
@@ -261,6 +284,12 @@ impl KeysTab {
             change,
             KeyChange::Push { is_first: true, .. } | KeyChange::AddEntry { .. }
         );
+        let name = match &change {
+            KeyChange::SetField { field: name, .. }
+            | KeyChange::SetMember { member: name, .. }
+            | KeyChange::SetScore { member: name, .. } => Some(Cell::Bytes(name.clone())),
+            _ => None,
+        };
         self.pending.add(change);
         // The filter can hide the new element.
         self.filter
@@ -268,12 +297,16 @@ impl KeysTab {
         self.show_changes(window, cx);
         let elements = self.elements.iter().enumerate();
         let mut added = elements.filter(|(_, element)| element.source != Source::Read);
-        let row = if is_first {
-            added.next()
-        } else {
-            added.next_back()
+        let row = match name {
+            // The server can have a removed element with the name.
+            Some(name) => {
+                let mut elements = self.elements.iter();
+                elements.position(|element| element.cells.first() == Some(&name))
+            }
+            None if is_first => added.next().map(|(row, _)| row),
+            None => added.next_back().map(|(row, _)| row),
         };
-        if let Some((row, _)) = row {
+        if let Some(row) = row {
             self.grid.update(cx, |grid, cx| grid.select(row, 0, cx));
         }
     }

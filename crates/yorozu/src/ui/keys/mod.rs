@@ -15,6 +15,7 @@ mod period;
 mod render;
 mod scan;
 mod select;
+mod target;
 mod tree;
 mod value;
 mod viewer;
@@ -35,6 +36,7 @@ use self::{
     pending::Pending,
     scan::Scan,
     select::Selection,
+    target::{Field, Target, Tracking},
     value::OpenKey,
     viewer::Viewer,
 };
@@ -81,11 +83,14 @@ pub struct KeysTab {
     /// The elements in the grid.
     elements: Vec<Element>,
     grid: Entity<Grid>,
-    /// The cell with the field of the grid.
-    field: Option<(usize, usize)>,
-    /// The cell that the viewer shows.
-    viewed: Option<(usize, usize)>,
+    /// The field of the grid.
+    field: Option<Field>,
+    /// The cell that the viewer shows. A text and a document have no cell.
+    viewed: Option<Target>,
+    tracking: Tracking,
     viewer: Entity<Viewer>,
+    /// Whether the viewer had an editor at the last look.
+    is_viewer_editing: bool,
     /// Whether the editor of the viewer has a change that the tab does not know.
     has_new_text: bool,
     pending: Pending,
@@ -181,8 +186,15 @@ impl KeysTab {
             cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
                 this.handle_viewer(*event, window, cx);
             }),
-            cx.observe(&viewer, |this, viewer, cx| {
-                this.has_new_text = viewer.read(cx).is_changed(cx);
+            cx.observe_in(&viewer, window, |this, viewer, window, cx| {
+                let viewer = viewer.read(cx);
+                this.has_new_text = viewer.is_changed(cx);
+                let is_editing = viewer.is_editing();
+                let was_editing = std::mem::replace(&mut this.is_viewer_editing, is_editing);
+                if was_editing && !is_editing {
+                    // The value could change while the editor was open.
+                    this.show_selected(window, cx);
+                }
             }),
         ];
         let mut tab = Self {
@@ -205,7 +217,9 @@ impl KeysTab {
             grid,
             field: None,
             viewed: None,
+            tracking: Tracking::default(),
             viewer,
+            is_viewer_editing: false,
             has_new_text: false,
             pending: Pending::default(),
             work: None,

@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, uniform_list,
 };
-use yorozu_core::{KeyChange, KeyEntry, KeyKind};
+use yorozu_core::{KeyChange, KeyEntry, KeyKind, KeyName};
 
 use super::ListRow;
 use crate::ui::keys::bytes;
@@ -28,7 +28,13 @@ use crate::{
     ui::{
         changes::period,
         elements::{caption, quiet_icon},
-        keys::{KeysTab, scan::now, select::Extent, size, tree::Row},
+        keys::{
+            KeysTab,
+            scan::now,
+            select::{Extent, RowId},
+            size,
+            tree::Row,
+        },
     },
 };
 
@@ -112,32 +118,62 @@ fn change_word(changes: impl Iterator<Item = bool>) -> Option<&'static str> {
     word
 }
 
+/// A command that changes one key.
+type ChangeKey = fn(&mut KeysTab, KeyName, &mut Window, &mut Context<KeysTab>);
+
 impl KeysTab {
     fn build_menu(&self, menu: PopupMenu, tab: &gpui_kit::Entity<Self>) -> PopupMenu {
-        let count = self.selected_keys().len();
+        let names = self.selected_keys();
+        let count = names.len();
         if count == 0 {
             return menu;
         }
         let item = |label: String, run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let tab = tab.clone();
             PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                tab.update(cx, |tab, cx| run(tab, window, cx));
+                tab.update(cx, |tab, cx| {
+                    // A dialog returns the focus to the list, and not to the closed menu.
+                    tab.list_focus.focus(window, cx);
+                    run(tab, window, cx);
+                });
             })
         };
-        let is_one = count == 1 && self.selection.len() == 1;
-        let names = if is_one { "Copy name" } else { "Copy names" };
-        let menu = menu.item(item(names.to_owned(), |tab, window, cx| {
+        let is_group = |id: &RowId| matches!(id, RowId::Group(_));
+        let is_one = count == 1 && !self.selection.iter().any(is_group);
+        let copying = if count == 1 {
+            "Copy name"
+        } else {
+            "Copy names"
+        };
+        let menu = menu.item(item(copying.to_owned(), |tab, window, cx| {
             tab.copy_names(window, cx);
         }));
-        let menu = if is_one && self.open.is_some() {
-            menu.item(item("Rename…".to_owned(), Self::ask_for_name))
-                .item(item("Change the expiry…".to_owned(), Self::ask_for_expiry))
-        } else {
-            menu
+        let menu = match names.as_slice() {
+            // The commands concern the selected key, and another key can be open.
+            [name] if is_one && self.can_change_key(name) => {
+                let command = |label: &'static str, run: ChangeKey| {
+                    let (tab, name) = (tab.clone(), name.clone());
+                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        tab.update(cx, |tab, cx| {
+                            tab.list_focus.focus(window, cx);
+                            run(tab, name.clone(), window, cx);
+                        });
+                    })
+                };
+                menu.item(command("Rename…", Self::ask_for_name_of))
+                    .item(command("Change the expiry…", Self::ask_for_expiry_of))
+            }
+            _ => menu,
         };
         let keys = format::count(count, "key");
+        // The server does not have the new keys. The command explains it if no other key is
+        // selected.
+        let exported = match self.exported_keys().len() {
+            0 => keys.clone(),
+            exported => format::count(exported, "key"),
+        };
         menu.separator()
-            .item(item(format!("Export {keys}…"), Self::export))
+            .item(item(format!("Export {exported}…"), Self::export))
             .separator()
             .item(item(
                 format!("Delete or keep {keys}"),

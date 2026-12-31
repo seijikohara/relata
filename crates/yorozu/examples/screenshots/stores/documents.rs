@@ -171,6 +171,28 @@ impl Sample<Collections> {
         }
     }
 
+    /// Replaces a complete document like another user, or adds it.
+    pub fn put(&self, place: &Place, document: Data) {
+        let mut data = self.data();
+        let documents = data.documents_mut(place.root(), place.name());
+        let id = id_of(&document);
+        match documents.iter_mut().find(|stored| id_of(stored) == id) {
+            Some(stored) => *stored = document,
+            None => documents.push(document),
+        }
+    }
+
+    /// Removes the identifiers of all documents. A collection of the server itself can have
+    /// such documents.
+    pub fn remove_identifiers(&self, place: &Place) {
+        let mut data = self.data();
+        for document in data.documents_mut(place.root(), place.name()) {
+            if let Data::Object(fields) = document {
+                fields.retain(|(name, _)| name != ID);
+            }
+        }
+    }
+
     /// Deletes a document like another user.
     pub fn delete(&self, place: &Place, id: &Data) {
         let mut data = self.data();
@@ -265,6 +287,7 @@ impl Documents for Sample<Collections> {
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
         Ok(ChangePlan {
             commands: write_changes(place, changes)?,
+            notes: Vec::new(),
             // Only a group of servers has transactions.
             is_atomic: false,
         })

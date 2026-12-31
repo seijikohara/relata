@@ -7,7 +7,7 @@ use super::{
         super::CUSTOMER_COUNT,
         shop::{self, CATEGORIES, DAY, NOW, PRODUCT_COUNT, Product, pick},
     },
-    Graph,
+    Graph, ordered,
 };
 
 /// The number of orders of each customer in the graph, the newest ones. The purchases of
@@ -27,7 +27,7 @@ impl Builder {
         self.0.nodes.push(Node {
             id: id.clone(),
             labels: vec![label.to_owned()],
-            properties,
+            properties: ordered(properties),
         });
         id
     }
@@ -39,7 +39,7 @@ impl Builder {
             kind: kind.to_owned(),
             start: start.to_owned(),
             end: end.to_owned(),
-            properties,
+            properties: ordered(properties),
         });
     }
 }
@@ -58,12 +58,12 @@ fn fields<const N: usize>(fields: [(&str, Data); N]) -> Fields {
 
 fn time(seconds: i64) -> Data {
     let text = format!("{}Z", shop::time(seconds));
-    Data::typed("datetime", [Data::Text(text)])
+    Data::typed("OffsetDateTime", [Data::Text(text)])
 }
 
 fn date(seconds: i64) -> Data {
     let text = shop::time(seconds)[..10].to_owned();
-    Data::typed("date", [Data::Text(text)])
+    Data::typed("Date", [Data::Text(text)])
 }
 
 /// Writes a price as a floating-point number, because Neo4j has no exact decimals.

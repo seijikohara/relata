@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use yorozu_core::{DatabaseKind, Place, PlaceKind};
+use yorozu_core::{DatabaseKind, Place};
 
 use super::{ConsoleTab, run::is_refused};
 use crate::{
@@ -28,7 +28,10 @@ use crate::{
     format,
     settings::{RESULT_LIMITS, Settings},
     theme::{connection_color, protected_color},
-    ui::elements::{banner, caption},
+    ui::{
+        elements::{banner, caption},
+        sidebar::place_name,
+    },
 };
 
 const HEADER_HEIGHT: f32 = 44.;
@@ -40,14 +43,6 @@ const PLACE_WIDTH: f32 = 200.;
 
 /// Explains a database that the server creates with its first document.
 const MISSING: &str = "not created yet";
-
-/// Returns the name of a database for the screen. A number needs a noun.
-fn place_name(place: &Place) -> SharedString {
-    match place.kind {
-        PlaceKind::KeySpace => format!("Database {}", place.name()).into(),
-        _ => place.name().to_owned().into(),
-    }
-}
 
 impl ConsoleTab {
     /// Shows the connection, and lets the user select another one.

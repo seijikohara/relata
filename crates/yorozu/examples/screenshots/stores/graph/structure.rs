@@ -95,8 +95,8 @@ fn type_name(data: &Data) -> &'static str {
         Data::Number(_) => "INTEGER",
         Data::Text(_) => "STRING",
         Data::Array(_) => "LIST",
-        Data::Typed(typed) if typed.name == "date" => "DATE",
-        Data::Typed(typed) if typed.name == "datetime" => "ZONED DATETIME",
+        Data::Typed(typed) if typed.name == "Date" => "DATE",
+        Data::Typed(typed) if typed.name == "OffsetDateTime" => "ZONED DATETIME",
         _ => "ANY",
     }
 }

@@ -139,6 +139,7 @@ impl Documents for Neo4jStore {
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
         Ok(ChangePlan {
             commands: write_changes(place, changes)?,
+            notes: Vec::new(),
             is_atomic: true,
         })
     }

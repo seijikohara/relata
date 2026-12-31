@@ -12,7 +12,8 @@ use std::{collections::BTreeMap, time::Duration};
 use yorozu_core::{
     Backend, ChangePlan, ChangeReport, Console, Control, Error, KeyChange, KeyContent, KeyEntry,
     KeyItems, KeyKind, KeyName, KeyPage, KeyQuery, Keys, Mark, Permit, Place, PlaceEntry,
-    PlaceKind, ServerInfo, Structure, SyntaxProblem, TypeName, store::redis::write_changes,
+    PlaceKind, ServerInfo, Structure, SyntaxProblem, TypeName,
+    store::redis::{write_changes, write_notes},
 };
 
 use super::{Request, Sample};
@@ -333,6 +334,7 @@ impl Keys for Sample<Databases> {
     fn plan(&self, changes: &[KeyChange]) -> ChangePlan {
         ChangePlan {
             commands: write_changes(changes, MARKER),
+            notes: write_notes(changes),
             is_atomic: true,
         }
     }

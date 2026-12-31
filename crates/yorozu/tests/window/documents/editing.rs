@@ -1,7 +1,5 @@
 //! The editors while the server answers with other documents.
 
-use gpui_kit::component::WindowExt as _;
-
 use super::*;
 
 const PRODUCTS: &str = "products";
@@ -23,37 +21,6 @@ fn id_of(document: &Data) -> &Data {
 fn on_server(server: &DocumentServer, id: &Data) -> Option<Data> {
     let mut documents = server.documents_of(&collection(PRODUCTS)).into_iter();
     documents.find(|document| id_of(document) == id)
-}
-
-impl Desk<'_> {
-    /// Starts to read the documents again, and performs steps before the answer.
-    fn during_the_reading(&mut self, steps: &[&dyn Fn(&mut Window, &mut App)]) {
-        self.begin(|window, cx| window.press("cmd-r", cx));
-        for step in steps {
-            self.begin(|window, cx| step(window, cx));
-        }
-        self.finish();
-    }
-
-    /// Replaces the text of the selected cell without an end before the answer.
-    fn type_during_the_reading(&mut self, text: &str) {
-        self.during_the_reading(&[
-            &|window, cx| window.press("enter", cx),
-            &|window, cx| window.press("cmd-a", cx),
-            &|window, cx| window.input(text, cx),
-        ]);
-    }
-
-    fn notice_count(&mut self) -> usize {
-        self.act(|window, cx| window.notifications(cx).len())
-    }
-
-    fn change_label(&mut self) -> String {
-        self.act(|window, _| {
-            let row = window.find(("change", 0_usize));
-            row.label().map(ToString::to_string).unwrap()
-        })
-    }
 }
 
 #[gpui_kit::test]

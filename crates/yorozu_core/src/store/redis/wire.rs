@@ -94,7 +94,8 @@ impl Wire {
         Ok(wire)
     }
 
-    async fn start<S>(stream: S) -> Result<Self, Error>
+    /// Starts the protocol on an open stream.
+    pub(super) async fn start<S>(stream: S) -> Result<Self, Error>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {

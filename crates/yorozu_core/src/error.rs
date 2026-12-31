@@ -2,12 +2,15 @@
 
 use std::path::PathBuf;
 
+use yorozu_sql::{Dialect, mask_message};
+
 use crate::{ImportProblem, Side, SyntaxProblem};
 
 /// Explains why an operation failed. The text is ready for the user.
 ///
 /// No error contains a password, the command that prints it, or the output of
-/// this command.
+/// this command. A server can repeat a statement in its explanation, so the crate also
+/// hides the passwords of the statement there.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The user canceled the operation, and the server stopped its work.
@@ -178,5 +181,53 @@ impl Error {
     /// Returns whether the connection is not usable after this error.
     pub(crate) fn is_connection_lost(&self) -> bool {
         matches!(self, Self::ConnectionLost(_) | Self::CancelFailed(_))
+    }
+
+    /// Hides the passwords of a statement in the explanation of the server.
+    pub(crate) fn without_secrets(self, dialect: Dialect, sql: &str) -> Self {
+        let mask = |text: String| mask_message(dialect, sql, &text);
+        match self {
+            Self::Server(error) => Self::Server(ServerError {
+                message: mask(error.message),
+                detail: error.detail.map(mask),
+                ..error
+            }),
+            Self::ConnectionLost(reason) => Self::ConnectionLost(mask(reason)),
+            Self::CancelFailed(reason) => Self::CancelFailed(mask(reason)),
+            Self::NotPossible(reason) => Self::NotPossible(mask(reason)),
+            error => error,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_explanation_of_the_server_has_no_password() {
+        let sql = "UPDATE users SET password = 'pw', name = NULL";
+        let error = Error::Server(ServerError {
+            code: "23502".to_owned(),
+            message: "syntax error at or near \"'pw'\"".to_owned(),
+            detail: Some("Failing row contains (7, null, pw).".to_owned()),
+            position: Some(28),
+            line: None,
+        });
+        let masked = error.without_secrets(Dialect::Postgres, sql);
+        assert_eq!(
+            masked.to_string(),
+            "syntax error at or near \"<hidden>\" (23502)\n\
+             Failing row contains (7, null, <hidden>)."
+        );
+        let Error::Server(masked) = masked else {
+            panic!("the kind of the error stays");
+        };
+        assert_eq!(masked.position, Some(28));
+        let lost = Error::ConnectionLost("Incorrect syntax near 'pw'.".to_owned());
+        assert_eq!(
+            lost.without_secrets(Dialect::SqlServer, sql),
+            Error::ConnectionLost("Incorrect syntax near '<hidden>'.".to_owned())
+        );
     }
 }

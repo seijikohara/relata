@@ -35,7 +35,7 @@ use reply::{integer, text};
 use suggest::{Descriptions, SeenKeys};
 use wire::{command, field};
 
-pub use changes::write_changes;
+pub use changes::{write_changes, write_notes};
 pub use words::{escape, quote, split_words};
 
 /// A list of databases with more numbers shows only the ones with keys.
@@ -253,6 +253,7 @@ impl Keys for RedisStore {
     fn plan(&self, changes: &[KeyChange]) -> ChangePlan {
         ChangePlan {
             commands: write_changes(changes, marker()),
+            notes: write_notes(changes),
             is_atomic: true,
         }
     }

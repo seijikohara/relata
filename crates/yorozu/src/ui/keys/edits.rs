@@ -419,12 +419,13 @@ mod tests {
 
     #[test]
     fn a_new_part_has_no_element_twice() {
-        use super::super::elements::append;
+        use super::super::elements::Known;
 
         let set = |items: &[&str]| KeyItems::Set(items.iter().map(|item| (*item).into()).collect());
         let mut items = set(&["a", "b"]);
-        append(&mut items, set(&["b", "c"])).unwrap();
+        let mut known = Known::new(&items);
+        known.append(&mut items, set(&["b", "c"])).unwrap();
         assert_eq!(items, set(&["a", "b", "c"]));
-        assert!(append(&mut items, list(&["a"])).is_err());
+        assert!(known.append(&mut items, list(&["a"])).is_err());
     }
 }

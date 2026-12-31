@@ -390,6 +390,11 @@ impl Grid {
         });
     }
 
+    /// Removes the selection.
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| table.clear_selection(cx));
+    }
+
     /// Shows the order of the rows in the headers again, after the owner of the
     /// grid did not accept another order.
     pub fn restore_order(&mut self, window: &mut Window, cx: &mut Context<Self>) {

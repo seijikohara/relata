@@ -13,7 +13,7 @@ use gpui_kit::{
     Styled as _, Subscription, WeakEntity, Window,
     component::{
         ActiveTheme as _, FocusableExt as _, Sizable as _, Size,
-        input::InputState,
+        input::{InputEvent, InputState},
         menu::{ContextMenuExt as _, PopupMenu},
         table::{DataTable, TableEvent, TableState},
     },
@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 use yorozu_core::{Data, Direction, Document};
 
-use super::{cells::cell_menu, columns::Column, pending::Key, values};
+use super::{cells::cell_menu, columns::Column, pending::Key, selection::Selected, values};
 use crate::ui::grid::{MARK_WIDTH, RowMark, open_at_anchor, text_width};
 
 const ROW_HEIGHT: f32 = 28.;
@@ -106,6 +106,8 @@ pub enum GridEvent {
     NeedMore,
     Select,
     Edit(usize, usize),
+    /// The user changed the text of the field.
+    Change,
     /// The user finished the field. The number is the distance to the column to edit next.
     Accept(Option<isize>),
     /// The user closed the field without a change.
@@ -133,6 +135,7 @@ pub(super) struct Editing {
     pub column: usize,
     pub input: Entity<InputState>,
     pub problem: Option<SharedString>,
+    _subscription: Subscription,
 }
 
 pub(super) struct Delegate {
@@ -247,8 +250,8 @@ impl Grid {
             .update(cx, |table, _| table.delegate_mut().menu = Some(menu));
     }
 
-    /// Replaces the columns and the rows. The columns keep their widths, and the selection
-    /// stays, if the new columns only follow the present ones.
+    /// Replaces the columns and the rows. The columns keep their widths if the new columns only
+    /// follow the present ones. The selection follows its documents and its columns.
     pub fn set_content(
         &mut self,
         columns: &[Column],
@@ -257,6 +260,7 @@ impl Grid {
         has_more: bool,
         cx: &mut Context<Self>,
     ) {
+        let selected = Selected::of(self, cx);
         self.table.update(cx, |table, cx| {
             // A larger text needs wider columns.
             let scale = cx.theme().font_size / px(DEFAULT_TEXT_SIZE);
@@ -290,12 +294,25 @@ impl Grid {
             }
             cx.notify();
         });
+        if let Some(selected) = selected {
+            selected.restore(self, cx);
+        }
         cx.notify();
     }
 
     /// Returns the rows.
     pub fn rows<'a>(&self, cx: &'a App) -> &'a [Row] {
         &self.table.read(cx).delegate().rows
+    }
+
+    /// Gives a row another key before the table gets the document with the key.
+    pub(super) fn rename(&mut self, from: &Key, to: &Key, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, _| {
+            let mut rows = table.delegate_mut().rows.iter_mut();
+            if let Some(row) = rows.find(|row| row.key == *from) {
+                row.key = to.clone();
+            }
+        });
     }
 
     /// Returns the column at a position.
@@ -336,6 +353,15 @@ impl Grid {
         (!rows.is_empty()).then(|| (rows, 0..table.delegate().headers.len()))
     }
 
+    /// Returns whether the selection has complete rows, and not single cells.
+    pub(super) fn has_selected_rows(&self, cx: &App) -> bool {
+        self.table.read(cx).selected_cells().is_none()
+    }
+
+    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| table.clear_selection(cx));
+    }
+
     /// Selects a cell, and scrolls to it.
     pub fn select(&mut self, row: usize, column: usize, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
@@ -374,12 +400,18 @@ impl Grid {
             input.select_all(window, cx);
             input.value()
         });
+        let changes = cx.subscribe(&input, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.emit(GridEvent::Change);
+            }
+        });
         self.table.update(cx, |table, cx| {
             table.delegate_mut().editing = Some(Editing {
                 row,
                 column,
                 input,
                 problem: None,
+                _subscription: changes,
             });
             cx.notify();
         });
@@ -392,11 +424,17 @@ impl Grid {
         Some(editing.input.read(cx).value())
     }
 
-    /// Moves the field to another row.
-    pub fn move_field(&mut self, row: usize, cx: &mut Context<Self>) {
+    /// Returns the cell of the field.
+    pub fn field_cell(&self, cx: &App) -> Option<(usize, usize)> {
+        let editing = self.table.read(cx).delegate().editing.as_ref()?;
+        Some((editing.row, editing.column))
+    }
+
+    /// Moves the field to another cell.
+    pub fn move_field(&mut self, row: usize, column: usize, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
             if let Some(editing) = &mut table.delegate_mut().editing {
-                editing.row = row;
+                (editing.row, editing.column) = (row, column);
             }
             cx.notify();
         });

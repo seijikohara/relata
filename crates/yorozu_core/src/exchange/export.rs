@@ -13,7 +13,7 @@ use serde::de::IgnoredAny;
 use super::{delimited::write_field, file_error};
 use crate::{
     Access, Column, ColumnDefinition, Control, Cursor, Engine, Error, Event, Kind, RelationKind,
-    Row, Session, Statement, TableName, TableQuery, TableStructure, Value, browse::all_rows,
+    Row, Session, Statement, TableName, TableQuery, TableStructure, Value, browse::all_rows, flush,
     worker::Origin, writer::Writer,
 };
 
@@ -531,7 +531,7 @@ fn create(path: &Path) -> io::Result<(PathBuf, Output)> {
 fn complete(exporter: Exporter<Output>) -> io::Result<tempfile::NamedTempFile> {
     let output = exporter.finish()?;
     let file = output.into_inner().map_err(|error| error.into_error())?;
-    file.as_file().sync_all()?;
+    flush(file.as_file())?;
     Ok(file)
 }
 

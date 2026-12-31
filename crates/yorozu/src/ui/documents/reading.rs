@@ -1,16 +1,23 @@
 //! Reads and counts the documents.
 
-use std::{sync::Arc, time::Duration};
+use std::{cell::OnceCell, sync::Arc, time::Duration};
 
 use gpui_kit::{AppContext as _, Context, SharedString, Window};
 use yorozu_core::{
-    Control, Document, DocumentChange, DocumentPage, DocumentQuery, Error, Mark, PlaceKind,
+    Control, Data, Document, DocumentChange, DocumentPage, DocumentQuery, Error, Mark, PlaceKind,
 };
 
 use super::{
-    DocumentsTab, Refusals, View, columns::Columns, documents, order::Order, pending::Key,
+    DocumentsTab, Refusals, View,
+    columns::{Columns, ID},
+    documents,
+    order::Order,
+    pending::Key,
 };
 use crate::{settings::Settings, ui::notices};
+
+const NO_IDENTIFIER: &str = "The document has no field _id, so Yorozu cannot find it again on the \
+                             server. Change it in a console.";
 
 /// The condition and the order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,6 +31,8 @@ pub(super) struct Query {
 pub(super) struct Stored {
     pub key: Key,
     pub document: Arc<Document>,
+    /// The reason of the document against changes, after the first question of the app.
+    pub refusal: OnceCell<Option<SharedString>>,
 }
 
 /// The documents that the app has read.
@@ -35,6 +44,9 @@ pub(super) struct Content {
     /// The query of the documents. The next page needs the same one.
     pub query: Option<DocumentQuery>,
     pub elapsed: Duration,
+    /// Whether the app read documents before the server got changes without a clear end. Such a
+    /// document does not tell whether the server has the changes.
+    pub is_outdated: bool,
 }
 
 /// The state of the last request to the server.
@@ -66,15 +78,23 @@ impl Content {
             next: None,
             query: None,
             elapsed: Duration::ZERO,
+            is_outdated: false,
         }
     }
 
     fn add(&mut self, page: DocumentPage) {
         for document in page.documents {
             self.columns.add(&document.value);
+            let is_object = matches!(document.value, Data::Object(_));
+            let key = if is_object && document.value.get(ID).is_none() {
+                Key::Position(self.documents.len())
+            } else {
+                Key::of(&document)
+            };
             self.documents.push(Stored {
-                key: Key::of(&document),
+                key,
                 document: Arc::new(document),
+                refusal: OnceCell::new(),
             });
         }
         self.next = page.next;
@@ -174,6 +194,7 @@ impl DocumentsTab {
                             this.content.query = Some(query);
                         }
                         this.content.add(page);
+                        this.resolve_unclear(window, cx);
                         this.find_refusals();
                         this.show_content(cx);
                         this.leave_lost_field(window, cx);
@@ -211,6 +232,12 @@ impl DocumentsTab {
             plan.err()
                 .map(|error| SharedString::from(error.to_string()))
         };
+        // A document without content has no reason of its own.
+        let empty = Document {
+            id: Data::text("empty"),
+            value: self.blank(),
+            version: None,
+        };
         // A part of a graph without its properties is possibly not complete.
         let insert = (!self.is_graph())
             .then(|| {
@@ -218,13 +245,38 @@ impl DocumentsTab {
                 refusal(blank.map(DocumentChange::Insert))
             })
             .flatten();
-        let first = self.content.documents.first();
-        let change = first.map(|stored| Ok(DocumentChange::Delete((*stored.document).clone())));
-        let change = change.and_then(refusal);
         self.refusals = Refusals {
-            change: change.or_else(|| insert.clone()),
+            change: refusal(Ok(DocumentChange::Delete(empty))),
             insert,
         };
+    }
+
+    /// Explains why a document accepts no change, although the place accepts changes.
+    pub(super) fn document_refusal(&self, key: &Key) -> Option<SharedString> {
+        if self.refusals.change.is_some() || matches!(key, Key::New(_)) {
+            return None;
+        }
+        if matches!(key, Key::Position(_)) {
+            return Some(NO_IDENTIFIER.into());
+        }
+        let mut stored = self.content.documents.iter();
+        let stored = stored.find(|stored| stored.key == *key)?;
+        let refusal = stored.refusal.get_or_init(|| {
+            let change = DocumentChange::Delete((*stored.document).clone());
+            let plan = documents(&self.store).and_then(|all| all.plan(&self.place, &[change]));
+            plan.err().map(|error| error.to_string().into())
+        });
+        refusal.clone()
+    }
+
+    /// Explains why the place or the document accepts no change. A new document accepts all
+    /// changes.
+    pub(super) fn change_refusal(&self, key: &Key) -> Option<SharedString> {
+        if matches!(key, Key::New(_)) {
+            return None;
+        }
+        let place = self.refusals.change.clone();
+        place.or_else(|| self.document_refusal(key))
     }
 
     /// Counts the documents that meet the condition.

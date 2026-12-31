@@ -1,8 +1,11 @@
 //! The tab with the keys of a Redis database.
 
 mod changes;
+mod files;
 mod lifetime;
+mod menu;
 mod password;
+mod targets;
 mod values;
 
 use std::{
@@ -11,7 +14,7 @@ use std::{
 };
 
 use yorozu::ui::keys::KeysTab;
-use yorozu_core::{Error, KeyItems, Place, PlaceKind};
+use yorozu_core::{Error, KeyItems, Place, PlaceKind, StreamEntry};
 
 use super::{
     demo::stores::{KeyServer, Request, SESSIONS},
@@ -184,7 +187,7 @@ impl Browser<'_> {
 
     fn unfinished_keys(&mut self) -> Option<String> {
         let tab = self.keys();
-        self.cx.update(|cx| tab.read(cx).unfinished_work())
+        self.cx.update(|cx| tab.read(cx).unfinished_work(cx))
     }
 
     /// Reviews the changes, and sends them.

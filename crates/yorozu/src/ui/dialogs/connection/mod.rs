@@ -116,6 +116,9 @@ struct Form {
     kind: DatabaseKind,
     color: u8,
     source: Source,
+    /// Whether the app selected “No password” because of a URL. The next URL can change the
+    /// source back to the Keychain.
+    has_automatic_source: bool,
     encryption: Encryption,
     is_protected: bool,
     /// Whether the DNS contains the servers of a MongoDB cluster.
@@ -307,6 +310,7 @@ impl Form {
                 PasswordSource::Ask => Source::Ask,
                 PasswordSource::Command(_) => Source::Command,
             },
+            has_automatic_source: false,
             encryption: match server.map(|server| &server.tls) {
                 Some(Tls::Off) => Encryption::Off,
                 Some(Tls::Unverified) => Encryption::Unverified,
@@ -415,13 +419,18 @@ impl Form {
         if let Some(password) = address.password {
             set(&self.password, password);
             self.source = Source::Keychain;
-        } else if self.is_new && matches!(self.kind, DatabaseKind::Store(_)) {
+            self.has_automatic_source = false;
+        } else if self.is_new && !self.is_file() {
+            // A server without SQL can accept a connection without a sign-in.
+            let needs_password = has_user || matches!(self.kind, DatabaseKind::Sql(_));
             // The other sources are a choice of the user.
-            self.source = match self.source {
-                Source::Keychain if !has_user => Source::None,
-                Source::None if has_user => Source::Keychain,
-                source => source,
-            };
+            if needs_password && self.has_automatic_source {
+                self.source = Source::Keychain;
+                self.has_automatic_source = false;
+            } else if !needs_password && self.source == Source::Keychain {
+                self.source = Source::None;
+                self.has_automatic_source = true;
+            }
         }
         match address.tls {
             Some(Tls::Off) => self.encryption = Encryption::Off,

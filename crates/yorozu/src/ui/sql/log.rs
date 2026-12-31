@@ -83,7 +83,8 @@ impl LogLine {
     }
 
     /// Describes an error. `start` is the position of the statement in the
-    /// script. The line does not contain the statement, because it can have a password.
+    /// script. The line does not contain the statement, because it can have a password. The
+    /// error has no password, although a server can repeat a part of the statement.
     pub fn of_error(error: &Error, statement: &str, start: usize) -> Self {
         let position = match error {
             Error::Server(error) => position(error, statement).map(|offset| start + offset),

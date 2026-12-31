@@ -7,9 +7,9 @@ use gpui_kit::{
     Window,
 };
 use yorozu_core::{
-    Connection, Control, Cursor, Error, Outcome, ScriptStatement, Session, plan_script,
+    Connection, Control, Cursor, Error, Notice, Outcome, ScriptStatement, Session, plan_script,
 };
-use yorozu_sql::mask_secrets;
+use yorozu_sql::{mask_failed_statement, mask_message, mask_secrets};
 
 use super::{
     Activity, Question, Shown, SqlEvent, SqlTab,
@@ -165,10 +165,17 @@ impl SqlTab {
             .as_ref()
             .map(|outcome| outcome.elapsed)
             .unwrap_or_default();
-        let masked = self.mask(text, cx);
+        let masked = self.mask(text, result.is_err(), cx);
         self.remember(&masked, &collected, elapsed, result.is_err(), time, cx);
-        let notices = collected.notices.iter().map(LogLine::of_notice);
-        self.log.extend(notices);
+        if let Some(engine) = self.engine(cx) {
+            // A warning can repeat a value of the statement.
+            let notices = collected.notices.iter().map(|notice| Notice {
+                text: mask_message(engine.dialect(), text, &notice.text),
+                ..notice.clone()
+            });
+            self.log
+                .extend(notices.map(|notice| LogLine::of_notice(&notice)));
+        }
         if collected.tables.is_empty() && result.is_ok() {
             let effect = self
                 .engine(cx)
@@ -262,9 +269,11 @@ impl SqlTab {
         cx.notify();
     }
 
-    /// Returns a statement without its passwords.
-    fn mask(&self, sql: &str, cx: &App) -> String {
+    /// Returns a statement without its passwords. A statement that failed can have a
+    /// mistake before a password.
+    fn mask(&self, sql: &str, has_failed: bool, cx: &App) -> String {
         match self.engine(cx) {
+            Some(engine) if has_failed => mask_failed_statement(engine.dialect(), sql),
             Some(engine) => mask_secrets(engine.dialect(), sql),
             // The user deleted the connection, so nobody knows the language.
             None => String::new(),
@@ -398,6 +407,7 @@ impl SqlTab {
             });
             let result = explaining.await;
             let _ = this.update(cx, |this, cx| {
+                let masked = this.mask(&sql, result.is_err(), cx);
                 let line = match result {
                     Ok(plan) => LogLine {
                         text: Some(plan.into()),
@@ -405,7 +415,7 @@ impl SqlTab {
                     },
                     Err(error) => LogLine::of_error(&error, &sql, statement.range.start),
                 };
-                let line = line.detail(excerpt(&this.mask(&sql, cx)));
+                let line = line.detail(excerpt(&masked));
                 mark_problem(&this.editor, Some(&line), cx);
                 this.log.push(line);
                 this.finish(cx);

@@ -126,6 +126,15 @@ fn the_shell_reads_and_changes_documents() {
     let sum: i64 = groups.iter().map(|group| number(group.get("orders"))).sum();
     assert_eq!((groups.len(), sum), (3, 2_400));
 
+    let replies = run(&store, "db.orders.insertOne({ _id: 7 })", 9).unwrap();
+    let message = |text: &str| Reply::Message(text.to_owned());
+    assert_eq!(replies, [message("Inserted the document 7.")]);
+    let replies = run(&store, "db.orders.findOne({ _id: 7 })", 9).unwrap();
+    let document = Data::parse("{_id: 7}").unwrap();
+    assert_eq!(replies, [Reply::Documents(vec![document])]);
+    let replies = run(&store, "db.orders.findOne({ _id: 8 })", 9).unwrap();
+    assert_eq!(replies, [message("No document fits the condition.")]);
+
     let replies = run(&store, "db.products.deleteMany({ stock: { $lt: 20 } })", 9).unwrap();
     assert!(matches!(&replies[..], [Reply::Message(text)] if text.starts_with("Deleted ")));
     let text = "db.products.countDocuments({ stock: { $lt: 20 } })";
@@ -209,10 +218,13 @@ fn a_node_has_neighbors() {
     );
     assert!(number(rows(&replies.unwrap()).1[0].first()) > 100);
     let replies = run(&store, "CREATE (n:Customer {name: 'Kai'})", 9);
-    let message = Reply::Message("Created 1 node.".to_owned());
-    assert_eq!(replies, Ok(vec![message]));
+    let message = "Created 1 node. Set 1 property. Added 1 label.";
+    assert_eq!(replies, Ok(vec![Reply::Message(message.to_owned())]));
     let replies = run(&store, "MATCH (n:Customer) DETACH DELETE n", 9).unwrap();
     assert!(matches!(&replies[..], [Reply::Message(text)] if text.starts_with("Deleted 61 nodes")));
+    let replies = run(&store, "MATCH (n:Customer) DETACH DELETE n", 9).unwrap();
+    let message = "The statement changed nothing.".to_owned();
+    assert_eq!(replies, [Reply::Message(message)]);
 }
 
 #[test]
@@ -256,7 +268,7 @@ fn the_history_has_no_password_and_the_names_complete() {
     for (console, text, typed, name) in consoles {
         let masked = console.mask_secrets(text);
         assert!(
-            !masked.contains("secret") && masked.contains("***"),
+            !masked.contains("secret") && masked.contains("<hidden>"),
             "{masked}"
         );
         let suggestions = console.suggest(typed, typed.len(), None);

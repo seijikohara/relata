@@ -70,3 +70,32 @@ fn a_new_relationship_needs_two_nodes(cx: &mut TestAppContext) {
     });
     assert_eq!(ends.to_vec(), ids);
 }
+
+#[gpui_kit::test]
+fn the_review_shows_no_property_that_the_server_does_not_get(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_recommendations();
+    desk.open_place(RECOMMENDATIONS, &customers());
+    desk.click("add-document");
+    desk.press("cmd-a");
+    desk.write("{\"name\": \"Aoi\", \"nickname\": null}");
+    desk.press("cmd-enter");
+    desk.press("cmd-s");
+    let label = desk.change_label();
+    assert!(label.contains("Aoi"), "{label}");
+    assert!(!label.contains("nickname"), "{label}");
+    desk.click("close-changes");
+    desk.click("discard");
+
+    // The same content of an old node removes the property.
+    desk.select_document(0, "city");
+    desk.click("edit-document");
+    desk.press("cmd-a");
+    desk.write("{\"name\": \"Aoi\", \"city\": null, \"nickname\": null}");
+    desk.press("cmd-enter");
+    desk.press("cmd-s");
+    let label = desk.change_label();
+    assert!(label.contains("city"), "{label}");
+    assert!(!label.contains("null"), "{label}");
+    assert!(!label.contains("nickname"), "{label}");
+}

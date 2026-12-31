@@ -15,7 +15,9 @@ mod panel;
 pub mod pending;
 mod reading;
 mod render;
+mod selection;
 mod structure;
+mod unclear;
 mod values;
 
 use std::sync::Arc;
@@ -229,8 +231,12 @@ impl DocumentsTab {
         }
         if !self.pending.is_empty() {
             let description = self.pending.describe(self.place.name());
+            return Some(format!("{description}. {}", self.pending.explain()));
+        }
+        if self.field.as_ref().is_some_and(|field| field.is_changed) {
+            let place = self.place.name();
             return Some(format!(
-                "{description}. The database does not have them yet."
+                "The text of a field in {place} is not a change yet."
             ));
         }
         self.panel.has_changes().then(|| {
@@ -344,21 +350,9 @@ impl DocumentsTab {
         let rows = self.rows();
         // The new rows are the last ones, so the user asks for the next page.
         let has_more = self.content.next.is_some() && !self.has_new_rows();
-        let selected = self.selected_row(cx).map(|row| row.key);
         self.grid.update(cx, |grid, cx| {
-            let column = grid.selected_cell(cx).map(|(_, column)| column);
             let columns = self.content.columns.list();
             grid.set_content(columns, &self.query.order, rows, has_more, cx);
-            // Another number of documents moves the selected one.
-            let position = grid
-                .rows(cx)
-                .iter()
-                .position(|row| Some(&row.key) == selected.as_ref());
-            if let (Some(row), Some(column)) = (position, column)
-                && grid.selected_cell(cx) != Some((row, column))
-            {
-                grid.select(row, column, cx);
-            }
         });
         self.place_field(cx);
         self.update_panel(cx);
@@ -381,6 +375,7 @@ impl DocumentsTab {
                 cx.notify();
             }
             GridEvent::Edit(row, column) => self.edit_cell(*row, *column, window, cx),
+            GridEvent::Change => self.follow_field(cx),
             GridEvent::Accept(step) => self.accept_field(*step, window, cx),
             GridEvent::Cancel => self.cancel_field(window, cx),
         }

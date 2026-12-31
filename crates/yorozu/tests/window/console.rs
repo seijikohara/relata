@@ -410,11 +410,35 @@ fn a_command_uses_the_database_of_the_connection_before_it_exists(cx: &mut TestA
     assert_eq!(server.documents_of(&orders("crm")).len(), before);
 
     // The first document created the database.
-    let connections = desk
-        .cx
-        .update(|cx| desk.shell.read(cx).connections().clone());
-    desk.act(|_, cx| connections.update(cx, |all, cx| all.refresh(CATALOG, cx)));
     assert_eq!(desk.console_place(&console), ("shop".to_owned(), false));
+}
+
+#[gpui_kit::test]
+fn only_a_change_reads_the_databases_again(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_new_catalog();
+    // The next reading of the databases would show the error.
+    server.fail_next(Request::Places, Error::Closed);
+    let problem = |desk: &mut Desk<'_>| {
+        desk.cx.update(|cx| {
+            let connections = desk.shell.read(cx).connections().read(cx);
+            let places = connections.store(CATALOG).unwrap().places(None).unwrap();
+            places.problem.is_some()
+        })
+    };
+    let console = desk.open_console(CATALOG, "db.orders.find({})");
+    desk.press("cmd-enter");
+    assert_eq!(desk.console_place(&console), ("shop".to_owned(), true));
+    assert!(!problem(&mut desk));
+
+    let console = desk.open_console(CATALOG, "db.orders.unknown({ total: 1 })");
+    desk.press("cmd-enter");
+    assert_eq!(desk.console_place(&console), ("shop".to_owned(), true));
+    assert!(!problem(&mut desk));
+
+    desk.open_console(CATALOG, "db.orders.insertOne({ total: 1 })");
+    desk.press("cmd-enter");
+    assert!(problem(&mut desk));
 }
 
 #[gpui_kit::test]

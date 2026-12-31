@@ -10,12 +10,12 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use tempfile::NamedTempFile;
 use yorozu_core::{
-    Control, DataStore, Error, KeyContent, KeyItems, KeyName, Keys, Place, ServerError,
+    Control, Data, DataStore, Error, KeyContent, KeyItems, KeyName, Keys, Place, ServerError,
 };
 
 use crate::{
     format,
-    ui::keys::{elements::append, scan::keys},
+    ui::keys::{elements::Known, scan::keys},
 };
 
 /// The number of attempts to read a value that another client changes at the same time.
@@ -36,6 +36,7 @@ fn read_all(
         let Some(mut content) = keys.read(place, name, None, control)? else {
             return Ok(None);
         };
+        let mut known = Known::new(&content.items);
         while let Some(next) = content.next.take() {
             if control.is_canceled() {
                 return Err(Error::Canceled);
@@ -44,7 +45,7 @@ fn read_all(
                 Ok(None) => return Ok(None),
                 Ok(Some(more)) => {
                     content.next = more.next;
-                    append(&mut content.items, more.items).is_ok()
+                    known.append(&mut content.items, more.items).is_ok()
                 }
                 Err(Error::Conflict(_)) => false,
                 Err(error) => return Err(error),
@@ -76,7 +77,7 @@ pub fn write_keys(
     on_progress: &mut dyn FnMut(u64),
 ) -> Result<u64, Error> {
     let keys = keys(store)?;
-    replace_file(path, |file| {
+    replace_file(path, control, |file| {
         let mut count = 0;
         write(file, b"[")?;
         for (index, name) in names.iter().enumerate() {
@@ -122,7 +123,7 @@ pub fn write_text(
 ) -> Result<(), Error> {
     let content = read_all(keys(store)?, place, name, control)?;
     match content.map(|content| content.items) {
-        Some(KeyItems::Text(text)) => write_bytes(&text, path),
+        Some(KeyItems::Text(text)) => write_bytes(&text, path, control),
         _ => Err(Error::Conflict(format!("the key {name}"))),
     }
 }
@@ -132,14 +133,28 @@ pub fn write_text(
 /// # Errors
 ///
 /// Returns an error if the file is not writable.
-pub fn write_bytes(bytes: &[u8], path: &Path) -> Result<(), Error> {
-    replace_file(path, |file| write(file, bytes))
+pub fn write_bytes(bytes: &[u8], path: &Path, control: &Control) -> Result<(), Error> {
+    replace_file(path, control, |file| write(file, bytes))
+}
+
+/// Returns the fields of an entry in the form for the file with the keys, with one line for
+/// each field.
+pub fn fields_text(fields: &Pairs) -> Vec<u8> {
+    let mut text = Vec::new();
+    // A list of bytes accepts every text.
+    let _ = write_pairs(&mut text, fields);
+    let document = std::str::from_utf8(&text).ok().map(Data::parse);
+    match document {
+        Some(Ok(document)) => document.to_pretty_text().into_bytes(),
+        _ => text,
+    }
 }
 
 /// Writes a new file next to the path, and moves it to the path at the end. An earlier file
-/// stays after a failure.
+/// stays after a failure and after a stop.
 fn replace_file<T>(
     path: &Path,
+    control: &Control,
     fill: impl FnOnce(&mut dyn Write) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let folder = path.parent().unwrap_or(Path::new("."));
@@ -148,6 +163,9 @@ fn replace_file<T>(
     let result = fill(&mut buffer)?;
     buffer.flush().map_err(|error| failure(&error))?;
     drop(buffer);
+    if control.is_canceled() {
+        return Err(Error::Canceled);
+    }
     file.persist(path).map_err(|error| failure(&error.error))?;
     Ok(result)
 }

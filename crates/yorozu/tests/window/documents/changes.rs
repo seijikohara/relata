@@ -175,7 +175,40 @@ fn the_review_shows_the_identifier_of_a_new_document(cx: &mut TestAppContext) {
     );
     desk.click("apply-changes");
     let documents = server.documents_of(&collection(PRODUCTS));
-    assert_eq!(documents.last().unwrap().get("_id"), Some(&id));
+    let stored = documents.last().unwrap();
+    assert_eq!(stored.get("_id"), Some(&id));
+    assert_eq!(stored.get("at").unwrap().to_text(), time);
+}
+
+#[gpui_kit::test]
+fn the_review_shows_the_calculated_values_of_a_text(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_products();
+    let id = on_server(&server, 0, "_id").unwrap();
+    desk.select_document(0, "name");
+    desk.click("edit-document");
+    desk.write_text(&format!(
+        "{{_id: {}, lot: ObjectId(), at: new Date()}}",
+        id.to_text()
+    ));
+    let lot = desk.document_value(0, "lot").unwrap().to_text();
+    let time = desk.document_value(0, "at").unwrap().to_text();
+    assert!(!lot.contains("()") && !time.contains("()"), "{lot} {time}");
+
+    desk.press("cmd-s");
+    let label = desk.act(|window, _| {
+        let row = window.find(("change", 0_usize));
+        row.label().map(ToString::to_string).unwrap()
+    });
+    desk.click("copy-commands");
+    let commands = desk.cx.read_from_clipboard().unwrap().text().unwrap();
+    for value in [&lot, &time] {
+        assert!(label.contains(value.as_str()), "{label}");
+        assert!(commands.contains(value.as_str()), "{commands}");
+    }
+    desk.click("apply-changes");
+    assert_eq!(on_server(&server, 0, "lot").unwrap().to_text(), lot);
+    assert_eq!(on_server(&server, 0, "at").unwrap().to_text(), time);
 }
 
 #[gpui_kit::test]
@@ -197,6 +230,29 @@ fn an_unfinished_text_is_unfinished_work(cx: &mut TestAppContext) {
     assert!(desk.has_element("perform"));
     desk.click("cancel");
     assert!(desk.has_element("accept-value"));
+}
+
+#[gpui_kit::test]
+fn the_text_of_an_open_cell_is_unfinished_work(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_products();
+    desk.select_document(0, "stock");
+    desk.press("enter");
+    assert_eq!(desk.document_work(), None);
+    let stock = desk.of_grid(Grid::field_text).unwrap();
+    desk.press("cmd-a");
+    desk.write("77");
+    let work = desk.document_work().unwrap();
+    assert!(work.contains("not a change yet"), "{work}");
+    desk.press("cmd-w");
+    assert!(desk.has_element("perform"));
+    desk.click("cancel");
+    // The first text is not a change.
+    desk.press("cmd-a");
+    desk.write(&stock);
+    assert_eq!(desk.document_work(), None);
+    desk.press("escape");
+    assert_eq!(desk.document_work(), None);
 }
 
 #[gpui_kit::test]
@@ -242,6 +298,35 @@ fn an_incomplete_change_leaves_the_list(cx: &mut TestAppContext) {
     let stored = on_server(&server, 0, "stock");
     assert_eq!(desk.document_value(0, "stock"), stored);
     assert_eq!(desk.document_value(1, "stock"), Some(Data::integer(78)));
+}
+
+#[gpui_kit::test]
+fn an_unclear_change_stays_in_the_list(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_products();
+    let id = on_server(&server, 1, "_id").unwrap();
+    desk.edit_document(0, "stock", "77");
+    server.change(&collection(PRODUCTS), &id, "stock", Data::integer(5));
+    let lost = Error::ConnectionLost("The server closed the connection.".to_owned());
+    server.fail_next(Request::Apply, lost);
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    desk.click("close-changes");
+    // The table shows the present content.
+    assert_eq!(desk.document_value(1, "stock"), Some(Data::integer(5)));
+    assert_eq!(
+        desk.pending_documents().unwrap(),
+        "1 change in products: 1 updated"
+    );
+    // The documents show that the server did not perform the change.
+    let work = desk.document_work().unwrap();
+    assert!(work.contains("does not have them yet"), "{work}");
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    assert_eq!(on_server(&server, 0, "stock"), Some(Data::integer(77)));
+    desk.edit_document(0, "stock", "78");
+    let work = desk.document_work().unwrap();
+    assert!(work.contains("does not have them yet"), "{work}");
 }
 
 #[gpui_kit::test]

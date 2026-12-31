@@ -14,8 +14,8 @@ mod send;
 use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, ParentElement as _, SharedString,
-    Subscription, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, ListAlignment, ListState,
+    ParentElement as _, SharedString, Subscription, Window,
     component::{
         WindowExt as _,
         dialog::{DialogEntrance, DialogId},
@@ -24,11 +24,11 @@ use gpui_kit::{
     px,
 };
 use yorozu_core::{
-    ChangeKind, ChangePlan, ChangeReport, Control, DataStore, Error, Permit, Place, PlaceKind,
-    StoreKind,
+    ChangeKind, ChangePlan, ChangeReport, Control, DataStore, Error, Permit, Place, StoreKind,
 };
 
 pub use documents::DocumentChanges;
+pub(in crate::ui) use documents::{changed_fields, stored_form};
 pub use keys::{KeyChanges, period};
 
 use send::{Conflict, Outcome, send};
@@ -39,6 +39,7 @@ use crate::{
     ui::{
         dialogs::{Dialog, keep_open},
         notices,
+        sidebar::place_in_sentence,
     },
 };
 
@@ -48,7 +49,9 @@ const WIDTH: f32 = 880.;
 const SHOWN_CHANGES: usize = 300;
 /// The number of characters of a command on the sheet.
 const SHOWN_CHARACTERS: usize = 20_000;
-const CHECK_DATA: &str = "Check the data before you apply the changes again.";
+/// The height above and below the visible part where the list draws changes in advance.
+const LIST_OVERDRAW: f32 = 460.;
+const NO_UNDO: &str = "Yorozu cannot undo them, because it cannot restore the earlier content.";
 
 /// The kind of the changes, and the place that they concern.
 pub trait Subject: Clone + Send + Sync + 'static {
@@ -144,7 +147,9 @@ pub enum ReviewEvent {
     /// closes now, for `unfinished_work`. The next event `Working(None)` ends the work.
     Working(Option<String>),
     /// The server performed the first changes of the list. The owner removes the same
-    /// number of changes from the start of its list, and reads the content again.
+    /// number of changes from the start of its list, and reads the content again. The number
+    /// is 0 if the server possibly has the changes of the list. They stay in the list, and the
+    /// user decides after a look at the present content.
     Applied(usize),
     /// The server possibly performed a part of the changes, and nobody knows which part. The
     /// owner removes this number of changes from the start of its list, and reads the content
@@ -246,9 +251,32 @@ struct Failure {
     position: Option<usize>,
     /// The present content for the changes that can have a conflict.
     conflicts: Vec<Conflict>,
-    /// Whether the server possibly performed a part of the changes. The user cannot send
-    /// them again.
-    is_incomplete: bool,
+    end: End,
+}
+
+/// What Yorozu knows about the remaining changes after a failure.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// The server does not have the changes.
+    Refused,
+    /// The connection ended before the answer, so the server has the changes or not.
+    Unclear,
+    /// The server possibly performed a part of the changes. The user cannot send them again.
+    Incomplete,
+}
+
+impl End {
+    fn of(error: &Error) -> Self {
+        match error {
+            Error::Incomplete(_) => Self::Incomplete,
+            // Yorozu cannot tell whether the connection ended before the server received the
+            // changes.
+            Error::CommitUnknown | Error::ConnectionLost(_) | Error::CancelFailed(_) => {
+                Self::Unclear
+            }
+            _ => Self::Refused,
+        }
+    }
 }
 
 struct Review<S: Subject> {
@@ -258,6 +286,9 @@ struct Review<S: Subject> {
     report: Report,
     dialog: Option<DialogId>,
     descriptions: Vec<Description>,
+    /// The scroll position and the heights of the list. The list draws only the visible
+    /// changes, because a change can have many parts.
+    rows: ListState,
     plan: ChangePlan,
     editor: Entity<EditorState>,
     /// Explains that the text of the commands is not complete.
@@ -327,7 +358,7 @@ fn show<S: Subject>(
         }
     };
     let count = format::count(request.changes.len(), "change");
-    let place = place_name(request.subject.place());
+    let place = place_in_sentence(request.subject.place());
     let title = SharedString::from(match direction {
         Direction::Apply => format!("{count} in {place}"),
         Direction::Undo => format!("Undo {count} in {place}"),
@@ -348,6 +379,11 @@ fn show<S: Subject>(
         report,
         dialog: None,
         descriptions: describe(&request),
+        rows: ListState::new(
+            row_count(request.changes.len()),
+            ListAlignment::Top,
+            px(LIST_OVERDRAW),
+        ),
         plan,
         editor,
         note,
@@ -384,12 +420,10 @@ fn show<S: Subject>(
     focus.focus(window, cx);
 }
 
-/// Returns the name of a place for a sentence. The name of a Redis database is a number.
-fn place_name(place: &Place) -> String {
-    match place.kind {
-        PlaceKind::KeySpace => format!("database {}", place.name()),
-        _ => place.name().to_owned(),
-    }
+/// Returns the number of rows for a number of changes. One row counts the changes that the
+/// list does not show.
+fn row_count(changes: usize) -> usize {
+    changes.min(SHOWN_CHANGES + 1)
 }
 
 fn describe<S: Subject>(request: &Request<S>) -> Vec<Description> {
@@ -399,29 +433,34 @@ fn describe<S: Subject>(request: &Request<S>) -> Vec<Description> {
         .collect()
 }
 
-/// Explains a failure. The server can still perform the changes after a cancellation without
-/// an answer.
-fn explain(error: &Error) -> String {
-    match error {
-        Error::CancelFailed(_) => format!("{error} {CHECK_DATA}"),
-        error => error.to_string(),
-    }
-}
-
 impl<S: Subject> Review<S> {
     fn is_running(&self) -> bool {
         matches!(self.state, State::Running(_))
     }
 
-    /// Returns whether the sheet can only close.
-    fn is_incomplete(&self) -> bool {
-        matches!(&self.state, State::Failed(failure) if failure.is_incomplete)
+    /// Returns what Yorozu knows about the changes after a failure.
+    fn end(&self) -> Option<End> {
+        match &self.state {
+            State::Failed(failure) => Some(failure.end),
+            _ => None,
+        }
+    }
+
+    /// Returns whether the sheet can send its changes. After an unclear end, the user looks at
+    /// the content first, and opens the sheet again. Only the sheet has the changes of a
+    /// reversal, so they stay possible.
+    fn can_send(&self) -> bool {
+        match self.end() {
+            Some(End::Incomplete) => false,
+            Some(End::Unclear) => self.direction == Direction::Undo,
+            Some(End::Refused) | None => true,
+        }
     }
 
     /// Explains what happens if the app quits while the server receives the changes.
     fn describe_work(&self) -> String {
         let count = format::count(self.request.changes.len(), "change");
-        let place = place_name(self.request.subject.place());
+        let place = place_in_sentence(self.request.subject.place());
         let work = match self.direction {
             Direction::Apply => format!("Yorozu is applying {count} to {place}."),
             Direction::Undo => format!("Yorozu is reverting {count} in {place}."),
@@ -435,11 +474,12 @@ impl<S: Subject> Review<S> {
     }
 
     fn perform(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_running() || self.is_incomplete() || self.request.changes.is_empty() {
+        if self.is_running() || !self.can_send() || self.request.changes.is_empty() {
             return;
         }
         let control = Control::default();
         self.state = State::Running(control.clone());
+        self.rows.remeasure();
         (self.report)(ReviewEvent::Working(Some(self.describe_work())), window, cx);
         let (request, is_atomic) = (self.request.clone(), self.plan.is_atomic);
         let running = cx.background_spawn(async move { send(&request, is_atomic, &control) });
@@ -462,17 +502,20 @@ impl<S: Subject> Review<S> {
         let Outcome { report, conflicts } = outcome;
         let count = self.request.changes.len();
         let applied = report.applied.min(count);
-        let is_incomplete = applied < count && matches!(report.failure, Some(Error::Incomplete(_)));
+        let end = report.failure.as_ref().filter(|_| applied < count);
+        let end = end.map_or(End::Refused, End::of);
         self.state = State::Idle;
         (self.report)(ReviewEvent::Working(None), window, cx);
         let event = match self.direction {
-            Direction::Apply if is_incomplete && self.plan.is_atomic => {
+            Direction::Apply if end == End::Incomplete && self.plan.is_atomic => {
                 Some(ReviewEvent::Incomplete(count))
             }
             // The server stopped during the change after the last complete one.
-            Direction::Apply if is_incomplete => Some(ReviewEvent::Incomplete(applied + 1)),
+            Direction::Apply if end == End::Incomplete => {
+                Some(ReviewEvent::Incomplete(applied + 1))
+            }
             Direction::Apply if applied > 0 => Some(ReviewEvent::Applied(applied)),
-            Direction::Undo if applied > 0 || is_incomplete => Some(ReviewEvent::Reverted),
+            Direction::Undo if applied > 0 || end != End::Refused => Some(ReviewEvent::Reverted),
             _ => None,
         };
         if applied > 0 {
@@ -489,6 +532,9 @@ impl<S: Subject> Review<S> {
         if let Some(event) = event {
             (self.report)(event, window, cx);
         }
+        if self.direction == Direction::Apply && end == End::Unclear {
+            (self.report)(ReviewEvent::Applied(0), window, cx);
+        }
         let error = match report.failure {
             Some(error) if applied < count => error,
             // The server has all changes, so the error is only a warning.
@@ -498,18 +544,21 @@ impl<S: Subject> Review<S> {
                 return;
             }
         };
-        let is_refused = !self.plan.is_atomic && error != Error::Canceled;
+        let is_refused = !self.plan.is_atomic && error != Error::Canceled && end != End::Unclear;
         self.state = State::Failed(Failure {
-            message: explain(&error).into(),
+            message: error.to_string().into(),
             position: is_refused.then_some(0),
             conflicts,
-            is_incomplete,
+            end,
         });
         if applied > 0 {
             self.show_remaining(window, cx);
+        } else {
+            // The present content after a conflict changes the heights.
+            self.rows.remeasure();
         }
-        if is_incomplete {
-            // The button that sends the changes disappears.
+        if end != End::Refused {
+            // The Return key must not send the changes again.
             self.focus[0].focus(window, cx);
         }
         cx.notify();
@@ -518,6 +567,7 @@ impl<S: Subject> Review<S> {
     /// Shows only the changes that the server does not have.
     fn show_remaining(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.descriptions = describe(&self.request);
+        self.rows.reset(row_count(self.request.changes.len()));
         let store = &self.request.store;
         // The server accepted the plan with all changes, so the plan for a part is valid.
         self.plan = self
@@ -547,36 +597,26 @@ impl<S: Subject> Review<S> {
         }
         let count = format::count(applied, "change");
         let warning = self.warning.take();
+        let needs_attention = warning.is_some();
+        let message = warning.unwrap_or_default();
         if self.direction == Direction::Undo {
             let title = format!("Reverted {count}");
-            match warning {
-                Some(warning) => notices::warn(title, warning, None, window, cx),
-                None => notices::inform(title, "", window, cx),
-            }
+            notices::report_changes(title, message, needs_attention, None, window, cx);
             return;
         }
         let title = format!("Applied {count}");
-        if let Some(undo) = self.undo_request() {
-            let report = self.report.clone();
-            let open = move |window: &mut Window, cx: &mut App| {
-                show(undo.clone(), Direction::Undo, report.clone(), window, cx);
-            };
-            match warning {
-                Some(warning) => {
-                    notices::warn(title, warning, Some(("Undo…", Rc::new(open))), window, cx);
-                }
-                None => notices::offer(title, "Undo…", open, window, cx),
-            }
-        } else {
-            let reason = "Yorozu cannot undo them, because it cannot restore the earlier content.";
-            match warning {
-                Some(warning) => {
-                    let message = format!("{warning}\n{reason}");
-                    notices::warn(title, message, None, window, cx);
-                }
-                None => notices::inform(title, reason, window, cx),
-            }
-        }
+        let Some(undo) = self.undo_request() else {
+            let message = format!("{message}\n{NO_UNDO}");
+            let message = message.trim_start().to_owned();
+            notices::report_changes(title, message, needs_attention, None, window, cx);
+            return;
+        };
+        let report = self.report.clone();
+        let open = move |window: &mut Window, cx: &mut App| {
+            show(undo.clone(), Direction::Undo, report.clone(), window, cx);
+        };
+        let open = Some(Rc::new(open) as _);
+        notices::report_changes(title, message, needs_attention, open, window, cx);
     }
 
     /// Returns the changes that restore the earlier content.
@@ -605,11 +645,18 @@ impl<S: Subject> Review<S> {
     /// Removes the changes after a question.
     fn ask_to_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let count = format::count(self.request.changes.len(), "change");
+        let explanation = if self.end() == Some(End::Unclear) {
+            "Yorozu removes the changes from the tab. The server possibly has them already, and \
+             Yorozu does not revert them there."
+        } else {
+            // The server can have them from an earlier attempt without an answer.
+            "Yorozu removes the changes from the tab, and does not send them to the server."
+        };
         let review = cx.weak_entity();
         Dialog::new(format!("Discard {count}?"), "Discard")
             .dangerous()
             .confirm(
-                "Yorozu removes the changes from the tab. The server does not have them.",
+                explanation,
                 move |window, cx| {
                     let _ = review.update(cx, |review, cx| {
                         (review.report)(ReviewEvent::Discarded, window, cx);
@@ -625,14 +672,6 @@ impl<S: Subject> Review<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_unclear_end_asks_for_a_check() {
-        let error = Error::CancelFailed("The server did not answer.".to_owned());
-        assert!(explain(&error).ends_with(CHECK_DATA));
-        let refusal = Error::NotPossible("The server is a replica.".to_owned());
-        assert_eq!(explain(&refusal), refusal.to_string());
-    }
 
     #[test]
     fn the_text_of_the_commands_has_a_limit() {

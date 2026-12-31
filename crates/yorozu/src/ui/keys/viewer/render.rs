@@ -23,7 +23,7 @@ use crate::{
     assets::IconName,
     theme::{BODY, CAPTION},
     ui::{
-        elements::{caption, copy, icon_button},
+        elements::{banner, caption, copy, icon_button},
         keys::{bytes, hex, size},
     },
 };
@@ -79,7 +79,7 @@ impl Viewer {
                             icon_button("edit-value", IconName::Pencil, "Edit the value")
                                 .disabled(fixed.is_some())
                                 .when_some(fixed, |this, reason| this.tooltip(reason))
-                                .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Edit))),
                         )
                         .child(
                             icon_button("copy-value", IconName::Copy, "Copy the value").on_click(
@@ -232,12 +232,23 @@ impl Render for Viewer {
             .clone()
             .map(|shown| self.render_header(&shown, cx));
         let note = self.note.clone().filter(|_| !self.is_editing());
+        let loss = self.loss.clone().map(|loss| {
+            let text = div()
+                .id("value-problem")
+                .role(Role::Status)
+                .aria_label(loss.clone())
+                .test_support()
+                .min_w_0()
+                .child(loss);
+            banner(IconName::CircleAlert, cx.theme().red, text, cx)
+        });
         v_flex()
             .id("value")
             .track_focus(&self.focus)
             .size_full()
             .min_h_0()
             .children(header)
+            .children(loss)
             .children(note.map(|note| caption(note, cx).flex_none().px_3().py_1p5()))
             .child(div().flex_1().min_h_0().child(content))
     }

@@ -208,6 +208,26 @@ fn a_label_and_a_numbered_database_open_a_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_numbered_database_has_a_noun(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_sessions();
+    // The noun finds the database in the list of all names.
+    desk.press("cmd-k");
+    desk.write("database 0");
+    desk.press("enter");
+    assert!(desk.cx.update(|cx| desk.shell.read(cx).keys().is_some()));
+    let titles = desk.act(|window, _| {
+        let buttons = (0..10_usize).filter_map(|tab| window.try_find(("close-tab", tab)));
+        let labels = buttons.filter_map(|button| button.label().map(ToString::to_string));
+        labels.collect::<Vec<_>>()
+    });
+    assert!(
+        titles.contains(&"Close Database 0".to_owned()),
+        "{titles:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn a_protected_store_accepts_changes_for_a_time(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.protect(CATALOG);

@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::words::{Word, split};
 
 /// Replaces a password.
-const HIDDEN: &str = "***";
+const HIDDEN: &str = "<hidden>";
 /// The settings of the server that contain a password.
 const SECRET_SETTINGS: [&str; 6] = [
     "requirepass",
@@ -191,55 +191,58 @@ mod tests {
     #[test]
     fn a_password_disappears() {
         for (text, masked) in [
-            ("AUTH pw", "AUTH ***"),
-            ("auth \"user\" 'p w'", "auth \"user\" ***"),
+            ("AUTH pw", "AUTH <hidden>"),
+            ("auth \"user\" 'p w'", "auth \"user\" <hidden>"),
             (
                 "HELLO 3 AUTH user pw SETNAME a",
-                "HELLO 3 AUTH user *** SETNAME a",
+                "HELLO 3 AUTH user <hidden> SETNAME a",
             ),
             (
                 "CONFIG SET maxmemory 1 RequirePass pw masterauth pw2",
-                "CONFIG SET maxmemory 1 RequirePass *** masterauth ***",
+                "CONFIG SET maxmemory 1 RequirePass <hidden> masterauth <hidden>",
             ),
             (
                 "ACL SETUSER u on >pw <old #0a1b ~* +@all",
-                "ACL SETUSER u on *** *** *** ~* +@all",
+                "ACL SETUSER u on <hidden> <hidden> <hidden> ~* +@all",
             ),
-            ("MIGRATE h 1 k 0 9 AUTH pw", "MIGRATE h 1 k 0 9 AUTH ***"),
+            (
+                "MIGRATE h 1 k 0 9 AUTH pw",
+                "MIGRATE h 1 k 0 9 AUTH <hidden>",
+            ),
             (
                 "MIGRATE h 1 \"\" 0 9 AUTH2 u pw KEYS a",
-                "MIGRATE h 1 \"\" 0 9 AUTH2 u *** KEYS a",
+                "MIGRATE h 1 \"\" 0 9 AUTH2 u <hidden> KEYS a",
             ),
             (
                 "MIGRATE h 1 \"\" 0 9 COPY AUTH2 auth pw KEYS a auth b",
-                "MIGRATE h 1 \"\" 0 9 COPY AUTH2 auth *** KEYS a auth b",
+                "MIGRATE h 1 \"\" 0 9 COPY AUTH2 auth <hidden> KEYS a auth b",
             ),
             (
                 "MIGRATE h 1 \"\" 0 9 AUTH2 u auth KEYS a",
-                "MIGRATE h 1 \"\" 0 9 AUTH2 u *** KEYS a",
+                "MIGRATE h 1 \"\" 0 9 AUTH2 u <hidden> KEYS a",
             ),
             (
                 "MIGRATE h 1 auth 0 9 AUTH pw",
-                "MIGRATE h 1 auth 0 9 AUTH ***",
+                "MIGRATE h 1 auth 0 9 AUTH <hidden>",
             ),
             (
                 "HELLO 3 SETNAME auth AUTH user pw",
-                "HELLO 3 SETNAME auth AUTH user ***",
+                "HELLO 3 SETNAME auth AUTH user <hidden>",
             ),
             // The user forgot an argument.
-            ("HELLO AUTH user pw", "HELLO AUTH user ***"),
-            ("HELLO 3 AUTH pw", "HELLO 3 AUTH ***"),
-            ("MIGRATE h 1 k 0 AUTH pw", "MIGRATE h 1 k 0 AUTH ***"),
-            ("AUTH \"not finished", "AUTH ***"),
+            ("HELLO AUTH user pw", "HELLO AUTH user <hidden>"),
+            ("HELLO 3 AUTH pw", "HELLO 3 AUTH <hidden>"),
+            ("MIGRATE h 1 k 0 AUTH pw", "MIGRATE h 1 k 0 AUTH <hidden>"),
+            ("AUTH \"not finished", "AUTH <hidden>"),
             (
                 "\u{3000}CONFIG SET requirepass pw\u{a0}\nGET a",
-                "\u{3000}CONFIG SET requirepass ***\u{a0}\nGET a",
+                "\u{3000}CONFIG SET requirepass <hidden>\u{a0}\nGET a",
             ),
-            ("\u{a0}# AUTH pw", "\u{a0}# AUTH ***"),
-            ("# AUTH pw", "# AUTH ***"),
+            ("\u{a0}# AUTH pw", "\u{a0}# AUTH <hidden>"),
+            ("# AUTH pw", "# AUTH <hidden>"),
             (
                 "GET a\r\n  AUTH pw\r\nGET b",
-                "GET a\r\n  AUTH ***\r\nGET b",
+                "GET a\r\n  AUTH <hidden>\r\nGET b",
             ),
         ] {
             assert_eq!(mask(text), masked);
@@ -254,7 +257,11 @@ mod tests {
         };
         let set = "CONFIG SET requirepass hunter2 masterauth hunter2-old";
         for (text, line, hidden) in [
-            ("no 'hunter2' or hunter2-old", set, "no '***' or ***"),
+            (
+                "no 'hunter2' or hunter2-old",
+                set,
+                "no '<hidden>' or <hidden>",
+            ),
             // The server repeats only the start of the password.
             (
                 "unknown command 'CONFIG', with args beginning with: 'SET' 'requirepass' 'hunt",
@@ -264,11 +271,11 @@ mod tests {
             (
                 "bad modifier '>pw'",
                 "ACL SETUSER a >pw",
-                "bad modifier '***'",
+                "bad modifier '<hidden>'",
             ),
-            ("bad 'p w'", r#"AUTH "p\nw""#, "bad '***'"),
+            ("bad 'p w'", r#"AUTH "p\nw""#, "bad '<hidden>'"),
             // One character and an empty value do not destroy the text.
-            ("a bad value 'a'", "AUTH a", "a bad value '***'"),
+            ("a bad value 'a'", "AUTH a", "a bad value '<hidden>'"),
             ("a bad value", "AUTH \"\"", "a bad value"),
             // A command without a password keeps the complete text.
             (

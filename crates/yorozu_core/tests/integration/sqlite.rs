@@ -18,7 +18,7 @@ use crate::{
     compare::check_compare,
     exchange::{check_copy, check_large_files},
     servers::{change, create_numbers, events, rows, rows_of, try_run, value, write},
-    shared::{check_filter, check_pages},
+    shared::{check_filter, check_mistakes, check_pages},
     suggest::check_suggestions,
 };
 
@@ -342,6 +342,20 @@ fn pages_contain_all_rows_in_order() {
 fn a_filter_finds_the_rows() {
     let (_folder, connection) = database();
     check_filter(&connection);
+}
+
+#[test]
+fn a_mistake_does_not_show_a_password() {
+    let (_folder, connection) = database();
+    check_mistakes(&connection);
+    let session = connection.main();
+    let error = try_run(session, Access::Write, "UPDATE t SET pasword 'hunter2'").unwrap_err();
+    // The user still sees the place of the mistake.
+    let text = error.to_string();
+    assert!(
+        text.starts_with("near \"<hidden>\": syntax error"),
+        "{text}"
+    );
 }
 
 #[test]

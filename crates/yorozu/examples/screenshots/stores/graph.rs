@@ -92,12 +92,41 @@ impl Graph {
         })
     }
 
+    /// Replaces the content of a node or of a relationship.
+    fn put(&mut self, id: &str, value: &Data) {
+        match value {
+            Data::Node(new) => {
+                let mut nodes = self.nodes.iter_mut();
+                nodes
+                    .find(|node| node.id == id)
+                    .into_iter()
+                    .for_each(|node| node.clone_from(new));
+            }
+            Data::Relationship(new) => {
+                let mut steps = self.relationships.iter_mut();
+                steps
+                    .find(|step| step.id == id)
+                    .into_iter()
+                    .for_each(|step| step.clone_from(new));
+            }
+            _ => {}
+        }
+    }
+
     /// Removes a node with its relationships, or a relationship.
     fn remove(&mut self, id: &str) {
         self.nodes.retain(|node| node.id != id);
         self.relationships
             .retain(|step| ![&step.id, &step.start, &step.end].contains(&&id.to_owned()));
     }
+}
+
+/// Sorts properties by name, as the app shows them. A property with the value null does not
+/// exist.
+fn ordered(mut properties: Fields) -> Fields {
+    properties.retain(|(_, value)| *value != Data::Null);
+    properties.sort_by(|(left, _), (right, _)| left.cmp(right));
+    properties
 }
 
 fn node_document(node: &Node) -> Document {
@@ -166,6 +195,7 @@ impl Sample<Graph> {
             Some((_, current)) => *current = value,
             None => properties.push((name.to_owned(), value)),
         }
+        *properties = ordered(std::mem::take(properties));
     }
 
     /// Deletes a node with its relationships, or a relationship, like another user.
@@ -281,6 +311,7 @@ impl Documents for Sample<Graph> {
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
         Ok(ChangePlan {
             commands: write_changes(place, changes)?,
+            notes: Vec::new(),
             is_atomic: true,
         })
     }
@@ -295,7 +326,7 @@ impl Documents for Sample<Graph> {
         // The real app also checks all changes before the first one.
         write_changes(place, changes)?;
         self.request(Request::Apply, control, |data| {
-            changes::apply(data, changes)
+            changes::apply(data, place, changes)
         })
     }
 }

@@ -1,12 +1,16 @@
 //! The tab with the documents of a collection, or with the parts of a graph.
 
 mod changes;
+mod columns;
 mod editing;
 mod files;
 mod graph;
 mod menu;
+mod notices;
+mod refusals;
+mod unclear;
 
-use gpui_kit::Focusable as _;
+use gpui_kit::{Focusable as _, component::WindowExt as _};
 use yorozu::ui::documents::{DocumentsTab, View, grid::Grid};
 use yorozu_core::{Data, Error, Place, PlaceKind};
 
@@ -21,6 +25,9 @@ const PAGE: usize = 500;
 fn collection(name: &str) -> Place {
     Place::new(PlaceKind::Collection, ["shop", name])
 }
+
+/// Something that the user does in the window.
+type UserStep<'a> = &'a dyn Fn(&mut Window, &mut App);
 
 impl Desk<'_> {
     fn documents(&mut self) -> Entity<DocumentsTab> {
@@ -103,6 +110,35 @@ impl Desk<'_> {
 
     fn document_work(&mut self) -> Option<String> {
         self.of_documents(|tab, _| tab.unfinished_work())
+    }
+
+    /// Starts to read the documents again, and performs steps before the answer.
+    fn during_the_reading(&mut self, steps: &[UserStep<'_>]) {
+        self.begin(|window, cx| window.press("cmd-r", cx));
+        for step in steps {
+            self.begin(|window, cx| step(window, cx));
+        }
+        self.finish();
+    }
+
+    /// Replaces the text of the selected cell without an end before the answer.
+    fn type_during_the_reading(&mut self, text: &str) {
+        self.during_the_reading(&[
+            &|window, cx| window.press("enter", cx),
+            &|window, cx| window.press("cmd-a", cx),
+            &|window, cx| window.input(text, cx),
+        ]);
+    }
+
+    fn notice_count(&mut self) -> usize {
+        self.act(|window, cx| window.notifications(cx).len())
+    }
+
+    fn change_label(&mut self) -> String {
+        self.act(|window, _| {
+            let row = window.find(("change", 0_usize));
+            row.label().map(ToString::to_string).unwrap()
+        })
     }
 }
 

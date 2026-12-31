@@ -79,6 +79,14 @@ impl Panel {
         self.editing.as_ref().map(|editing| &editing.subject)
     }
 
+    /// Returns the start of the edit of an old document.
+    pub fn origin_mut(&mut self) -> Option<&mut Origin> {
+        match &mut self.editing.as_mut()?.subject {
+            Subject::Row(origin) => Some(origin),
+            Subject::New => None,
+        }
+    }
+
     /// Returns whether the user loses a text if the panel closes.
     pub fn has_changes(&self) -> bool {
         self.editing
@@ -304,8 +312,10 @@ impl DocumentsTab {
             let text = format!("Select a {} to see all of its fields.", self.words.one);
             return panel.child(caption(text, cx).p_4()).into_any_element();
         };
+        let refusal = self.document_refusal(&row.key);
         panel
             .child(self.render_panel_header(&row, cx))
+            .children(refusal.map(|reason| refusal_line(reason, cx)))
             .child(div().flex_1().min_h_0().child(self.panel.tree.clone()))
             .into_any_element()
     }
@@ -402,6 +412,24 @@ fn panel_title(text: impl Into<SharedString>) -> impl IntoElement {
         .text_size(BODY)
         .font_semibold()
         .child(text.into())
+}
+
+/// Shows why the user cannot change the document.
+fn refusal_line(reason: SharedString, cx: &App) -> impl IntoElement {
+    h_flex()
+        .id("document-refusal")
+        .role(Role::Status)
+        .aria_label(reason.clone())
+        .test_support()
+        .flex_none()
+        .items_start()
+        .gap_1p5()
+        .px_4()
+        .pb_2()
+        .text_size(CAPTION)
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(IconName::Lock).xsmall().flex_none().mt_0p5())
+        .child(div().min_w_0().child(reason))
 }
 
 /// Shows why the place does not accept a new relationship.

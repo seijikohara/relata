@@ -10,9 +10,10 @@ use yorozu_core::{Control, Error, KeyContent, KeyItems, KeyKind, KeyName, Mark, 
 
 use super::{
     KeysTab, Reading,
-    elements::{Cell, Element, append, changed, columns, created, document, main_column},
+    elements::{Cell, Element, Known, changed, columns, created, document, main_column},
     failure,
     scan::{Key, keys, now},
+    target::{Origin, Target, Tracking},
     viewer::{Content, Shown},
 };
 use crate::ui::{
@@ -31,6 +32,9 @@ pub struct OpenKey {
     pub reading: Reading,
     /// Whether the server does not have the key any more.
     pub is_gone: bool,
+    /// Whether the app read the value at the end of its time. The clock of the server can
+    /// differ, and a stop or a failure stays on the screen until the user reads again.
+    is_end_read: bool,
     /// The number of the last request. An answer to an earlier one is too old.
     request: u64,
 }
@@ -67,6 +71,7 @@ impl KeysTab {
             next: None,
             reading: Reading::Done,
             is_gone: false,
+            is_end_read: false,
             request,
         });
         self.read_value(true, window, cx);
@@ -82,6 +87,7 @@ impl KeysTab {
         });
         self.viewed = None;
         self.field = None;
+        self.tracking = Tracking::default();
         self.elements = Vec::new();
         // The next key has no selected cell.
         self.grid.update(cx, |grid, cx| {
@@ -181,15 +187,18 @@ impl KeysTab {
             }
             Ok(Some(content)) => {
                 let key = Key::new(content.entry, now);
+                let mut known = Known::new(&open.items);
                 if is_first {
                     open.items = content.items;
-                } else if append(&mut open.items, content.items).is_err() {
+                } else if known.append(&mut open.items, content.items).is_err() {
                     // Another client replaced the key with another type.
                     self.read_value(true, window, cx);
                     return;
                 }
                 open.next = content.next;
                 open.is_gone = false;
+                // Another time has its own end.
+                open.is_end_read &= key.remaining(now).is_some_and(|time| time.is_zero());
                 open.reading = Reading::Done;
                 if let Some(old) = self.scan.key_mut(&open.name) {
                     *old = key.clone();
@@ -203,7 +212,9 @@ impl KeysTab {
             }
             Err(error) => open.reading = failure(&error),
         }
-        self.show_value(window, cx);
+        cx.notify();
+        self.update_grid(Origin::Server, cx);
+        self.show_elements(window, cx);
     }
 
     /// Returns the type of the open key.
@@ -222,26 +233,34 @@ impl KeysTab {
     /// keeps its text.
     pub(super) fn show_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
-        let Some(open) = &self.open else {
+        if self.open.is_none() {
             return;
+        }
+        self.update_grid(Origin::User, cx);
+        self.show_elements(window, cx);
+    }
+
+    /// Returns the elements of the open key with the changes that the server does not have
+    /// yet.
+    pub(super) fn all_elements(&self) -> Vec<Element> {
+        let Some(open) = self.open.as_ref().filter(|open| !open.is_gone) else {
+            return Vec::new();
         };
-        let kind = self.open_kind();
-        let elements = match self.pending.created(&open.name) {
+        match self.pending.created(&open.name) {
             Some((items, _)) => created(items),
             None => changed(&open.items, self.pending.of(&open.name)),
-        };
-        let filter = self.filter.read(cx).value().trim().to_lowercase();
-        self.elements = if filter.is_empty() {
-            elements
-        } else {
-            let mut elements = elements;
-            elements.retain(|element| {
-                let mut cells = element.cells.iter();
-                cells.any(|cell| cell.text().to_lowercase().contains(&filter))
-            });
-            elements
-        };
-        let columns = columns(kind).iter().map(|column| GridColumn {
+        }
+    }
+
+    fn show_elements(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_editors(window, cx);
+        if !self.viewer.read(cx).is_editing() {
+            self.show_selected(window, cx);
+        }
+    }
+
+    pub(super) fn fill_grid(&self, cx: &mut Context<Self>) {
+        let columns = columns(self.open_kind()).iter().map(|column| GridColumn {
             name: column.name.into(),
             type_name: SharedString::default(),
             kind: column.kind,
@@ -252,10 +271,6 @@ impl KeysTab {
         self.grid.update(cx, |grid, cx| {
             grid.set_content(columns, rows, false, cx);
         });
-        let is_editing = self.viewer.read(cx).is_editing();
-        if !is_editing {
-            self.show_selected(window, cx);
-        }
     }
 
     /// Shows the elements that contain the text of the filter.
@@ -281,6 +296,7 @@ impl KeysTab {
         } else {
             open.is_gone.then_some("The key does not exist any more")
         };
+        let mut viewed = None;
         let shown = match items {
             Some(KeyItems::Text(text)) => Some(Shown {
                 label: "Value".into(),
@@ -300,13 +316,14 @@ impl KeysTab {
             }),
             _ => {
                 let cell = self.grid.read(cx).selected_cell(cx);
-                self.viewed = cell.map(|(row, column)| (row, shown_column(kind, column)));
-                self.viewed.and_then(|(row, column)| {
-                    let element = self.elements.get(row)?;
+                cell.and_then(|(row, column)| {
+                    let (element, column) = (self.elements.get(row)?, shown_column(kind, column));
+                    viewed = Some(Target::new(kind, element, column));
                     Some(cell_content(kind, element, column, fixed))
                 })
             }
         };
+        self.viewed = viewed;
         self.viewer
             .update(cx, |viewer, cx| viewer.show(shown, window, cx));
     }
@@ -331,14 +348,7 @@ impl KeysTab {
     /// Returns whether the open key has an element with the name or the value. The app knows
     /// only the elements that it read.
     pub(super) fn has_element(&self, first: &[u8]) -> bool {
-        let Some(open) = &self.open else {
-            return false;
-        };
-        let elements = match self.pending.created(&open.name) {
-            Some((items, _)) => created(items),
-            None => changed(&open.items, self.pending.of(&open.name)),
-        };
-        elements.iter().any(|element| {
+        self.all_elements().iter().any(|element| {
             element.mark != RowMark::Deleted
                 && matches!(&element.cells[0], Cell::Bytes(name) if name == first)
         })
@@ -354,12 +364,13 @@ impl KeysTab {
     /// Reads the open key again if its time ended.
     pub(super) fn check_expiry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = now(cx);
-        let has_ended = self.open.as_ref().is_some_and(|open| {
-            !open.is_gone
-                && !open.reading.is_running()
-                && open.remaining(now).is_some_and(|time| time.is_zero())
-        });
-        if has_ended {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let has_ended = open.remaining(now).is_some_and(|time| time.is_zero());
+        let is_ready = !open.is_gone && matches!(open.reading, Reading::Done);
+        if has_ended && is_ready && !open.is_end_read {
+            open.is_end_read = true;
             self.read_value(true, window, cx);
         }
     }
@@ -398,7 +409,7 @@ fn shown_column(kind: KeyKind, column: usize) -> usize {
     }
 }
 
-fn cell_content(
+pub(super) fn cell_content(
     kind: KeyKind,
     element: &Element,
     column: usize,
@@ -408,6 +419,7 @@ fn cell_content(
     let label = match (kind, column) {
         (KeyKind::Hash, 0) => "Name".into(),
         (KeyKind::Hash, _) => name(&element.cells[0]),
+        (KeyKind::SortedSet, 1) => "Score".into(),
         (KeyKind::List, _) => format!("Element {}", element.cells[0].text()).into(),
         (KeyKind::Stream, _) => format!("Entry {}", element.cells[1].text()).into(),
         _ => SharedString::from("Value"),

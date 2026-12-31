@@ -270,6 +270,9 @@ mod tests {
 
     use super::*;
 
+    /// The status of a shell for a process that the signal `TERM` ended.
+    const ENDED_BY_SIGNAL: i32 = 128 + 15;
+
     fn server(host: &str) -> Server {
         Server {
             host: host.to_owned(),
@@ -334,10 +337,9 @@ mod tests {
             .unwrap();
         thread::sleep(Duration::from_millis(100));
         assert!(supervisor.try_wait().unwrap().is_none());
-        let start = Instant::now();
         drop(supervisor.stdin.take());
-        supervisor.wait().unwrap();
-        assert!(start.elapsed() < END_TIMEOUT);
+        // A process that ends by itself has the status 0.
+        assert_eq!(supervisor.wait().unwrap().code(), Some(ENDED_BY_SIGNAL));
     }
 
     #[test]

@@ -14,11 +14,12 @@ use gpui_kit::{
     AppContext as _, Context, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Window,
     component::{
-        ActiveTheme as _, Sizable as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
         h_flex,
         spinner::Spinner,
+        switch::Switch,
         tab::{Tab, TabBar},
         v_flex,
     },
@@ -29,7 +30,7 @@ use gpui_kit::{
 use tempfile::{Builder, NamedTempFile};
 use yorozu_core::{
     Column, Control, Data, DataStore, DocumentQuery, Error, Exporter, Format, Kind, Mark, Place,
-    StoreKind, Value,
+    StoreKind, Value, flush,
 };
 
 use super::{DocumentsTab, documents, json};
@@ -51,6 +52,10 @@ const PREFIX: &str = ".yorozu-";
 const PROPERTIES: &str = "properties";
 /// The start of the column for a property with the name of another column.
 const PROPERTY_PREFIX: &str = "properties.";
+const RELAXED: &str = "The file has relaxed Extended JSON. Usual numbers lose a part of their \
+                       types, so a program can read a NumberLong as another type.";
+const CANONICAL: &str = "The file has canonical Extended JSON. Each number has the name of its \
+                         type, such as $numberInt.";
 /// The permissions of a new file. The system removes the ones that the user does not want.
 #[cfg(unix)]
 const PERMISSIONS: u32 = 0o666;
@@ -61,6 +66,8 @@ struct Source {
     store: Arc<DataStore>,
     place: Place,
     query: DocumentQuery,
+    /// Whether JSON has the canonical form, which keeps the types of the numbers of MongoDB.
+    is_canonical: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +94,11 @@ impl FileKind {
             Self::Lines => "ndjson",
             Self::Csv => "csv",
         }
+    }
+
+    /// Returns whether JSON can keep the types of the numbers.
+    fn has_canonical_form(self, store: StoreKind) -> bool {
+        self != Self::Csv && store == StoreKind::MongoDb
     }
 
     fn explanation(self, store: StoreKind) -> &'static str {
@@ -163,7 +175,7 @@ fn write(
             write_json(source, kind, &file, path, control, on_progress)?
         }
     };
-    file.as_file().sync_all().map_err(failed)?;
+    flush(file.as_file()).map_err(failed)?;
     if control.is_canceled() {
         return Err(Error::Canceled);
     }
@@ -215,7 +227,11 @@ fn write_json(
         writer.write_all(b"[").map_err(failed)?;
     }
     let count = read_all(source, control, on_progress, |document| {
-        let line = json::write(document, store);
+        let line = if source.is_canonical {
+            json::write(&json::canonical(document), store)
+        } else {
+            json::write(document, store)
+        };
         let start = match (is_array, is_first) {
             (true, true) => "\n  ",
             (true, false) => ",\n  ",
@@ -353,6 +369,7 @@ impl DocumentsTab {
                     page_size: PAGE_SIZE,
                     ..query
                 },
+                is_canonical: false,
             },
             explanation: explanation.into(),
             noun: self.words.one,
@@ -485,6 +502,21 @@ impl Render for Export {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let position = FileKind::ALL.iter().position(|kind| *kind == self.kind);
         let is_running = matches!(self.state, State::Running { .. });
+        let store = self.source.store.kind();
+        let is_canonical = self.source.is_canonical;
+        let types = self.kind.has_canonical_form(store).then(|| {
+            let effect = if is_canonical { CANONICAL } else { RELAXED };
+            let keep_types = Switch::new("keep-types")
+                .small()
+                .label("Keep the types of the numbers")
+                .checked(is_canonical)
+                .disabled(is_running)
+                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    this.source.is_canonical = *checked;
+                    cx.notify();
+                }));
+            v_flex().gap_1().child(keep_types).child(hint(effect, cx))
+        });
         let problem = match &self.state {
             State::Failed(problem) => Some(problem.clone()),
             _ => None,
@@ -509,7 +541,8 @@ impl Render for Export {
                             })
                             .children(FileKind::ALL.map(|kind| Tab::new().label(kind.label()))),
                     )
-                    .child(hint(self.kind.explanation(self.source.store.kind()), cx)),
+                    .child(hint(self.kind.explanation(store), cx))
+                    .children(types),
             )
             .children(problem.map(|problem| {
                 div()

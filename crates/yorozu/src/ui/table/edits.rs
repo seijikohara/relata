@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 use yorozu_core::{ChangeSet, Comparison, RowState, Summary, TableName, Test, Value};
 
 use super::{TableTab, field::RowId};
@@ -169,15 +169,19 @@ impl TableTab {
     }
 
     /// Explains what the user loses if the tab closes now.
-    pub fn unfinished_work(&self) -> Option<String> {
+    pub fn unfinished_work(&self, cx: &App) -> Option<String> {
         if let Some(writing) = &self.writing {
             return Some(writing.to_string());
         }
-        let changes = self.pending()?;
-        let description = describe(&changes.table().name, changes.summary());
-        Some(format!(
-            "{description}. The database does not have them yet."
-        ))
+        if let Some(changes) = self.pending() {
+            let description = describe(&changes.table().name, changes.summary());
+            return Some(format!(
+                "{description}. The database does not have them yet."
+            ));
+        }
+        let name = &self.table().name;
+        self.has_new_text(cx)
+            .then(|| format!("The text of a field in {name} is not a change yet."))
     }
 
     /// Changes the current table, and shows the result.

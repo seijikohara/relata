@@ -207,7 +207,7 @@ impl<'a> Desk<'a> {
 
     fn unfinished_work(&mut self) -> Option<String> {
         let table = self.table();
-        self.cx.update(|cx| table.read(cx).unfinished_work())
+        self.cx.update(|cx| table.read(cx).unfinished_work(cx))
     }
 
     /// Runs a statement without the window, and returns its first value.
