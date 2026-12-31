@@ -24,7 +24,7 @@ impl KeysTab {
         }
         if !self.pending.is_empty() {
             let changes = self.describe_changes();
-            return Some(format!("{changes}. The database does not have them yet."));
+            return Some(format!("{changes}. {}", self.pending.explain()));
         }
         (self.has_new_text || self.field_is_changed(cx))
             .then(|| "The new text of a value. The database does not have it yet.".to_owned())
@@ -71,6 +71,10 @@ impl KeysTab {
     fn handle_review(&mut self, event: ReviewEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ReviewEvent::Working(work) => self.work = work,
+            ReviewEvent::Applied(0) => {
+                self.pending.doubt();
+                self.read_again(window, cx);
+            }
             ReviewEvent::Applied(count) => {
                 self.follow_new_names(count);
                 self.forget_changes(count, window, cx);

@@ -17,6 +17,8 @@ pub struct Pending {
     earlier: Vec<Changes>,
     /// The lists that an undone step had.
     later: Vec<Changes>,
+    /// Whether the server possibly has the changes, because it did not answer.
+    is_unclear: bool,
 }
 
 /// Returns the name of the key before the change.
@@ -214,6 +216,20 @@ impl Pending {
         self.changes.is_empty()
     }
 
+    /// Remembers that the server possibly has the changes.
+    pub fn doubt(&mut self) {
+        self.is_unclear = true;
+    }
+
+    /// Explains whether the database has the changes.
+    pub fn explain(&self) -> &'static str {
+        if self.is_unclear {
+            "The database possibly has them already."
+        } else {
+            "The database does not have them yet."
+        }
+    }
+
     /// Returns the number of changes for the server.
     pub fn len(&self) -> usize {
         self.sorted().len()
@@ -315,6 +331,10 @@ impl Pending {
         if earlier == self.changes {
             return;
         }
+        if earlier.is_empty() {
+            // The server never received the first change of a new list.
+            self.is_unclear = false;
+        }
         self.later.clear();
         self.earlier.push(earlier);
         if self.earlier.len() > MAX_STEPS {
@@ -370,6 +390,7 @@ impl Pending {
     /// Removes the first changes of [`Pending::ordered`], because the server has them. The
     /// user cannot go back to a list with one of the changes.
     pub fn applied(&mut self, count: usize) {
+        self.is_unclear = false;
         self.changes = self.sorted().into_iter().skip(count).collect();
         self.earlier.clear();
         self.later.clear();

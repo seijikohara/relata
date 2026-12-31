@@ -258,3 +258,26 @@ fn an_entry_of_a_new_stream_can_go_away() {
     };
     assert_eq!(entries, &[entry]);
 }
+
+#[test]
+fn the_doubt_ends_with_an_answer_or_with_a_new_list() {
+    const UNCLEAR: &str = "The database possibly has them already.";
+    const ABSENT: &str = "The database does not have them yet.";
+    let change = || field(Some("1"), Some("2"));
+    let mut pending = pending([change(), push("a", false)]);
+    assert_eq!(pending.explain(), ABSENT);
+    pending.doubt();
+    pending.add(push("b", false));
+    assert_eq!(pending.explain(), UNCLEAR);
+    pending.applied(1);
+    assert_eq!(pending.explain(), ABSENT);
+
+    pending.doubt();
+    pending.discard();
+    // The same changes return.
+    assert!(pending.undo());
+    assert_eq!(pending.explain(), UNCLEAR);
+    pending.discard();
+    pending.add(change());
+    assert_eq!(pending.explain(), ABSENT);
+}
