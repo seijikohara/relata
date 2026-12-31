@@ -4,6 +4,7 @@ mod access;
 mod apply;
 mod changes;
 mod channel;
+mod console;
 mod cursors;
 mod dates;
 mod documents;
@@ -65,7 +66,7 @@ impl Backend for Mongo {
     }
 
     fn console(&self) -> &dyn Console {
-        unimplemented!()
+        self
     }
 
     fn close(&self) {

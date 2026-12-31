@@ -301,3 +301,11 @@ pub fn open_operations(server: &Mongo, database: &str) -> usize {
     let answer = server.admin(doc! { "currentOp": 1, "active": true, "ns": filter });
     answer.get_array("inprog").unwrap().len()
 }
+
+/// Returns the number of cursors that the server keeps open for all clients.
+pub fn open_cursors(server: &Mongo) -> i64 {
+    let status = server.admin(doc! { "serverStatus": 1 });
+    let metrics = status.get_document("metrics").unwrap();
+    let cursors = metrics.get_document("cursor").unwrap().get_document("open");
+    cursors.unwrap().get_i64("total").unwrap()
+}

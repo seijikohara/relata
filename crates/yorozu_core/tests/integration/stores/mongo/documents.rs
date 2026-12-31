@@ -14,7 +14,7 @@ use yorozu_core::{
     Control, Data, DataStore, Direction, Document, DocumentQuery, Error, Place, PlaceKind,
 };
 
-use super::server::{Mongo, collection, find, open_operations, single};
+use super::server::{Mongo, collection, find, open_cursors, open_operations, single};
 use crate::servers::wait_until;
 
 /// The number of documents of the large collection.
@@ -121,18 +121,8 @@ fn of_mongo_continue_after_a_lost_cursor() {
         let page = documents.page(&place, &query, None, &Control::default());
         open.push((query, page.unwrap().next.unwrap()));
     }
-    let status = server.admin(doc! { "serverStatus": 1 });
-    let cursors = status
-        .get_document("metrics")
-        .unwrap()
-        .get_document("cursor")
-        .unwrap();
-    let cursors = cursors
-        .get_document("open")
-        .unwrap()
-        .get_i64("total")
-        .unwrap();
-    assert!(cursors <= 10, "{cursors} cursors are open");
+    // The server can close a cursor a moment after the request.
+    wait_until(|| open_cursors(&server) <= 10);
     for (query, mark) in open {
         let page = documents.page(&place, &query, Some(&mark), &Control::default());
         let first = page.unwrap().documents[0].id.as_integer();

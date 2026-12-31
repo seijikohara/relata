@@ -163,7 +163,7 @@ pub(super) fn in_answer(answer: &Document) -> Option<Failure> {
             .map(|detail| detail.to_text());
         if prefix.is_empty() && failure.changed > 0 {
             let count = failure.changed;
-            error.message += &format!(" The command changed {count} documents before the problem.");
+            error.message += &format!(" The command changed {count} other documents.");
         }
     }
     Some(failure)
@@ -183,7 +183,7 @@ mod tests {
         let answer = doc! { "ok": 1.0, "n": 2, "writeErrors": [error] };
         let failure = in_answer(&answer).unwrap();
         assert_eq!((failure.code, failure.changed), (121, 2));
-        let text = "Wrong. The command changed 2 documents before the problem. (121)\n\
+        let text = "Wrong. The command changed 2 other documents. (121)\n\
              {\"failingDocumentId\": 7}";
         assert_eq!(failure.error.to_string(), text);
 

@@ -31,7 +31,7 @@ pub(super) const COLLECTION_OPERATIONS: [&str; 24] = [
 ];
 
 /// The operations of a database.
-pub(super) const DATABASE_OPERATIONS: [&str; 14] = [
+pub(super) const DATABASE_OPERATIONS: [&str; 13] = [
     "adminCommand",
     "createCollection",
     "currentOp",
@@ -39,7 +39,6 @@ pub(super) const DATABASE_OPERATIONS: [&str; 14] = [
     "getCollection",
     "getCollectionInfos",
     "getCollectionNames",
-    "getName",
     "getSiblingDB",
     "killOp",
     "runCommand",

@@ -48,7 +48,7 @@ const READS: [&str; 38] = [
 ];
 
 /// The stages of an aggregation that only read. All other stages are changes.
-const READING_STAGES: [&str; 47] = [
+pub(super) const READING_STAGES: [&str; 47] = [
     "$addFields",
     "$bucket",
     "$bucketAuto",
@@ -99,7 +99,7 @@ const READING_STAGES: [&str; 47] = [
 ];
 
 /// The stages that store the result.
-const WRITING_STAGES: [&str; 2] = ["$out", "$merge"];
+pub(super) const WRITING_STAGES: [&str; 2] = ["$out", "$merge"];
 
 /// The value of the option `verbosity` that does not run the explained command.
 pub(super) const PLAN_ONLY: &str = "queryPlanner";

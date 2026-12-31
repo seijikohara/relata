@@ -26,13 +26,12 @@ impl Known {
     pub fn learn_fields<'a>(&self, place: &Place, paths: impl Iterator<Item = &'a str>) {
         let key = [place.root().to_owned(), place.name().to_owned()];
         let mut fields = lock(&self.fields);
-        let known = fields.get(&key).cloned().unwrap_or_default();
-        let new = paths
-            // A condition uses the names without the sign of a list.
-            .map(|path| path.replace("[]", ""))
-            .filter(|path| !known.contains(path));
-        let mut all = known.to_vec();
-        for path in new {
+        let mut all = fields
+            .get(&key)
+            .map(|known| known.to_vec())
+            .unwrap_or_default();
+        // A condition uses the names without the sign of a list.
+        for path in paths.map(|path| path.replace("[]", "")) {
             if !all.contains(&path) {
                 all.push(path);
             }
