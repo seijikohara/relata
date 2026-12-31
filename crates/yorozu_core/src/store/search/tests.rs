@@ -605,3 +605,25 @@ fn the_reversal_of_a_new_document_uses_the_routing_of_the_alias() {
         assert!(plan.commands[0].ends_with(&end), "{plan:?}");
     }
 }
+
+#[test]
+fn a_list_of_places_needs_only_the_names() {
+    let names = r#"{"indices": [{"name": "orders", "attributes": ["open"]}], "aliases": [],
+        "data_streams": []}"#;
+    for (status, expected) in [(200, Some(4)), (403, None), (500, None)] {
+        let host = Host::start(move |line, _| match line {
+            line if line.starts_with("GET /_resolve/index/") => ok(names),
+            line if line.starts_with("GET /_cat/indices") => {
+                ok(r#"[{"index": "orders", "docs.count": "4"}]"#)
+            }
+            line if line.starts_with("GET /_field_caps?") && status == 200 => ok("{}"),
+            _ => Answer::Json(status, FORBIDDEN.to_owned()),
+        });
+        let places = host.store.places(None, &Control::default()).unwrap();
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0].count, expected, "{status}");
+        let request = "GET /_field_caps?fields=*&include_unmapped=true&expand_wildcards=all\
+                       &filter_path=fields.*.nested ";
+        assert_eq!(host.requests("_field_caps"), [request]);
+    }
+}

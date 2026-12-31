@@ -134,6 +134,15 @@ impl Read {
         ))
     }
 
+    /// Lists the fields that contain documents of their own, with their indexes.
+    pub fn nested_fields() -> Self {
+        // An index without the field makes the server name the other ones.
+        Self::get(
+            "/_field_caps?fields=*&include_unmapped=true&expand_wildcards=all\
+             &filter_path=fields.*.nested",
+        )
+    }
+
     /// Returns the aliases, the mappings, and the settings of each index.
     pub fn index(name: &str) -> Self {
         Self::get(format!("/{}?flat_settings=true", encode(name)))

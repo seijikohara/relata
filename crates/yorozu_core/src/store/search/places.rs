@@ -22,25 +22,46 @@ impl SearchStore {
                 }
                 Err(error) => return Err(error),
             };
-            Ok(entries(&names, &sizes))
+            let nested = match work.read(&Read::nested_fields()).await {
+                Ok(nested) => Some(nested),
+                Err(error @ (Error::Canceled | Error::Closed)) => return Err(error),
+                Err(error) => {
+                    log::debug!("The indexes with nested documents are unknown: {error}");
+                    None
+                }
+            };
+            Ok(entries(&names, &sizes, nested.as_ref()))
         })
     }
 }
 
 /// Returns the number of documents of each index. A closed index has none.
-fn counts(sizes: &Data) -> HashMap<&str, u64> {
-    let Data::Array(rows) = sizes else {
+///
+/// The server also counts the hidden documents of the nested fields, so an index with such a
+/// field has no number. The same applies to all indexes if their fields are unknown.
+fn counts<'a>(sizes: &'a Data, nested: Option<&Data>) -> HashMap<&'a str, u64> {
+    let (Data::Array(rows), Some(nested)) = (sizes, nested) else {
         return HashMap::new();
     };
+    let mut excluded: HashSet<&str> = HashSet::new();
+    let fields = json::fields_at(nested, &["fields"]).iter();
+    for field in fields.filter_map(|(_, kinds)| kinds.get("nested")) {
+        // The server leaves out the list if all indexes have the field.
+        let Some(Data::Array(names)) = field.get("indices") else {
+            return HashMap::new();
+        };
+        excluded.extend(names.iter().filter_map(Data::as_text));
+    }
     let counts = rows.iter().filter_map(|row| {
         let count = json::text_at(row, &["docs.count"])?.parse().ok()?;
-        Some((json::text_at(row, &["index"])?, count))
+        let name = json::text_at(row, &["index"])?;
+        (!excluded.contains(name)).then_some((name, count))
     });
     counts.collect()
 }
 
-fn entries(names: &Data, sizes: &Data) -> Vec<PlaceEntry> {
-    let counts = counts(sizes);
+fn entries(names: &Data, sizes: &Data, nested: Option<&Data>) -> Vec<PlaceEntry> {
+    let counts = counts(sizes, nested);
     let list = |kind| {
         let entries = json::list_at(names, &[kind]).iter();
         entries.filter_map(|entry| Some((json::text_at(entry, &["name"])?, entry)))
@@ -100,8 +121,8 @@ mod tests {
         let sizes = r#"[{"index": "orders", "docs.count": "12"},
             {"index": "old", "docs.count": null}, {"index": ".ds-logs-000001", "docs.count": "5"}]"#;
         let names = Data::parse(names).unwrap();
-        let entries = |sizes: &Data| {
-            let entries = entries(&names, sizes).into_iter();
+        let entries = |sizes: &Data, nested: Option<&Data>| {
+            let entries = entries(&names, sizes, nested).into_iter();
             let entries = entries.map(|entry| {
                 let name = entry.place.name().to_owned();
                 (name, entry.place.kind, entry.count, entry.is_system)
@@ -109,8 +130,10 @@ mod tests {
             entries.collect::<Vec<_>>()
         };
         let row = |name: &str, kind, count, is_system| (name.to_owned(), kind, count, is_system);
+        let sizes = Data::parse(sizes).unwrap();
+        let nothing = Data::parse("{}").unwrap();
         assert_eq!(
-            entries(&Data::parse(sizes).unwrap()),
+            entries(&sizes, Some(&nothing)),
             [
                 row(".ds-logs-000001", PlaceKind::Index, Some(5), true),
                 row(".kibana_1", PlaceKind::Index, None, true),
@@ -121,7 +144,25 @@ mod tests {
                 row("shop", PlaceKind::Alias, None, false),
             ]
         );
-        let unknown = entries(&Data::Null);
-        assert!(unknown.iter().all(|(_, _, count, _)| count.is_none()));
+        let counts = |sizes: &Data, nested: Option<&str>| {
+            let nested = nested.map(|text| Data::parse(text).unwrap());
+            let entries = entries(sizes, nested.as_ref()).into_iter();
+            let known = entries.filter_map(|(name, _, count, _)| count.map(|_| name));
+            known.collect::<Vec<String>>()
+        };
+        let all = [".ds-logs-000001", "logs", "orders"];
+        assert_eq!(counts(&sizes, Some("{}")), all);
+        // The counts contain the hidden documents of a nested field.
+        let nested =
+            r#"{"fields": {"items": {"nested": {"type": "nested", "indices": ["orders", "x"]}}}}"#;
+        assert_eq!(counts(&sizes, Some(nested)), all[..2]);
+        let nested = r#"{"fields": {"a": {"nested": {"indices": [".ds-logs-000001"]}},
+            "b": {"nested": {"indices": ["old"]}}}}"#;
+        assert_eq!(counts(&sizes, Some(nested)), all[2..]);
+        // Without a list, all indexes have the field.
+        let nested = r#"{"fields": {"items": {"nested": {"type": "nested"}}}}"#;
+        assert_eq!(counts(&sizes, Some(nested)), all[..0]);
+        assert_eq!(counts(&sizes, None), all[..0]);
+        assert_eq!(counts(&Data::Null, Some("{}")), all[..0]);
     }
 }
