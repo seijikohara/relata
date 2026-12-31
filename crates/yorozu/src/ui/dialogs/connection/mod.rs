@@ -510,6 +510,7 @@ impl Form {
                 }
                 DatabaseKind::Store(StoreKind::Redis) => Target::Redis(server),
                 DatabaseKind::Store(StoreKind::Neo4j) => Target::Neo4j(server),
+                DatabaseKind::Store(StoreKind::Search) => Target::Search(server),
             }
         };
         let startup = self.startup.read(cx).value();

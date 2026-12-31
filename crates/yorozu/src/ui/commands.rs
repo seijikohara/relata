@@ -220,5 +220,8 @@ fn group_name(kind: PlaceKind) -> &'static str {
         PlaceKind::View => "Views",
         PlaceKind::Label => "Labels",
         PlaceKind::RelationshipType => "Relationships",
+        PlaceKind::Index => "Indexes",
+        PlaceKind::Alias => "Aliases",
+        PlaceKind::DataStream => "Data streams",
     }
 }

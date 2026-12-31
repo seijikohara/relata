@@ -63,13 +63,15 @@ impl OpenStore {
     /// of the connection, or the first one that does not belong to the product.
     ///
     /// The server can omit the database of the connection from its list, for example
-    /// before the first document. The function never replaces it with another database.
+    /// before the first document. The function never replaces it with another database. A
+    /// search engine has no databases, and each request contains the name of its index.
     pub fn default_place(&self) -> Option<Place> {
+        let kind = match self.store.kind() {
+            StoreKind::Redis => PlaceKind::KeySpace,
+            StoreKind::MongoDb | StoreKind::Neo4j => PlaceKind::Database,
+            StoreKind::Search => return None,
+        };
         if let Some(name) = self.store.info().database {
-            let kind = match self.store.kind() {
-                StoreKind::Redis => PlaceKind::KeySpace,
-                StoreKind::MongoDb | StoreKind::Neo4j => PlaceKind::Database,
-            };
             return Some(Place::new(kind, [name]));
         }
         let entries = self.places(None)?.entries.as_ref()?;

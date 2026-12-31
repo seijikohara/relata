@@ -47,6 +47,20 @@ pub(super) fn examples(kind: StoreKind, collection: Option<&str>) -> [Example; 3
             example("Find keys", "SCAN 0 MATCH * COUNT 20"),
             example("Describe the server", "INFO server"),
         ],
+        StoreKind::Search => {
+            // The path uses the sign for its codes. No other sign of a name needs a code.
+            let index = collection.unwrap_or("orders").replace('%', "%25");
+            [
+                Example {
+                    title: "Search the documents of an index",
+                    text: format!(
+                        "GET /{index}/_search\n{{\n  \"query\": {{ \"match_all\": {{}} }}\n}}"
+                    ),
+                },
+                example("List the indexes", "GET /_cat/indices"),
+                example("Show the state of the cluster", "GET /_cluster/health"),
+            ]
+        }
     }
 }
 
@@ -75,8 +89,22 @@ mod tests {
     }
 
     #[test]
+    fn a_search_has_the_name_of_an_index() {
+        let texts = |index| examples(StoreKind::Search, index).map(|example| example.text);
+        let search = "GET /logs%252026/_search\n{\n  \"query\": { \"match_all\": {} }\n}";
+        assert_eq!(texts(Some("logs%2026"))[0], search);
+        assert!(texts(None)[0].starts_with("GET /orders/_search\n"));
+    }
+
+    #[test]
     fn every_language_has_different_examples() {
-        for kind in [StoreKind::MongoDb, StoreKind::Neo4j, StoreKind::Redis] {
+        let kinds = [
+            StoreKind::MongoDb,
+            StoreKind::Neo4j,
+            StoreKind::Redis,
+            StoreKind::Search,
+        ];
+        for kind in kinds {
             let examples = examples(kind, Some("orders"));
             assert!(examples.iter().all(|example| !example.text.is_empty()));
             assert_ne!(examples[0].text, examples[1].text);

@@ -212,6 +212,7 @@ fn kind_mark(kind: DatabaseKind) -> &'static str {
         DatabaseKind::Store(StoreKind::MongoDb) => "Mo",
         DatabaseKind::Store(StoreKind::Redis) => "Re",
         DatabaseKind::Store(StoreKind::Neo4j) => "Neo",
+        DatabaseKind::Store(StoreKind::Search) => "ES",
     }
 }
 
@@ -225,6 +226,9 @@ pub fn place_icon(kind: PlaceKind) -> IconName {
         PlaceKind::KeySpace => IconName::KeyRound,
         PlaceKind::Label => IconName::CircleDot,
         PlaceKind::RelationshipType => IconName::MoveRight,
+        PlaceKind::Index => IconName::Braces,
+        PlaceKind::Alias => IconName::Link,
+        PlaceKind::DataStream => IconName::Layers,
     }
 }
 
@@ -252,6 +256,7 @@ fn empty_text(kind: StoreKind) -> &'static str {
         StoreKind::MongoDb => "No collections yet. Create one in a console.",
         StoreKind::Redis => "The server has no database.",
         StoreKind::Neo4j => "No nodes yet. Create one in a console.",
+        StoreKind::Search => "No indexes yet. Create one in a console.",
     }
 }
 
