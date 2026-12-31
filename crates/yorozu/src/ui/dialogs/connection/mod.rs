@@ -10,10 +10,11 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         dialog::DialogId,
+        form::Field,
         h_flex,
         input::{Input, InputContentType, InputEvent, InputState, Textarea, TextareaState},
         tab::{Tab, TabBar},
@@ -28,7 +29,7 @@ use yorozu_core::{
     Tunnel,
 };
 
-use super::{Dialog, ask_to_discard, hint};
+use super::{Dialog, ask_to_discard, form};
 use crate::{
     assets::IconName,
     format,
@@ -39,7 +40,7 @@ use crate::{
 };
 
 const WIDTH: f32 = 660.;
-const LABEL_WIDTH: f32 = 112.;
+const LABEL_WIDTH: f32 = 120.;
 /// The databases, in the order of the buttons. Each line has the buttons of one row.
 const KINDS: [&[DatabaseKind]; 2] = [
     &[

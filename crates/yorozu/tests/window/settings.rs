@@ -41,7 +41,7 @@ impl Desk<'_> {
         names.map(ToOwned::to_owned).collect()
     }
 
-    fn shows_text(&mut self, text: &str) -> bool {
+    pub(super) fn shows_text(&mut self, text: &str) -> bool {
         self.act(|window, _| {
             let texts = gpui_kit::base::test_support::texts(window);
             texts.iter().any(|shown| shown.text() == text)

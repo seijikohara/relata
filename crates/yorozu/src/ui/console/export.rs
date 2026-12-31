@@ -13,6 +13,7 @@ use gpui_kit::{
         ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
+        form::Field,
         h_flex,
         tab::{Tab, TabBar},
         v_flex,
@@ -30,7 +31,7 @@ use super::{
 use crate::{
     theme::BODY,
     ui::{
-        dialogs::{Explanation, hint},
+        dialogs::{Explanation, form},
         documents::json,
         exchange::export::{self, Insert, Request, Source},
         notices,
@@ -292,11 +293,12 @@ impl Render for Export {
             .gap_4()
             .child(Explanation(self.explanation.clone()))
             .child(
-                v_flex()
-                    .items_start()
-                    .gap_2()
-                    .children(formats)
-                    .child(hint(self.kind.explanation(self.store), cx)),
+                form().child(
+                    Field::new()
+                        .label("Format")
+                        .children(formats)
+                        .description(self.kind.explanation(self.store)),
+                ),
             )
             .when_some(problem, |this, problem| {
                 let color = cx.theme().red;

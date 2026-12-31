@@ -17,6 +17,7 @@ use gpui_kit::{
         ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
+        form::Field,
         h_flex,
         spinner::Spinner,
         switch::Switch,
@@ -38,7 +39,7 @@ use crate::{
     format,
     theme::BODY,
     ui::{
-        dialogs::{Explanation, hint},
+        dialogs::{Explanation, form},
         notices,
     },
 };
@@ -523,8 +524,22 @@ impl Render for Export {
                     this.source.is_canonical = *checked;
                     cx.notify();
                 }));
-            v_flex().gap_1().child(keep_types).child(hint(effect, cx))
+            Field::new()
+                .label_indent(false)
+                .child(keep_types)
+                .description(effect)
         });
+        let formats = TabBar::new("format")
+            .segmented()
+            .small()
+            .selected_index(position.unwrap_or_default())
+            .when(!is_running, |this| {
+                this.on_click(cx.listener(|this, index: &usize, _, cx| {
+                    this.kind = FileKind::ALL[*index];
+                    cx.notify();
+                }))
+            })
+            .children(FileKind::ALL.map(|kind| Tab::new().label(kind.label())));
         let problem = match &self.state {
             State::Failed(problem) => Some(problem.clone()),
             _ => None,
@@ -533,23 +548,13 @@ impl Render for Export {
             .gap_4()
             .child(Explanation(self.explanation.clone()))
             .child(
-                v_flex()
-                    .items_start()
-                    .gap_2()
+                form()
                     .child(
-                        TabBar::new("format")
-                            .segmented()
-                            .small()
-                            .selected_index(position.unwrap_or_default())
-                            .when(!is_running, |this| {
-                                this.on_click(cx.listener(|this, index: &usize, _, cx| {
-                                    this.kind = FileKind::ALL[*index];
-                                    cx.notify();
-                                }))
-                            })
-                            .children(FileKind::ALL.map(|kind| Tab::new().label(kind.label()))),
+                        Field::new()
+                            .label("Format")
+                            .child(formats)
+                            .description(self.kind.explanation(store)),
                     )
-                    .child(hint(self.kind.explanation(store), cx))
                     .children(types),
             )
             .children(problem.map(|problem| {

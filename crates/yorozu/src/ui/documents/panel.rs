@@ -29,7 +29,7 @@ use crate::{
     ui::{
         data_editor::{DataEditor, DataEditorEvent},
         data_tree::DataTree,
-        dialogs::field,
+        dialogs::{form, input_field},
         elements::{caption, copy, icon_button},
         notices,
     },
@@ -364,15 +364,18 @@ impl DocumentsTab {
         };
         let ends = editing.ends.as_ref().map(|[start, end]| {
             let input = |id: &'static str, label: &'static str, state: &Entity<InputState>| {
-                field(label, Input::new(state).id(id).small().aria_label(label))
+                input_field(label, Input::new(state).id(id).small())
             };
             v_flex()
                 .flex_none()
                 .gap_2()
                 .px_4()
                 .pb_3()
-                .child(input("start-node", "From", start))
-                .child(input("end-node", "To", end))
+                .child(
+                    form()
+                        .child(input("start-node", "From", start))
+                        .child(input("end-node", "To", end)),
+                )
                 .children(
                     editing
                         .problem

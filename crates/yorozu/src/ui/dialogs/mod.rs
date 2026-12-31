@@ -7,18 +7,19 @@ pub mod settings;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Div, Entity, FocusHandle, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    App, Entity, FocusHandle, IntoElement, ParentElement as _, RenderOnce, SharedString,
     Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, StyledExt as _, WindowExt as _,
+        Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::{self, DialogEntrance, DialogFooter, DialogId},
-        v_flex,
+        form::{Field, Form},
+        input::Input,
     },
     div, px, relative,
 };
 
-use crate::theme::{BODY, CAPTION};
+use crate::theme::BODY;
 
 const WIDTH: f32 = 480.;
 
@@ -219,19 +220,15 @@ impl RenderOnce for Explanation {
     }
 }
 
-/// Shows a field with its label.
-pub fn field(label: impl Into<SharedString>, input: impl IntoElement) -> Div {
-    v_flex()
-        .gap_1p5()
-        .child(div().text_size(BODY).font_medium().child(label.into()))
-        .child(input)
+/// Returns a form with the text size of the other controls for the names of its fields.
+pub fn form() -> Form {
+    Form::new().large().label_text_size(BODY)
 }
 
-/// Shows the explanation of an option below it.
-pub fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_size(CAPTION)
-        .line_height(relative(1.4))
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
+/// Shows an input below its name. VoiceOver also reads the name.
+pub fn input_field(name: impl Into<SharedString>, input: Input) -> Field {
+    let name = name.into();
+    Field::new()
+        .label(name.clone())
+        .child(input.aria_label(name))
 }

@@ -9,10 +9,10 @@ use gpui_kit::{
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window,
     component::{
-        ActiveTheme as _, Sizable as _,
+        Sizable as _,
+        form::Field,
         input::{Input, InputState},
         tab::{Tab, TabBar},
-        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
@@ -28,29 +28,17 @@ use super::{
     value::OpenKey,
 };
 use crate::{
-    theme::{BODY, CAPTION},
-    ui::dialogs::{Dialog, field, hint},
+    theme::BODY,
+    ui::dialogs::{Dialog, form, input_field},
 };
 
 const EXPIRY_EXAMPLE: &str = "30 min";
 const EXPIRY_HINT: &str = "Use ms, s, min, h, or d, such as 1 h 30 min.";
 
-/// Shows the problem of a field, or the explanation of its text.
-fn note(problem: Option<&str>, explanation: &'static str, cx: &App) -> gpui_kit::Div {
-    match problem {
-        Some(problem) => div()
-            .text_size(CAPTION)
-            .text_color(cx.theme().red)
-            .child(problem.to_owned()),
-        None => hint(explanation, cx),
-    }
-}
-
 /// Shows the key that the dialog changes. The list can select another key than the open one.
-fn target(name: &KeyName) -> gpui_kit::Div {
+fn target(name: &KeyName) -> Field {
     let name = shorten(&name.0);
-    field(
-        "Key",
+    Field::new().label("Key").child(
         div()
             .id("changed-key")
             .role(Role::Label)
@@ -88,11 +76,10 @@ impl NameForm {
 impl Render for NameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let problem = self.read(cx).err();
-        let name = field("New name", Input::new(&self.name));
-        v_flex()
-            .gap_4()
+        let name = input_field("New name", Input::new(&self.name)).description(bytes::HINT);
+        form()
             .child(target(&self.before))
-            .child(name.child(note(problem.as_deref(), bytes::HINT, cx)))
+            .child(name.when_some(problem, Field::error))
     }
 }
 
@@ -122,35 +109,29 @@ impl Render for ExpiryForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_empty = self.time.read(cx).value().is_empty();
         let problem = self.read(cx).err().filter(|_| !is_empty);
-        v_flex()
-            .gap_4()
-            .items_start()
-            .child(target(&self.name).w_full())
-            .child(
-                TabBar::new("expiry-choice")
-                    .segmented()
-                    .small()
-                    .selected_index(usize::from(self.has_end))
-                    .on_click(cx.listener(|this, index: &usize, window, cx| {
-                        this.has_end = *index == 1;
-                        if this.has_end {
-                            this.time.update(cx, |time, cx| time.focus(window, cx));
-                        }
-                        cx.notify();
-                    }))
-                    .child(Tab::new().label("Keep the key"))
-                    .child(Tab::new().label("Delete the key after a time")),
-            )
-            .when(self.has_end, |this| {
-                this.child(
-                    field(
-                        "Time until the server deletes the key",
-                        Input::new(&self.time),
-                    )
-                    .w_full()
-                    .child(note(problem.as_deref(), EXPIRY_HINT, cx)),
-                )
-            })
+        let choice = TabBar::new("expiry-choice")
+            .segmented()
+            .small()
+            .selected_index(usize::from(self.has_end))
+            .on_click(cx.listener(|this, index: &usize, window, cx| {
+                this.has_end = *index == 1;
+                if this.has_end {
+                    this.time.update(cx, |time, cx| time.focus(window, cx));
+                }
+                cx.notify();
+            }))
+            .child(Tab::new().label("Keep the key"))
+            .child(Tab::new().label("Delete the key after a time"));
+        let time = input_field(
+            "Time until the server deletes the key",
+            Input::new(&self.time),
+        )
+        .description(EXPIRY_HINT)
+        .visible(self.has_end);
+        form()
+            .child(target(&self.name))
+            .child(Field::new().label("Expiry").child(choice))
+            .child(time.when_some(problem, Field::error))
     }
 }
 

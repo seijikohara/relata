@@ -9,6 +9,7 @@ mod connections;
 mod console;
 mod data_editor;
 mod data_tree;
+mod dialogs;
 mod documents;
 mod fields;
 mod files;

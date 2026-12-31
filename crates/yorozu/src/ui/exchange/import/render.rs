@@ -26,7 +26,7 @@ use crate::{
     model::Entry,
     theme::{BODY, CAPTION},
     ui::{
-        dialogs::{hint, protection},
+        dialogs::protection,
         elements::{boxed_alert, caption},
     },
 };
@@ -353,7 +353,7 @@ fn render_problems(check: &ImportCheck, cx: &App) -> impl IntoElement + use<> {
                 .map(|problem| div().py_0p5().text_size(CAPTION).child(problem.to_string())),
         )
         .when(hidden > 0, |this| {
-            this.child(hint(
+            this.child(caption(
                 format!("and {}", format::count(hidden, "more problem")),
                 cx,
             ))

@@ -12,6 +12,7 @@ use gpui_kit::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
+        form::Field,
         h_flex,
         input::{Input, InputState},
         spinner::Spinner,
@@ -31,7 +32,7 @@ use crate::{
     format,
     theme::BODY,
     ui::{
-        dialogs::{Explanation, field, hint},
+        dialogs::{Explanation, form, input_field},
         notices,
     },
 };
@@ -311,29 +312,31 @@ impl Render for Export {
         let position = self.kinds.iter().position(|kind| *kind == self.kind);
         let needs_name =
             self.kind == Kind::Insert && matches!(self.request.insert, Insert::Named(..));
+        let formats = TabBar::new("format")
+            .segmented()
+            .small()
+            .selected_index(position.unwrap_or_default())
+            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                this.kind = this.kinds[*index];
+                cx.notify();
+            }))
+            .children(self.kinds.iter().map(|kind| Tab::new().label(kind.label())));
         v_flex()
             .gap_4()
             .child(Explanation(self.request.explanation.clone()))
             .child(
-                v_flex()
-                    .items_start()
-                    .gap_2()
+                form()
                     .child(
-                        TabBar::new("format")
-                            .segmented()
-                            .small()
-                            .selected_index(position.unwrap_or_default())
-                            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                                this.kind = this.kinds[*index];
-                                cx.notify();
-                            }))
-                            .children(self.kinds.iter().map(|kind| Tab::new().label(kind.label()))),
+                        Field::new()
+                            .label("Format")
+                            .child(formats)
+                            .description(self.kind.explanation()),
                     )
-                    .child(hint(self.kind.explanation(), cx)),
+                    .child(
+                        input_field("Name of the table", Input::new(&self.table))
+                            .visible(needs_name),
+                    ),
             )
-            .when(needs_name, |this| {
-                this.child(field("Name of the table", Input::new(&self.table)))
-            })
             .when_some(
                 match &self.state {
                     State::Failed(problem) => Some(problem.clone()),
