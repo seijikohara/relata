@@ -1,5 +1,7 @@
 //! What a command does: whether it reads, what it can destroy, and why Yorozu refuses it.
 
+mod extensions;
+
 use std::collections::BTreeMap;
 
 use redis::Value;
@@ -81,8 +83,12 @@ const READING: &str = "bitcount bitpos dbsize dump exists expiretime get getbit 
                        lrange mget object pexpiretime pttl randomkey scan scard sdiff sinter \
                        sismember smembers smismember sscan strlen sunion ttl type xinfo xlen \
                        xpending xrange xread xrevrange zcard zcount zmscore zrange zrangebyscore \
-                       zrank zrevrange zrevrank zscan zscore json.get json.type json.strlen \
-                       json.arrlen json.objkeys json.objlen";
+                       zrank zrevrange zrevrank zscan zscore";
+
+/// The commands that are changes in spite of their names and their marks. The server stops
+/// only the scripts that change keys. It does not stop `CLUSTER FORGET`, `SLOWLOG RESET`, or
+/// `MEMORY PURGE` in a script.
+const READING_SCRIPTS: [&str; 3] = ["eval_ro", "evalsha_ro", "fcall_ro"];
 
 /// What a command does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,7 +133,8 @@ impl CommandTable {
     }
 
     fn built_in() -> Self {
-        let reading = READING.split_whitespace().map(|name| {
+        let names = READING.split_whitespace().chain(extensions::reading());
+        let reading = names.map(|name| {
             let command = Command {
                 is_reading: true,
                 parts: BTreeMap::new(),
@@ -201,16 +208,27 @@ impl CommandTable {
         if name == "acl" && part == "log" && words.get(2).is_some_and(|word| word.is("reset")) {
             return false;
         }
+        if READING_SCRIPTS.contains(&name) {
+            return false;
+        }
+        if extensions::is_extension(name) {
+            let has_mark = !self.is_complete || self.has_mark(name, part);
+            return has_mark && extensions::reads(name, part);
+        }
         let is_harmless = harmless()
             .any(|(known, parts)| known == name && (parts.is_empty() || parts.contains(&part)));
-        is_harmless
-            || self.commands.get(name).is_some_and(|command| {
-                if command.parts.is_empty() {
-                    command.is_reading
-                } else {
-                    command.parts.get(part).copied().unwrap_or_default()
-                }
-            })
+        is_harmless || self.has_mark(name, part)
+    }
+
+    /// Returns whether the table marks a command or its part as reading.
+    fn has_mark(&self, name: &str, part: &str) -> bool {
+        self.commands.get(name).is_some_and(|command| {
+            if command.parts.is_empty() {
+                command.is_reading
+            } else {
+                command.parts.get(part).copied().unwrap_or_default()
+            }
+        })
     }
 }
 
@@ -278,6 +296,9 @@ fn refusal(name: &str, part: &str) -> Option<&'static str> {
         ("client", "tracking" | "caching") => {
             "Yorozu keeps no copies of the values. Read the key again to see a new value."
         }
+        ("script", "debug") => {
+            "The debugger needs a terminal. Use redis-cli with the option --ldb to debug a script."
+        }
         ("watch" | "unwatch", _) => {
             "Yorozu can use another connection for the next command. Use a script with EVAL to \
              check a value before a change."
@@ -296,6 +317,9 @@ fn danger(name: &str, part: &str, words: &[Word], access: Access) -> Option<&'st
         ("flushdb", _) => "The command deletes all keys of the database.",
         ("shutdown", _) => "The command stops the server for all users.",
         ("config", "set") => "The command changes a setting of the server for all users.",
+        ("ft.config", "set") => {
+            "The command changes a setting of the search extension for all users."
+        }
         ("config", "rewrite") => "The command replaces the configuration file of the server.",
         ("swapdb", _) => "The command exchanges the keys of two databases for all users.",
         ("replicaof" | "slaveof", _) => {
