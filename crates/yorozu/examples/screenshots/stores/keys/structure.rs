@@ -10,9 +10,9 @@ use super::{super::listing, Keyspace};
 const NO_PREFIX: &str = "(none)";
 
 #[derive(Default)]
-struct Group {
+struct Group<'a> {
     keys: usize,
-    kinds: BTreeSet<&'static str>,
+    kinds: BTreeSet<&'a str>,
     memory: u64,
 }
 
@@ -63,8 +63,8 @@ pub fn describe(keys: &Keyspace) -> Structure {
 }
 
 /// Groups keys by a text. The largest group comes first.
-fn group(entries: &[KeyEntry], text: impl Fn(&KeyEntry) -> String) -> Vec<(String, Group)> {
-    let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+fn group(entries: &[KeyEntry], text: impl Fn(&KeyEntry) -> String) -> Vec<(String, Group<'_>)> {
+    let mut groups: BTreeMap<String, Group<'_>> = BTreeMap::new();
     for entry in entries {
         let group = groups.entry(text(entry)).or_default();
         group.keys += 1;

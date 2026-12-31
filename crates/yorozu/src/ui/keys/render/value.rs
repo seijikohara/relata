@@ -199,7 +199,7 @@ impl KeysTab {
                 .and_then(|entry| entry.length)
                 .map(|length| match kind {
                     KeyKind::Text => size(length),
-                    KeyKind::Json | KeyKind::Other => {
+                    KeyKind::Json | KeyKind::Unknown(_) | KeyKind::Hidden => {
                         format!("Size {}", format::digits(length as usize))
                     }
                     _ => count(length as usize, kind),
@@ -222,7 +222,7 @@ impl KeysTab {
             .border_b_1()
             .border_color(cx.theme().border)
             .font_features(tabular_figures())
-            .child(caption(kind.name(), cx).flex_none())
+            .child(caption(kind.name().to_owned(), cx).flex_none())
             .child(
                 Button::new("change-expiry")
                     .ghost()
@@ -251,6 +251,33 @@ impl KeysTab {
             ),
             _ => return None,
         };
+/// Explains why the window does not show the value.
+fn render_unknown(kind: KeyKind, cx: &mut Context<KeysTab>) -> AnyElement {
+    let (icon, title, explanation) = match kind {
+        KeyKind::Hidden => (
+            IconName::Lock,
+            "You have no permission to read the key".to_owned(),
+            "The administrator of the server can add the permission to your user.",
+        ),
+        kind => (
+            IconName::Layers,
+            format!("Yorozu does not know the type {}", kind.name()),
+            "Open a console, and read the key with the commands of its extension.",
+        ),
+    };
+    Placeholder::new(icon, title)
+        .explanation(explanation)
+        .action(
+            Button::new("open-console")
+                .outline()
+                .small()
+                .label("Open a console")
+                .on_click(dispatch(NewEditor)),
+        )
+        .render(cx)
+        .into_any_element()
+}
+
         let content = h_flex()
             .flex_1()
             .min_w_0()
@@ -283,25 +310,8 @@ impl KeysTab {
             };
         }
         let kind = self.open_kind();
-        let content = if kind == KeyKind::Other {
-            let name = shorten(&open.name.0);
-            Placeholder::new(
-                IconName::Layers,
-                "Yorozu does not know the type of this value",
-            )
-            .explanation(format!(
-                "Open a console, and read the key with the commands of its extension. \
-                     The command TYPE {name} returns the type."
-            ))
-            .action(
-                Button::new("open-console")
-                    .outline()
-                    .small()
-                    .label("Open a console")
-                    .on_click(dispatch(NewEditor)),
-            )
-            .render(cx)
-            .into_any_element()
+        let content = if let KeyKind::Unknown(_) | KeyKind::Hidden = kind {
+            render_unknown(kind, cx)
         } else if columns(kind).is_empty() {
             self.viewer.clone().into_any_element()
         } else {

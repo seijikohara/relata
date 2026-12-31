@@ -89,7 +89,7 @@ impl<'a> Draft<'a> {
             KeyChange::Restore { expires_at, .. } => {
                 is_missing(name, &state)?;
                 state = State {
-                    kind: Some(KeyKind::Other),
+                    kind: Some(KeyItems::Unknown.kind()),
                     is_changed: true,
                     expires_at: *expires_at,
                     ..State::default()

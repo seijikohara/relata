@@ -156,7 +156,7 @@ pub use store::{
     Backend, ChangePlan, ChangeReport, Command, Console, DataStore, Document, DocumentChange,
     DocumentPage, DocumentQuery, Documents, KeyChange, KeyContent, KeyEntry, KeyItems, KeyKind,
     KeyName, KeyPage, KeyQuery, Keys, Language, Listing, Mark, Opens, Permit, Place, PlaceEntry,
-    PlaceKind, Reply, StoreKind, StreamEntry, Structure,
+    PlaceKind, Reply, StoreKind, StreamEntry, Structure, TypeName,
 };
 pub use structure::{
     ColumnDefinition, ForeignKey, Index, Object, Relation, RelationKind, Routine, RoutineKind,

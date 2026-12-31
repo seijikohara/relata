@@ -31,7 +31,9 @@ fn an_unknown_type_offers_the_console(cx: &mut TestAppContext) {
     let mut desk = Browser::new(cx);
     let server = desk.open_keys();
     server.put("filter:names", KeyItems::Unknown);
-    desk.open_key("filter:names");
+    desk.search_all("filter:names");
+    assert_eq!(desk.key_rows()[0], "filter:names, MBbloom--");
+    desk.click(("key", 0_usize));
     assert!(!desk.has("add-element"));
     assert!(!desk.has("edit-value"));
     desk.click("open-console");

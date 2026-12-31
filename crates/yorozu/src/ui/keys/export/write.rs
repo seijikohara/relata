@@ -146,7 +146,8 @@ fn write_key(file: &mut dyn Write, content: &KeyContent) -> io::Result<()> {
     let entry = &content.entry;
     file.write_all(b"{\"key\": ")?;
     write_value(file, &entry.name.0)?;
-    write!(file, ", \"type\": \"{}\"", type_name(content))?;
+    file.write_all(b", \"type\": ")?;
+    write_value(file, type_name(content).as_bytes())?;
     match entry.expires_in {
         Some(time) => write!(file, ", \"ttl\": {}", seconds(time))?,
         None => file.write_all(b", \"ttl\": null")?,
@@ -157,7 +158,7 @@ fn write_key(file: &mut dyn Write, content: &KeyContent) -> io::Result<()> {
 }
 
 /// Returns the type as the command `TYPE` of the server names it.
-fn type_name(content: &KeyContent) -> &'static str {
+fn type_name(content: &KeyContent) -> &str {
     match &content.items {
         KeyItems::Text(_) => "string",
         KeyItems::List(_) => "list",
@@ -166,7 +167,7 @@ fn type_name(content: &KeyContent) -> &'static str {
         KeyItems::Hash(_) => "hash",
         KeyItems::Stream(_) => "stream",
         KeyItems::Json(_) => "json",
-        KeyItems::Unknown => "other",
+        KeyItems::Unknown => content.entry.kind.name(),
     }
 }
 

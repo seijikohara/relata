@@ -1,4 +1,5 @@
 use super::*;
+use crate::TypeName;
 
 fn entry(kind: KeyKind, length: u64, memory: u64) -> KeyEntry {
     KeyEntry {
@@ -42,7 +43,12 @@ fn a_part_has_a_size() {
         words(&small(KeyKind::Stream), "0"),
         "XREVRANGE k + - COUNT 500"
     );
-    assert_eq!(request(&small(KeyKind::Other), "0").map(|_| ()), None);
+    for kind in [
+        KeyKind::Unknown(TypeName::new("TSDB-TYPE")),
+        KeyKind::Hidden,
+    ] {
+        assert_eq!(request(&small(kind), "0").map(|_| ()), None);
+    }
     // An element has 4 MB.
     let large = entry(KeyKind::List, 10, 40 * 1024 * 1024);
     assert_eq!(words(&large, "0"), "LRANGE k 0 1");

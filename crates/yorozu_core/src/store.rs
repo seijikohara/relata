@@ -18,7 +18,7 @@ pub use documents::{Document, DocumentChange, DocumentPage, DocumentQuery, Docum
 pub(crate) use executor::Executor;
 pub use keys::{
     KeyChange, KeyContent, KeyEntry, KeyItems, KeyKind, KeyName, KeyPage, KeyQuery, Keys,
-    StreamEntry,
+    StreamEntry, TypeName,
 };
 pub use place::{Listing, Opens, Place, PlaceEntry, PlaceKind, Structure};
 

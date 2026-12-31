@@ -123,13 +123,13 @@ fn statistics(info: &Info, database: u32, size: Option<i64>) -> Listing {
 
 /// The keys of a sample that have the same property.
 #[derive(Debug, Default)]
-struct Group {
+struct Group<'a> {
     keys: usize,
-    kinds: BTreeMap<&'static str, usize>,
+    kinds: BTreeMap<&'a str, usize>,
     memory: Option<u64>,
 }
 
-impl Group {
+impl Group<'_> {
     fn row(self, name: String, has_types: bool) -> Vec<String> {
         let mut row = vec![name, self.keys.to_string()];
         if has_types {
@@ -142,8 +142,8 @@ impl Group {
 }
 
 /// Groups keys by a text. The largest group comes first.
-fn group(entries: &[KeyEntry], text: impl Fn(&KeyEntry) -> String) -> Vec<(String, Group)> {
-    let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+fn group(entries: &[KeyEntry], text: impl Fn(&KeyEntry) -> String) -> Vec<(String, Group<'_>)> {
+    let mut groups: BTreeMap<String, Group<'_>> = BTreeMap::new();
     for entry in entries {
         let group = groups.entry(text(entry)).or_default();
         group.keys += 1;
@@ -152,7 +152,7 @@ fn group(entries: &[KeyEntry], text: impl Fn(&KeyEntry) -> String) -> Vec<(Strin
             *group.memory.get_or_insert_default() += memory;
         }
     }
-    let mut groups: Vec<(String, Group)> = groups.into_iter().collect();
+    let mut groups: Vec<(String, Group<'_>)> = groups.into_iter().collect();
     groups.sort_by_key(|(_, group)| std::cmp::Reverse(group.keys));
     groups
 }

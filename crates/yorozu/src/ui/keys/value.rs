@@ -209,12 +209,12 @@ impl KeysTab {
     /// Returns the type of the open key.
     pub(super) fn open_kind(&self) -> KeyKind {
         let Some(open) = &self.open else {
-            return KeyKind::Other;
+            return KeyItems::Unknown.kind();
         };
         match (self.pending.created(&open.name), &open.key) {
             (Some((items, _)), _) => items.kind(),
             (None, Some(key)) => key.entry.kind,
-            (None, None) => KeyKind::Other,
+            (None, None) => KeyItems::Unknown.kind(),
         }
     }
 

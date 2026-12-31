@@ -13,8 +13,8 @@ use std::{collections::BTreeMap, time::Duration};
 
 use yorozu_core::{
     Backend, ChangePlan, ChangeReport, Console, Control, Error, KeyChange, KeyContent, KeyEntry,
-    KeyItems, KeyName, KeyPage, KeyQuery, Keys, Mark, Permit, Place, PlaceEntry, PlaceKind,
-    ServerInfo, Structure, SyntaxProblem,
+    KeyItems, KeyKind, KeyName, KeyPage, KeyQuery, Keys, Mark, Permit, Place, PlaceEntry,
+    PlaceKind, ServerInfo, Structure, SyntaxProblem, TypeName,
 };
 
 use super::{Request, Sample};
@@ -31,6 +31,8 @@ const ITEM_PART: usize = 100;
 const TEXT_PART: usize = 1024 * 1024;
 /// The memory that a key needs in addition to its content.
 const KEY_MEMORY: usize = 64;
+/// The type of a key with unknown elements: a Bloom filter.
+const UNKNOWN_TYPE: &str = "MBbloom--";
 
 /// A name and a value.
 pub type Pair = (Vec<u8>, Vec<u8>);
@@ -79,7 +81,10 @@ impl Key {
         };
         KeyEntry {
             name: name.clone(),
-            kind: self.items.kind(),
+            kind: match &self.items {
+                KeyItems::Unknown => KeyKind::Unknown(TypeName::new(UNKNOWN_TYPE)),
+                items => items.kind(),
+            },
             expires_in: self.expires_in,
             length,
             memory: Some((KEY_MEMORY + name.0.len() + size) as u64),
@@ -178,7 +183,8 @@ fn part<T: Clone>(items: &[T], start: usize, size: usize) -> (Vec<T>, Option<Str
 
 /// Reads a part of a value.
 fn read(name: &KeyName, key: &Key, after: Option<&Mark>) -> Result<KeyContent, Error> {
-    let kind = key.items.kind().name();
+    let kind = key.items.kind();
+    let kind = kind.name();
     let position = match after {
         None => "",
         // The mark of another type shows that another user replaced the key.

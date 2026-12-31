@@ -37,9 +37,10 @@ pub(super) async fn content(
         },
     };
     let Some(request) = request(&entry, position) else {
-        // A key that the user cannot read has the same type. The server then explains the
-        // reason.
-        wire.send(&command([b"TYPE".as_slice(), &name.0])).await?;
+        if entry.kind == KeyKind::Hidden {
+            // The server explains why the user cannot read the key.
+            wire.send(&command([b"TYPE".as_slice(), &name.0])).await?;
+        }
         return Ok(Some(KeyContent {
             entry,
             items: KeyItems::Unknown,
@@ -108,7 +109,7 @@ fn request(entry: &KeyEntry, position: &str) -> Option<Cmd> {
             ])
         }
         KeyKind::Json => command([b"JSON.GET", name]),
-        KeyKind::Other => return None,
+        KeyKind::Unknown(_) | KeyKind::Hidden => return None,
     })
 }
 
@@ -157,7 +158,7 @@ fn part(
             (KeyItems::Stream(entries), next)
         }
         KeyKind::Json => (KeyItems::Json(document(&answer)?), None),
-        KeyKind::Other => (KeyItems::Unknown, None),
+        KeyKind::Unknown(_) | KeyKind::Hidden => (KeyItems::Unknown, None),
     })
 }
 

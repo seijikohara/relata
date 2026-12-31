@@ -152,7 +152,7 @@ impl Form {
                 id: String::new(),
                 fields: vec![(first()?, second()?)],
             }]),
-            KeyKind::Other => KeyItems::Unknown,
+            KeyKind::Unknown(_) | KeyKind::Hidden => KeyItems::Unknown,
         })
     }
 
@@ -295,7 +295,7 @@ impl Form {
                 let text = field("Value", text).child(note(problem, explanation, cx));
                 vec![text.into_any_element()]
             }
-            KeyKind::List | KeyKind::Set | KeyKind::Other => {
+            KeyKind::List | KeyKind::Set | KeyKind::Unknown(_) | KeyKind::Hidden => {
                 vec![input("Value", first, Place::First, bytes::HINT)]
             }
             KeyKind::SortedSet => vec![

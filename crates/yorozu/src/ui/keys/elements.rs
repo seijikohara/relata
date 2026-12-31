@@ -83,7 +83,7 @@ pub fn columns(kind: KeyKind) -> &'static [ElementColumn] {
         KeyKind::SortedSet => SORTED_SET,
         KeyKind::Hash => HASH,
         KeyKind::Stream => STREAM,
-        KeyKind::Text | KeyKind::Json | KeyKind::Other => &[],
+        KeyKind::Text | KeyKind::Json | KeyKind::Unknown(_) | KeyKind::Hidden => &[],
     }
 }
 

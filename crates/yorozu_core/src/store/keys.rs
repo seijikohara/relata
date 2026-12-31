@@ -26,8 +26,20 @@ pub enum KeyKind {
     Stream,
     /// A JSON document.
     Json,
-    /// A type of an extension that Yorozu does not know.
-    Other,
+    /// A type of an extension that Yorozu does not know, with the name from the server.
+    Unknown(TypeName),
+    /// The type of a key that the user has no permission to read.
+    Hidden,
+}
+
+/// The name of a type of an extension, such as `TSDB-TYPE`.
+///
+/// The name of a type of a Redis module has 9 characters. A longer name loses its end, so
+/// that a type needs no memory of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TypeName {
+    bytes: [u8; TypeName::CAPACITY],
+    length: u8,
 }
 
 /// The keys to find.
@@ -307,6 +319,26 @@ impl fmt::Display for KeyName {
     }
 }
 
+impl TypeName {
+    const CAPACITY: usize = 23;
+
+    /// Creates the name from the answer of the server.
+    pub fn new(name: &str) -> Self {
+        let name = &name[..name.floor_char_boundary(Self::CAPACITY)];
+        let mut bytes = [0; Self::CAPACITY];
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        Self {
+            bytes,
+            length: name.len() as u8,
+        }
+    }
+
+    /// Returns the name. The text is empty if the server did not supply a name.
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.length)]).unwrap_or_default()
+    }
+}
+
 impl KeyKind {
     /// The types that a new key can have.
     pub const CREATABLE: [Self; 7] = [
@@ -320,7 +352,7 @@ impl KeyKind {
     ];
 
     /// Returns the name for the screen.
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::Text => "Text",
             Self::List => "List",
@@ -329,13 +361,16 @@ impl KeyKind {
             Self::Hash => "Hash",
             Self::Stream => "Stream",
             Self::Json => "JSON",
-            Self::Other => "Other",
+            Self::Unknown(name) if name.as_str().is_empty() => "Unknown type",
+            Self::Unknown(name) => name.as_str(),
+            Self::Hidden => "No access",
         }
     }
 }
 
 impl KeyItems {
-    /// Returns the type of the elements.
+    /// Returns the type of the elements. The type of [`Self::Unknown`] has no name here,
+    /// because only [`KeyEntry::kind`] has the name from the server.
     pub fn kind(&self) -> KeyKind {
         match self {
             Self::Text(_) => KeyKind::Text,
@@ -345,7 +380,7 @@ impl KeyItems {
             Self::Hash(_) => KeyKind::Hash,
             Self::Stream(_) => KeyKind::Stream,
             Self::Json(_) => KeyKind::Json,
-            Self::Unknown => KeyKind::Other,
+            Self::Unknown => KeyKind::Unknown(TypeName::default()),
         }
     }
 
@@ -376,5 +411,16 @@ mod tests {
         assert_eq!(KeyName::new("session:日本").to_string(), "session:日本");
         let name = KeyName(b"a\xff\x00b".to_vec());
         assert_eq!(name.to_string(), "a\\xff\0b");
+    }
+
+    #[test]
+    fn an_unknown_type_has_the_name_of_the_server() {
+        let name = |name: &str| KeyKind::Unknown(TypeName::new(name)).name().to_owned();
+        assert_eq!(name("TSDB-TYPE"), "TSDB-TYPE");
+        assert_eq!(name(&"a".repeat(40)), "a".repeat(TypeName::CAPACITY));
+        // The end of the name is never a part of a character.
+        assert_eq!(name(&"日".repeat(40)), "日".repeat(TypeName::CAPACITY / 3));
+        assert_eq!(KeyItems::Unknown.kind().name(), "Unknown type");
+        assert_ne!(name("TSDB-TYPE"), KeyKind::Hidden.name());
     }
 }

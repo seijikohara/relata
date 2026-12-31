@@ -12,7 +12,7 @@ use super::{
     reply::{bytes, items, natural, text},
     wire::{Wire, command, convert},
 };
-use crate::{Error, KeyEntry, KeyKind};
+use crate::{Error, KeyEntry, KeyKind, TypeName};
 
 /// The largest number of keys that the server examines for one request. The other users
 /// wait during a request.
@@ -148,7 +148,7 @@ pub(super) async fn sample(wire: &Wire, limit: usize) -> Result<Vec<KeyName>, Er
 }
 
 /// Describes keys. The result does not contain the keys that do not exist any more. A key
-/// that the user cannot read has the type [`KeyKind::Other`].
+/// that the user cannot read has the type [`KeyKind::Hidden`].
 pub(super) async fn describe(wire: &Wire, names: Vec<KeyName>) -> Result<Vec<KeyEntry>, Error> {
     let requests: Vec<Cmd> = names
         .iter()
@@ -170,7 +170,7 @@ pub(super) async fn describe(wire: &Wire, names: Vec<KeyName>) -> Result<Vec<Key
     let mut entries = Vec::with_capacity(names.len());
     for (name, answers) in names.into_iter().zip(answers.as_chunks::<3>().0) {
         let kind = match &answers[0] {
-            answer if has_code(answer, NO_PERMISSION) => KeyKind::Other,
+            answer if has_code(answer, NO_PERMISSION) => KeyKind::Hidden,
             Value::ServerError(error) => return Err(convert(error)),
             answer => match kind(&text(answer).unwrap_or_default()) {
                 Some(kind) => kind,
@@ -219,7 +219,7 @@ pub(super) fn length_command(kind: KeyKind) -> Option<&'static str> {
         KeyKind::SortedSet => Some("ZCARD"),
         KeyKind::Hash => Some("HLEN"),
         KeyKind::Stream => Some("XLEN"),
-        KeyKind::Json | KeyKind::Other => None,
+        KeyKind::Json | KeyKind::Unknown(_) | KeyKind::Hidden => None,
     }
 }
 
@@ -233,7 +233,7 @@ pub(super) fn type_name(kind: KeyKind) -> Option<&'static str> {
         KeyKind::Hash => Some("hash"),
         KeyKind::Stream => Some("stream"),
         KeyKind::Json => Some("ReJSON-RL"),
-        KeyKind::Other => None,
+        KeyKind::Unknown(_) | KeyKind::Hidden => None,
     }
 }
 
@@ -244,7 +244,7 @@ pub(super) fn kind(name: &str) -> Option<KeyKind> {
         name => KeyKind::CREATABLE
             .into_iter()
             .find(|kind| type_name(*kind) == Some(name))
-            .or(Some(KeyKind::Other)),
+            .or(Some(KeyKind::Unknown(TypeName::new(name)))),
     }
 }
 
@@ -282,7 +282,10 @@ mod tests {
         for expected in KeyKind::CREATABLE {
             assert_eq!(kind(type_name(expected).unwrap()), Some(expected));
         }
-        assert_eq!(kind("TSDB-TYPE"), Some(KeyKind::Other));
+        assert_eq!(
+            kind("TSDB-TYPE"),
+            Some(KeyKind::Unknown(TypeName::new("TSDB-TYPE")))
+        );
         assert_eq!(kind("none"), None);
     }
 }

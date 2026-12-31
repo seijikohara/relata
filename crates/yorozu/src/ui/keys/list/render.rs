@@ -37,9 +37,13 @@ const ROW_HEIGHT: f32 = 28.;
 const INDENT: f32 = 14.;
 pub const EXPIRY_WIDTH: f32 = 84.;
 pub const SIZE_WIDTH: f32 = 72.;
+/// The width of the mark for a type with a short word.
+const MARK_WIDTH: f32 = 38.;
+/// The largest width of the mark with the name of an unknown type.
+const MAX_MARK_WIDTH: f32 = 96.;
 
-/// Returns a short word for a type.
-fn kind_word(kind: KeyKind) -> &'static str {
+/// Returns a short word for a type. An unknown type has the name from the server.
+fn kind_word(kind: &KeyKind) -> &str {
     match kind {
         KeyKind::Text => "TEXT",
         KeyKind::List => "LIST",
@@ -48,7 +52,7 @@ fn kind_word(kind: KeyKind) -> &'static str {
         KeyKind::Hash => "HASH",
         KeyKind::Stream => "STRM",
         KeyKind::Json => "JSON",
-        KeyKind::Other => "?",
+        KeyKind::Unknown(_) | KeyKind::Hidden => kind.name(),
     }
 }
 
@@ -62,7 +66,7 @@ fn kind_color(kind: KeyKind, cx: &App) -> Hsla {
         KeyKind::Set | KeyKind::SortedSet => 3,
         KeyKind::Json => 4,
         KeyKind::Text => 5,
-        KeyKind::Other => return cx.theme().muted_foreground,
+        KeyKind::Unknown(_) | KeyKind::Hidden => return cx.theme().muted_foreground,
     };
     connection_color(number, cx)
 }
@@ -70,16 +74,24 @@ fn kind_color(kind: KeyKind, cx: &App) -> Hsla {
 /// Shows a type with a word and a color.
 pub fn kind_mark(kind: KeyKind, cx: &App) -> gpui_kit::Div {
     let color = kind_color(kind, cx);
+    let word: SharedString = kind_word(&kind).to_owned().into();
     div()
         .flex_none()
-        .w(px(38.))
+        .map(|this| match kind {
+            KeyKind::Unknown(_) | KeyKind::Hidden => this
+                .min_w(px(MARK_WIDTH))
+                .max_w(px(MAX_MARK_WIDTH))
+                .px_1()
+                .truncate(),
+            _ => this.w(px(MARK_WIDTH)),
+        })
         .rounded_sm()
         .bg(color.opacity(0.14))
         .text_color(color)
         .text_size(CAPTION)
         .font_semibold()
         .text_center()
-        .child(kind_word(kind))
+        .child(word)
 }
 
 /// Returns the size of a key: bytes for a text, and elements for the other types.

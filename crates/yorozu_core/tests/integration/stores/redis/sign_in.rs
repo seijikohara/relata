@@ -160,10 +160,8 @@ fn a_restricted_server_shows_its_keys(product: Product) {
     let page = keys.scan(&place(0), &query, None, &Control::default());
     let kinds: Vec<KeyKind> = page.unwrap().entries.iter().map(|key| key.kind).collect();
     assert_eq!(kinds.len(), 3);
-    assert_eq!(
-        kinds.iter().filter(|kind| **kind == KeyKind::Other).count(),
-        2
-    );
+    let hidden = kinds.iter().filter(|kind| **kind == KeyKind::Hidden);
+    assert_eq!(hidden.count(), 2);
 }
 
 fn a_store_connects_again_after_a_restart(product: Product) {

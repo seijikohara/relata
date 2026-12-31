@@ -50,6 +50,11 @@ const CHANGES_HEIGHT: f32 = 44.;
 /// The types for the condition. An unknown type has no command for the condition.
 const KINDS: [KeyKind; 7] = KeyKind::CREATABLE;
 
+/// Returns the text of the condition for the type.
+fn kind_name(kind: Option<&KeyKind>) -> SharedString {
+    kind.map_or("All types", KeyKind::name).to_owned().into()
+}
+
 impl KeysTab {
     fn set_kind(&mut self, kind: Option<KeyKind>, window: &mut Window, cx: &mut Context<Self>) {
         self.kind = kind;
@@ -59,7 +64,7 @@ impl KeysTab {
     fn render_conditions(&self, cx: &mut Context<Self>) -> AnyElement {
         let tab = cx.weak_entity();
         let selected = self.kind;
-        let label = selected.map_or("All types", KeyKind::name);
+        let label = kind_name(selected.as_ref());
         let kinds = Button::new("kind")
             .outline()
             .small()
@@ -70,7 +75,7 @@ impl KeysTab {
                 let kinds = std::iter::once(None).chain(KINDS.map(Some));
                 kinds.fold(menu, |menu, kind| {
                     let tab = tab.clone();
-                    let name = kind.map_or("All types", KeyKind::name);
+                    let name = kind_name(kind.as_ref());
                     menu.item(PopupMenuItem::new(name).checked(kind == selected).on_click(
                         move |_, window, cx| {
                             let _ = tab.update(cx, |tab, cx| tab.set_kind(kind, window, cx));

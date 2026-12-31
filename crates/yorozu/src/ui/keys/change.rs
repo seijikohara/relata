@@ -299,6 +299,8 @@ impl KeysTab {
         let Some(open) = &self.open else {
             return false;
         };
-        !open.is_gone && !self.pending.is_deleted(&open.name) && self.open_kind() != KeyKind::Other
+        !open.is_gone
+            && !self.pending.is_deleted(&open.name)
+            && !matches!(self.open_kind(), KeyKind::Unknown(_) | KeyKind::Hidden)
     }
 }

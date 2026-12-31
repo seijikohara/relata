@@ -1,4 +1,4 @@
-use yorozu_core::{Data, KeyEntry, KeyKind, StreamEntry};
+use yorozu_core::{Data, KeyEntry, KeyKind, StreamEntry, TypeName};
 
 use super::*;
 
@@ -7,7 +7,10 @@ fn text(items: KeyItems, expires_in: Option<Duration>) -> serde_json::Value {
     let content = KeyContent {
         entry: KeyEntry {
             name: KeyName(b"a\xff".to_vec()),
-            kind: KeyKind::Text,
+            kind: match items {
+                KeyItems::Unknown => KeyKind::Unknown(TypeName::new("TSDB-TYPE")),
+                _ => items.kind(),
+            },
             expires_in,
             length: None,
             memory: None,
@@ -34,6 +37,7 @@ fn a_key_has_its_name_its_type_and_its_time() {
     assert_eq!(key["ttl"], 2);
     assert_eq!(key["value"], "x\"\n");
     let key = text(KeyItems::Unknown, None);
+    assert_eq!(key["type"], "TSDB-TYPE");
     assert!(key["ttl"].is_null());
     assert!(key["value"].is_null());
 }
