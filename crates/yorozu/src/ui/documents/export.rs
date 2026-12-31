@@ -47,6 +47,10 @@ const WIDTH: f32 = 480.;
 const PAGE_SIZE: usize = 1_000;
 /// The start of the name of an unfinished file.
 const PREFIX: &str = ".yorozu-";
+/// The part with the properties of a node or of a relationship.
+const PROPERTIES: &str = "properties";
+/// The start of the column for a property with the name of another column.
+const PROPERTY_PREFIX: &str = "properties.";
 /// The permissions of a new file. The system removes the ones that the user does not want.
 #[cfg(unix)]
 const PERMISSIONS: u32 = 0o666;
@@ -87,6 +91,11 @@ impl FileKind {
 
     fn explanation(self, store: StoreKind) -> &'static str {
         match (self, store) {
+            (Self::Csv, StoreKind::Neo4j) => {
+                "A column for each property. Lists are JSON. A missing property is empty. A \
+                 property with the name of another column starts with “properties.”, such as \
+                 properties.type."
+            }
             (Self::Csv, _) => {
                 "A column for each outer field. Lists and documents are JSON. A field without a \
                  value and null are both empty."
@@ -224,21 +233,30 @@ fn write_json(
     Ok(count)
 }
 
-/// Returns the outer fields of a document. The properties of a node are fields too.
+/// Returns the outer fields of a document. The properties of a node are fields too. A property
+/// with the name of a fixed part, such as `from`, gets the name `properties.from`.
 fn outer_fields(document: &Data) -> Vec<(String, Data)> {
-    let Data::Object(fields) = json::exported(document) else {
+    let Data::Object(mut fields) = json::exported(document) else {
         return Vec::new();
     };
-    match document {
-        Data::Node(_) | Data::Relationship(_) => fields
-            .into_iter()
-            .flat_map(|(name, value)| match value {
-                Data::Object(properties) if name == "properties" => properties,
-                value => vec![(name, value)],
-            })
-            .collect(),
-        _ => fields,
+    if !matches!(document, Data::Node(_) | Data::Relationship(_)) {
+        return fields;
     }
+    let position = fields.iter().position(|(name, _)| name == PROPERTIES);
+    let properties = position.map(|position| fields.remove(position).1);
+    let fixed: HashSet<String> = fields.iter().map(|(name, _)| name.clone()).collect();
+    if let Some(Data::Object(properties)) = properties {
+        fields.extend(properties.into_iter().map(|(name, value)| {
+            // A property can also have the longer name, so that one becomes even longer.
+            let end = name.trim_start_matches(PROPERTY_PREFIX);
+            if fixed.contains(end) {
+                (format!("{PROPERTY_PREFIX}{name}"), value)
+            } else {
+                (name, value)
+            }
+        }));
+    }
+    fields
 }
 
 /// Returns the value for a cell of a CSV file.
@@ -514,7 +532,7 @@ impl Drop for Export {
 
 #[cfg(test)]
 mod tests {
-    use yorozu_core::Node;
+    use yorozu_core::{Node, Relationship};
 
     use super::*;
 
@@ -530,6 +548,59 @@ mod tests {
             .map(|(name, _)| name)
             .collect();
         assert_eq!(names, ["elementId", "labels", "name"]);
+    }
+
+    #[test]
+    fn a_property_with_the_name_of_a_fixed_part_has_its_own_column() {
+        let property = |name: &str| (name.to_owned(), Data::text("mine"));
+        let node = Data::Node(Box::new(Node {
+            id: "4:a:1".to_owned(),
+            labels: vec!["Customer".to_owned()],
+            properties: ["labels", "elementId", "from", "properties.labels"]
+                .map(property)
+                .to_vec(),
+        }));
+        let relationship = Data::Relationship(Box::new(Relationship {
+            id: "5:a:1".to_owned(),
+            kind: "BOUGHT".to_owned(),
+            start: "4:a:1".to_owned(),
+            end: "4:a:2".to_owned(),
+            properties: ["from", "to", "type", "elementId", "labels"]
+                .map(property)
+                .to_vec(),
+        }));
+        let columns = |document: &Data| {
+            let fields = outer_fields(document).into_iter();
+            fields.map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            columns(&node),
+            [
+                "elementId",
+                "labels",
+                "properties.labels",
+                "properties.elementId",
+                "from",
+                "properties.properties.labels",
+            ]
+        );
+        assert_eq!(
+            columns(&relationship),
+            [
+                "elementId",
+                "type",
+                "from",
+                "to",
+                "properties.from",
+                "properties.to",
+                "properties.type",
+                "properties.elementId",
+                "labels",
+            ]
+        );
+        let fields = Data::Object(outer_fields(&relationship));
+        assert_eq!(fields.get("from"), Some(&Data::text("4:a:1")));
+        assert_eq!(fields.get("properties.from"), Some(&Data::text("mine")));
     }
 
     #[test]
