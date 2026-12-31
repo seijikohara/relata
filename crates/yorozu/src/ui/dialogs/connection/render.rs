@@ -1,6 +1,9 @@
 //! The layout of the dialog with the settings of a connection.
 
-use super::*;
+use gpui_kit::{Role, TestSupportExt as _};
+
+use super::{warning::READABLE_PASSWORD, *};
+use crate::theme::CAPTION;
 
 impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -240,6 +243,23 @@ impl Form {
                 cx,
             )
             .into_any_element(),
+            Encryption::Off if self.sends_readable_password(cx) => h_flex()
+                .id("password-warning")
+                .role(Role::Alert)
+                .aria_label(READABLE_PASSWORD)
+                .test_support()
+                .gap_1p5()
+                .items_start()
+                .text_size(CAPTION)
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .xsmall()
+                        .flex_none()
+                        .mt_0p5()
+                        .text_color(cx.theme().yellow),
+                )
+                .child(div().flex_1().min_w_0().child(READABLE_PASSWORD))
+                .into_any_element(),
             Encryption::Off => {
                 hint("The network can read the password and the data.", cx).into_any_element()
             }

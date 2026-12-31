@@ -1,6 +1,7 @@
 //! The dialog with the settings of a connection.
 
 mod render;
+mod warning;
 
 use std::{path::PathBuf, rc::Rc, time::Instant};
 
