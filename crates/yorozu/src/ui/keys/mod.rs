@@ -1,38 +1,150 @@
 //! A tab with the keys of a key-value store.
 
-use std::sync::Arc;
+mod bytes;
+mod cells;
+mod change;
+mod dialogs;
+mod edits;
+mod elements;
+mod export;
+mod hex;
+mod json;
+mod list;
+mod pending;
+mod period;
+mod render;
+mod scan;
+mod select;
+mod tree;
+mod value;
+mod viewer;
+
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, component::v_flex,
+    AppContext as _, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window,
+    component::input::{InputEvent, InputState},
 };
-use yorozu_core::{DataStore, Place};
+use yorozu_core::{Control, DataStore, Error, KeyKind, Place};
 
-use super::elements::Placeholder;
-use crate::{
-    assets::IconName,
-    model::{ConnectionId, Connections},
+use self::{
+    elements::Element,
+    export::Export,
+    list::{ListRow, ListView},
+    pending::Pending,
+    scan::Scan,
+    select::Selection,
+    value::OpenKey,
+    viewer::Viewer,
 };
+use super::grid::Grid;
+use crate::model::{ConnectionId, Connections};
+
+/// The remaining times on the screen change after this time.
+const TICK: Duration = Duration::from_secs(1);
+
+/// The state of the last request to the server.
+#[derive(Clone, Debug, Default)]
+enum Reading {
+    /// The first part replaces the content.
+    First(Control),
+    More(Control),
+    #[default]
+    Done,
+    /// The user stopped the request.
+    Stopped,
+    Failed(SharedString),
+}
 
 pub struct KeysTab {
-    #[allow(
-        dead_code,
-        reason = "The content of the tab follows in the next commits."
-    )]
     connections: Entity<Connections>,
     id: ConnectionId,
-    #[allow(
-        dead_code,
-        reason = "The content of the tab follows in the next commits."
-    )]
     store: Arc<DataStore>,
     place: Place,
-    focus: FocusHandle,
+    /// The condition for the names.
+    pattern: Entity<InputState>,
+    /// The condition for the types.
+    kind: Option<KeyKind>,
+    scan: Scan,
+    view: ListView,
+    /// The prefixes of the open groups of the tree.
+    open_groups: HashSet<Vec<u8>>,
+    rows: Vec<ListRow>,
+    selection: Selection,
+    scroll: UniformListScrollHandle,
+    list_focus: FocusHandle,
+    /// The key on the right side.
+    open: Option<OpenKey>,
+    /// Limits the elements that the app read.
+    filter: Entity<InputState>,
+    /// The elements in the grid.
+    elements: Vec<Element>,
+    grid: Entity<Grid>,
+    /// The cell with the field of the grid.
+    field: Option<(usize, usize)>,
+    /// The cell that the viewer shows.
+    viewed: Option<(usize, usize)>,
+    viewer: Entity<Viewer>,
+    /// Whether the editor of the viewer has a change that the tab does not know.
+    has_new_text: bool,
+    pending: Pending,
+    /// Explains the work of the sheet that sends the changes.
+    work: Option<String>,
+    export: Option<Export>,
+    /// Draws the remaining times again.
+    clock: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Focusable for KeysTab {
     fn focus_handle(&self, _: &gpui_kit::App) -> FocusHandle {
-        self.focus.clone()
+        self.list_focus.clone()
+    }
+}
+
+/// Returns a number of bytes with its unit, such as `1.2 MB`.
+fn size(bytes: u64) -> String {
+    const STEP: f64 = 1024.;
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < STEP as u64 {
+        return crate::format::count(bytes as usize, "byte");
+    }
+    let mut number = bytes as f64 / STEP;
+    let mut unit = 0;
+    // The rounded number must not have four digits.
+    while number >= STEP - 0.5 && unit + 1 < UNITS.len() {
+        number /= STEP;
+        unit += 1;
+    }
+    let digits = usize::from(number < 9.95);
+    format!("{number:.digits$} {}", UNITS[unit])
+}
+
+/// Returns the state after a request without a result.
+fn failure(error: &Error) -> Reading {
+    match error {
+        Error::Canceled => Reading::Stopped,
+        error => Reading::Failed(error.to_string().into()),
+    }
+}
+
+impl Reading {
+    fn control(&self) -> Option<&Control> {
+        match self {
+            Self::First(control) | Self::More(control) => Some(control),
+            _ => None,
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        self.control().is_some()
+    }
+
+    fn stop(&self) {
+        if let Some(control) = self.control() {
+            control.cancel();
+        }
     }
 }
 
@@ -42,16 +154,68 @@ impl KeysTab {
         id: ConnectionId,
         store: Arc<DataStore>,
         place: Place,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self {
+        let pattern =
+            cx.new(|cx| InputState::new(window, cx).placeholder("All names, or session:*"));
+        let filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter the read elements"));
+        let grid = cx.new(|cx| Grid::new("Elements", window, cx));
+        let viewer = cx.new(Viewer::new);
+        let subscriptions = vec![
+            cx.observe(&connections, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&pattern, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.read_keys(window, cx);
+                }
+            }),
+            cx.subscribe_in(&filter, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.filter_elements(window, cx);
+                }
+            }),
+            cx.subscribe_in(&grid, window, |this, _, event, window, cx| {
+                this.handle_grid(event, window, cx);
+            }),
+            cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
+                this.handle_viewer(*event, window, cx);
+            }),
+            cx.observe(&viewer, |this, viewer, cx| {
+                this.has_new_text = viewer.read(cx).is_changed(cx);
+            }),
+        ];
+        let mut tab = Self {
             connections,
             id,
             store,
             place,
-            focus: cx.focus_handle(),
-        }
+            pattern,
+            kind: None,
+            scan: Scan::default(),
+            view: ListView::default(),
+            open_groups: HashSet::new(),
+            rows: Vec::new(),
+            selection: Selection::default(),
+            scroll: UniformListScrollHandle::new(),
+            list_focus: cx.focus_handle().tab_stop(true),
+            open: None,
+            filter,
+            elements: Vec::new(),
+            grid,
+            field: None,
+            viewed: None,
+            viewer,
+            has_new_text: false,
+            pending: Pending::default(),
+            work: None,
+            export: None,
+            clock: None,
+            _subscriptions: subscriptions,
+        };
+        tab.set_grid_menu(cx);
+        tab.read_keys(window, cx);
+        tab
     }
 
     /// Returns the connection that the content comes from.
@@ -64,32 +228,59 @@ impl KeysTab {
         &self.place
     }
 
-    /// Explains what the user loses if the tab closes now.
-    pub fn unfinished_work(&self) -> Option<String> {
-        None
+    /// Returns the elements of the open key.
+    pub fn grid(&self) -> &Entity<Grid> {
+        &self.grid
     }
 
     /// Reads the content again.
-    pub fn refresh(&mut self, _: &mut Window, _: &mut Context<Self>) {}
-
-    /// Writes the content to a file.
-    pub fn export(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_keys(window, cx);
+        self.read_value(true, window, cx);
+    }
 
     /// Moves the keyboard focus to the condition.
-    pub fn find(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pattern.update(cx, |pattern, cx| {
+            pattern.focus(window, cx);
+            pattern.select_all(window, cx);
+        });
+    }
 
-    /// Shows the changes that the database does not have yet.
-    pub fn review(&mut self, _: &mut Window, _: &mut Context<Self>) {}
-
-    /// Discards the changes that the database does not have yet.
-    pub fn discard_pending(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    /// Schedules the next look at the remaining times. A hidden tab needs none, because only
+    /// a drawn tab calls the function.
+    fn watch_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clock.is_some() || !self.has_expiry() {
+            return;
+        }
+        self.clock = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(TICK).await;
+            // The tab can be closed.
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.clock = None;
+                this.check_expiry(window, cx);
+                cx.notify();
+            });
+        }));
+    }
 }
 
-impl Render for KeysTab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .track_focus(&self.focus)
-            .child(Placeholder::new(IconName::KeyRound, self.place.name().to_owned()).render(cx))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_size_has_two_or_three_digits() {
+        for (bytes, expected) in [
+            (0, "0 bytes"),
+            (1, "1 byte"),
+            (1_023, "1,023 bytes"),
+            (1_536, "1.5 KB"),
+            (262_144, "256 KB"),
+            (1_048_575, "1.0 MB"),
+            (5 << 40, "5.0 TB"),
+        ] {
+            assert_eq!(size(bytes), expected);
+        }
     }
 }

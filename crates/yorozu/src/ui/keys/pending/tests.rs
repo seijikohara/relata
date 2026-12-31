@@ -1,0 +1,230 @@
+use super::*;
+
+fn name() -> KeyName {
+    KeyName::new("k")
+}
+
+fn field(before: Option<&str>, after: Option<&str>) -> KeyChange {
+    KeyChange::SetField {
+        name: name(),
+        field: b"f".to_vec(),
+        before: before.map(Into::into),
+        after: after.map(Into::into),
+    }
+}
+
+fn item(index: u64, before: &str, after: Option<&str>) -> KeyChange {
+    KeyChange::SetItem {
+        name: name(),
+        index,
+        before: before.into(),
+        after: after.map(Into::into),
+    }
+}
+
+fn push(item: &str, is_first: bool) -> KeyChange {
+    KeyChange::Push {
+        name: name(),
+        item: item.into(),
+        is_first,
+    }
+}
+
+fn pending(changes: impl IntoIterator<Item = KeyChange>) -> Pending {
+    let mut pending = Pending::default();
+    changes.into_iter().for_each(|change| pending.add(change));
+    pending
+}
+
+#[test]
+fn a_second_change_keeps_the_value_that_the_user_read() {
+    let changes = [field(Some("1"), Some("2")), field(Some("2"), Some("3"))];
+    assert_eq!(pending(changes).ordered(), [field(Some("1"), Some("3"))]);
+    let changes = [item(4, "a", Some("b")), item(4, "b", None)];
+    assert_eq!(pending(changes).ordered(), [item(4, "a", None)]);
+}
+
+#[test]
+fn the_first_value_removes_the_change() {
+    let changes = [field(Some("1"), Some("2")), field(Some("2"), Some("1"))];
+    assert!(pending(changes).is_empty());
+    let changes = [field(None, Some("2")), field(Some("2"), None)];
+    assert!(pending(changes).is_empty());
+    let member = |is_member| KeyChange::SetMember {
+        name: name(),
+        member: b"m".to_vec(),
+        is_member,
+    };
+    assert!(pending([member(false), member(true)]).is_empty());
+    assert!(pending([field(Some("1"), Some("1"))]).is_empty());
+}
+
+#[test]
+fn the_order_keeps_the_positions_and_the_key() {
+    let rename = KeyChange::Rename {
+        name: name(),
+        to: KeyName::new("new"),
+    };
+    let expiry = KeyChange::SetExpiry {
+        name: name(),
+        expires_in: Some(Duration::from_secs(5)),
+    };
+    let changes = [
+        rename.clone(),
+        expiry.clone(),
+        push("first", true),
+        item(1, "b", None),
+        item(7, "h", None),
+        item(3, "d", Some("D")),
+        push("last", false),
+    ];
+    assert_eq!(
+        pending(changes).ordered(),
+        [
+            item(3, "d", Some("D")),
+            push("last", false),
+            item(7, "h", None),
+            item(1, "b", None),
+            push("first", true),
+            expiry,
+            rename,
+        ]
+    );
+}
+
+#[test]
+fn a_new_key_takes_the_later_changes() {
+    let create = |items, key: &str, seconds| KeyChange::Create {
+        name: KeyName::new(key),
+        items,
+        expires_in: Some(Duration::from_secs(seconds)),
+    };
+    let list = |items: &[&str]| {
+        KeyItems::List(items.iter().map(|item| item.as_bytes().to_vec()).collect())
+    };
+    let mut pending = pending([
+        create(list(&["a", "b"]), "k", 5),
+        push("c", false),
+        push("z", true),
+        item(1, "a", None),
+        item(1, "b", Some("B")),
+        KeyChange::SetExpiry {
+            name: name(),
+            expires_in: Some(Duration::from_secs(9)),
+        },
+        KeyChange::Rename {
+            name: name(),
+            to: KeyName::new("n"),
+        },
+    ]);
+    assert_eq!(pending.ordered(), [create(list(&["z", "B", "c"]), "n", 9)]);
+    pending.add(KeyChange::Delete {
+        name: KeyName::new("n"),
+    });
+    assert!(pending.is_empty());
+}
+
+#[test]
+fn a_deletion_replaces_the_other_changes_of_the_key() {
+    let delete = KeyChange::Delete { name: name() };
+    let changes = [field(Some("1"), Some("2")), delete.clone(), delete.clone()];
+    let mut pending = pending(changes);
+    assert_eq!(pending.ordered(), [delete]);
+    pending.keep(&name());
+    assert!(pending.is_empty());
+    assert!(pending.undo());
+    assert!(pending.is_deleted(&name()));
+}
+
+#[test]
+fn undo_and_redo_go_through_the_steps() {
+    let mut pending = pending([push("a", false), push("b", false)]);
+    assert!(pending.undo());
+    assert_eq!(pending.ordered(), [push("a", false)]);
+    assert!(pending.redo());
+    assert_eq!(pending.ordered().len(), 2);
+    assert!(!pending.redo());
+    pending.discard();
+    assert!(pending.is_empty());
+    assert!(pending.undo());
+    assert_eq!(pending.ordered().len(), 2);
+    assert!(pending.undo());
+    pending.add(push("c", false));
+    assert!(!pending.redo());
+}
+
+#[test]
+fn the_server_has_the_first_changes() {
+    let mut pending = pending([push("z", true), push("a", false), item(0, "x", None)]);
+    pending.applied(2);
+    assert_eq!(pending.ordered(), [push("z", true)]);
+    // An undone step must not send a change again.
+    assert!(!pending.undo());
+    assert!(!pending.redo());
+    pending.applied(5);
+    assert!(pending.is_empty());
+}
+
+#[test]
+fn an_added_element_can_change() {
+    let mut pending = pending([push("a", false), push("b", false)]);
+    pending.replace_added(1, Some(push("B", false)));
+    assert_eq!(pending.ordered(), [push("a", false), push("B", false)]);
+    pending.replace_added(0, None);
+    assert_eq!(pending.ordered(), [push("B", false)]);
+}
+
+#[test]
+fn a_new_name_must_be_free() {
+    let pending = pending([
+        KeyChange::Rename {
+            name: name(),
+            to: KeyName::new("new"),
+        },
+        KeyChange::Delete {
+            name: KeyName::new("old"),
+        },
+    ]);
+    for used in ["k", "new", "old"] {
+        assert!(pending.uses(&KeyName::new(used)), "{used}");
+    }
+    assert!(!pending.uses(&KeyName::new("other")));
+}
+
+#[test]
+fn the_time_that_the_key_has_removes_the_change() {
+    let mut pending = pending([KeyChange::SetExpiry {
+        name: name(),
+        expires_in: None,
+    }]);
+    assert_eq!(pending.expiry(&name()), Some(None));
+    pending.keep_expiry(&name());
+    assert!(pending.is_empty());
+}
+
+#[test]
+fn an_entry_of_a_new_stream_can_go_away() {
+    let entry = StreamEntry {
+        id: String::new(),
+        fields: vec![(b"a".to_vec(), b"1".to_vec())],
+    };
+    let mut pending = pending([KeyChange::Create {
+        name: name(),
+        items: KeyItems::Stream(vec![entry.clone()]),
+        expires_in: None,
+    }]);
+    pending.add(KeyChange::AddEntry {
+        name: name(),
+        fields: vec![(b"b".to_vec(), b"2".to_vec())],
+    });
+    let Some(KeyItems::Stream(entries)) = pending.created(&name()).map(|(items, _)| items) else {
+        panic!("the stream is new");
+    };
+    // The newest entry comes first.
+    assert_eq!(entries[0].fields[0].0, b"b");
+    pending.remove_created_entry(&name(), 0);
+    let Some((KeyItems::Stream(entries), None)) = pending.created(&name()) else {
+        panic!("the stream is new");
+    };
+    assert_eq!(entries, &[entry]);
+}
