@@ -11,9 +11,7 @@ use yorozu_core::{Place, PlaceKind, StoreKind};
 use super::{
     DocumentsEvent, DocumentsTab, commands,
     grid::{BuildMenu, Grid},
-    json,
-    pending::Key,
-    values,
+    json, values,
 };
 use crate::{
     actions::{DeleteRows, DuplicateRows, EditCell, SetNull},
@@ -47,10 +45,9 @@ pub(super) fn build(
         let state = entity.read(cx);
         let (one, kind, place) = (state.words.one, state.store.kind(), state.place.kind);
         let is_deleted = target.mark == RowMark::Deleted;
-        let is_new = matches!(target.key, Key::New(_));
-        let can_change = !is_deleted && (is_new || state.refusals.change.is_none());
+        let can_delete = state.change_refusal(&target.key).is_none();
+        let can_change = !is_deleted && can_delete;
         let can_add = state.refusals.insert.is_none();
-        let can_delete = is_new || state.refusals.change.is_none();
         let null = if state.is_graph() {
             "Remove the property"
         } else {

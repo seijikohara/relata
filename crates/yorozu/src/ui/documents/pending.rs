@@ -13,6 +13,10 @@ use crate::format;
 pub enum Key {
     /// The text of the identifier that the database has.
     Stored(String),
+    /// The position in the result of the server, for a document without an identifier. The user
+    /// can select the document, but not change it, because the next result can have another
+    /// document at the position.
+    Position(usize),
     /// The number of a new document.
     New(u64),
 }

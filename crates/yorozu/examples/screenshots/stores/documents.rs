@@ -171,6 +171,17 @@ impl Sample<Collections> {
         }
     }
 
+    /// Removes the identifiers of all documents. A collection of the server itself can have
+    /// such documents.
+    pub fn remove_identifiers(&self, place: &Place) {
+        let mut data = self.data();
+        for document in data.documents_mut(place.root(), place.name()) {
+            if let Data::Object(fields) = document {
+                fields.retain(|(name, _)| name != ID);
+            }
+        }
+    }
+
     /// Deletes a document like another user.
     pub fn delete(&self, place: &Place, id: &Data) {
         let mut data = self.data();

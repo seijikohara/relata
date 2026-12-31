@@ -5,6 +5,7 @@ mod editing;
 mod files;
 mod graph;
 mod menu;
+mod refusals;
 
 use gpui_kit::Focusable as _;
 use yorozu::ui::documents::{DocumentsTab, View, grid::Grid};

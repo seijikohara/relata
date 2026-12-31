@@ -78,9 +78,8 @@ impl DocumentsTab {
         if row.mark == RowMark::Deleted {
             return Some(format!("The {one} is in the list of deletions. Keep it first.").into());
         }
-        let is_stored = matches!(row.key, Key::Stored(_));
-        if is_stored && let Some(reason) = &self.refusals.change {
-            return Some(reason.clone());
+        if let Some(reason) = self.change_refusal(&row.key) {
+            return Some(reason);
         }
         match column? {
             Column::Id => Some("Neo4j assigns the identifier, so it cannot change.".into()),
@@ -93,7 +92,7 @@ impl DocumentsTab {
                  one."
                     .into(),
             ),
-            column if is_stored && column.is_key() && !self.is_graph() => {
+            column if !matches!(row.key, Key::New(_)) && column.is_key() && !self.is_graph() => {
                 let stored = self.stored(&row.key)?;
                 self.identifier_refusal(&stored)
             }

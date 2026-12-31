@@ -279,6 +279,12 @@ impl DocumentsTab {
             self.show_content(cx);
             return;
         }
+        let mut refusals = stored.iter().map(|row| self.change_refusal(&row.key));
+        if let Some(reason) = refusals.find_map(|refusal| refusal) {
+            let title = format!("Cannot delete the {}s", self.words.one);
+            notices::inform(title, reason, window, cx);
+            return;
+        }
         let deletions = keys(&stored)
             .iter()
             .filter_map(|key| self.stored(key))
