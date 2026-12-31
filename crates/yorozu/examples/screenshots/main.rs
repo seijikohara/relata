@@ -14,6 +14,7 @@
 mod consoles;
 mod demo;
 mod documents;
+mod keys;
 mod parts;
 
 use demo::stores::{CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, SESSIONS};
@@ -387,6 +388,23 @@ const OTHER: &[(&str, Act)] = &[
         scene.documents_relationship()
     }),
     ("other-documents-export", |scene| scene.documents_export()),
+    ("other-keys-hash", |scene| scene.keys_hash()),
+    ("other-keys-session", |scene| scene.keys_session()),
+    ("other-keys-tree", |scene| scene.keys_tree()),
+    ("other-keys-changes", |scene| scene.keys_changes()),
+    ("other-keys-review", |scene| scene.keys_review()),
+    ("other-keys-document", |scene| scene.keys_document()),
+    ("other-keys-document-text", |scene| scene.keys_document_text()),
+    ("other-keys-text", |scene| scene.keys_text()),
+    ("other-keys-text-editor", |scene| scene.keys_text_editor()),
+    ("other-keys-bytes", |scene| scene.keys_bytes()),
+    ("other-keys-stream", |scene| scene.keys_stream()),
+    ("other-keys-unknown", |scene| scene.keys_unknown()),
+    ("other-keys-problem", |scene| scene.keys_problem()),
+    ("other-keys-new", |scene| scene.keys_new()),
+    ("other-keys-expiry", |scene| scene.keys_expiry()),
+    ("other-keys-group-deletion", |scene| scene.keys_group_deletion()),
+    ("other-keys-password", |scene| scene.keys_password()),
     ("other-commands", |scene| {
         scene.connect()?;
         scene.press("cmd-k")
