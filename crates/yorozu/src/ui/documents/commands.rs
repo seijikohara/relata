@@ -13,6 +13,9 @@ pub fn condition(kind: PlaceKind, column: &Column, value: Option<&Data>) -> Opti
     let variable = match kind {
         PlaceKind::Label => "n",
         PlaceKind::RelationshipType => "r",
+        PlaceKind::Index | PlaceKind::Alias | PlaceKind::DataStream => {
+            return search_condition(column, value);
+        }
         _ => return document_condition(column, value),
     };
     let target = match column {
@@ -42,6 +45,32 @@ fn document_condition(column: &Column, value: Option<&Data>) -> Option<String> {
             format!("{{{name}: {{\"$eq\": {value}}}}}")
         }
         Some(value) => format!("{{{name}: {}}}", value.to_text()),
+    })
+}
+
+/// Writes a query in JSON. A search engine finds the documents with one of the values of a list,
+/// and it has no query for a complete object.
+fn search_condition(column: &Column, value: Option<&Data>) -> Option<String> {
+    let name = column.sort_name()?;
+    let field = Data::text(name).to_text();
+    Some(match value {
+        // The index has no entry for null, so both cases are equal.
+        None | Some(Data::Null) => {
+            format!(r#"{{"bool": {{"must_not": {{"exists": {{"field": {field}}}}}}}}}"#)
+        }
+        // The server has a query of its own for the identifiers.
+        Some(value @ Data::Text(_)) if column.is_key() => {
+            format!(r#"{{"ids": {{"values": [{}]}}}}"#, value.to_text())
+        }
+        // The type of the field is unknown here. The query finds the words of a text field in
+        // their order, and the complete value of all other fields.
+        Some(value @ Data::Text(_)) => {
+            format!(r#"{{"match_phrase": {{{field}: {}}}}}"#, value.to_text())
+        }
+        Some(value @ (Data::Number(_) | Data::Bool(_))) => {
+            format!(r#"{{"term": {{{field}: {}}}}}"#, value.to_text())
+        }
+        Some(_) => return None,
     })
 }
 
@@ -97,6 +126,48 @@ mod tests {
         for text in [write(Some(&size)), write(None)] {
             assert!(Data::parse(&text).is_ok(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_search_condition_is_a_query() {
+        let write = |name: &str, value: Option<&Data>| {
+            condition(PlaceKind::Index, &Column::Field(name.to_owned()), value)
+        };
+        let city = Data::text("São \"Paulo\"");
+        for (name, value, text) in [
+            (
+                "customer.city",
+                Some(&city),
+                r#"{"match_phrase": {"customer.city": "São \"Paulo\""}}"#,
+            ),
+            (
+                "total",
+                Some(&Data::Number("12345678901234567890.10".to_owned())),
+                r#"{"term": {"total": 12345678901234567890.10}}"#,
+            ),
+            (
+                "is_open",
+                Some(&Data::Bool(true)),
+                r#"{"term": {"is_open": true}}"#,
+            ),
+            (
+                "_id",
+                Some(&Data::text("1001")),
+                r#"{"ids": {"values": ["1001"]}}"#,
+            ),
+            (
+                "note",
+                None,
+                r#"{"bool": {"must_not": {"exists": {"field": "note"}}}}"#,
+            ),
+        ] {
+            let written = write(name, value).unwrap();
+            assert_eq!(written, text);
+            assert!(Data::parse(&written).is_ok(), "{written}");
+        }
+        assert_eq!(write("note", Some(&Data::Null)), write("note", None));
+        assert_eq!(write("items", Some(&Data::Array(Vec::new()))), None);
+        assert_eq!(write("customer", Some(&Data::Object(Vec::new()))), None);
     }
 
     #[test]

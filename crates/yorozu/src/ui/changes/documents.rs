@@ -10,8 +10,10 @@ use yorozu_core::{
 use super::{Current, CurrentValue, Description, FieldChange, Subject, compare::differences};
 use crate::ui::data_tree::preview::{labels, preview};
 
-/// The field with the identifier of a MongoDB document.
+/// The field with the identifier of a document in MongoDB and in a search engine.
 const ID: &str = "_id";
+/// The field with the index of a document in a search engine.
+const INDEX: &str = "_index";
 
 /// Describes and applies the changes of the documents of a place.
 #[derive(Clone, Debug)]
@@ -183,6 +185,19 @@ impl Subject for DocumentChanges {
 impl DocumentChanges {
     /// Writes the condition for the document with an identifier.
     fn condition(&self, id: &Data) -> String {
+        let by_id = |id: &Data| format!(r#"{{"ids": {{"values": [{}]}}}}"#, id.to_text());
+        if self.0.kind == PlaceKind::Index {
+            return by_id(id);
+        }
+        // Several indexes can contain the same identifier.
+        if let (PlaceKind::Alias | PlaceKind::DataStream, Some(name), Some(index)) =
+            (self.0.kind, id.get(ID), id.get(INDEX))
+        {
+            let (name, index) = (by_id(name), index.to_text());
+            return format!(
+                r#"{{"bool": {{"filter": [{name}, {{"term": {{"{INDEX}": {index}}}}}]}}}}"#
+            );
+        }
         let id = id.to_text();
         match self.0.kind {
             PlaceKind::Label => format!("elementId(n) = {id}"),

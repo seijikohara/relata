@@ -59,8 +59,13 @@ impl DocumentsTab {
                 .icon(icon)
                 .accessibility_label(label)
         };
-        let is_special = matches!(self.place.kind, PlaceKind::View | PlaceKind::TimeSeries);
+        let is_special = matches!(
+            self.place.kind,
+            PlaceKind::View | PlaceKind::TimeSeries | PlaceKind::Alias | PlaceKind::DataStream
+        );
         let words = self.words;
+        // An index of a search engine belongs to no database.
+        let root = (self.place.path.len() > 1).then(|| format!("{}.", self.place.root()));
         h_flex()
             .flex_none()
             .h(px(HEADER_HEIGHT))
@@ -72,12 +77,12 @@ impl DocumentsTab {
                 h_flex()
                     .min_w_0()
                     .text_size(TITLE)
-                    .child(
+                    .children(root.map(|root| {
                         div()
                             .flex_none()
                             .text_color(theme.muted_foreground)
-                            .child(SharedString::from(format!("{}.", self.place.root()))),
-                    )
+                            .child(SharedString::from(root))
+                    }))
                     .child(
                         div()
                             .min_w_0()
@@ -189,6 +194,9 @@ impl DocumentsTab {
             PlaceKind::RelationshipType => "No relationship has this type.",
             PlaceKind::View => "This view has no documents.",
             PlaceKind::TimeSeries => "This time series has no documents.",
+            PlaceKind::Index => "This index has no documents.",
+            PlaceKind::Alias => "This alias has no documents.",
+            PlaceKind::DataStream => "This data stream has no documents.",
             _ => "This collection has no documents.",
         };
         if self.refusals.insert.is_none() {

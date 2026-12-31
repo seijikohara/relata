@@ -3,11 +3,11 @@
 use std::rc::Rc;
 
 use gpui_kit::{Context, SharedString, Window};
-use yorozu_core::{Data, Document, DocumentChange};
+use yorozu_core::{Data, Document, DocumentChange, StoreKind};
 
 use super::{
     DocumentsTab,
-    columns::Column,
+    columns::{Column, ID},
     documents,
     edits::Origin,
     grid::Row,
@@ -18,6 +18,8 @@ use crate::ui::{elements::copy, grid::RowMark, notices};
 
 /// The number of rows that decide the type of a field without a value.
 const EXAMINED_ROWS: usize = 1_000;
+/// The fields that a search engine reads together with the identifier.
+const ADDRESS: [&str; 2] = ["_index", "_routing"];
 
 /// The open field. It belongs to a document, and not to a position in the table.
 pub(super) struct Field {
@@ -104,19 +106,26 @@ impl DocumentsTab {
                  one."
                     .into(),
             ),
-            column if !matches!(row.key, Key::New(_)) && column.is_key() && !self.is_graph() => {
+            Column::Field(name)
+                if !matches!(row.key, Key::New(_)) && self.identifies(name) && !self.is_graph() =>
+            {
                 let stored = self.stored(&row.key)?;
-                self.identifier_refusal(&stored)
+                self.identifier_refusal(&stored, name)
             }
             Column::Field(_) => None,
         }
     }
 
-    /// Asks the store why the identifier of a document cannot change.
-    fn identifier_refusal(&self, document: &Document) -> Option<SharedString> {
+    /// Returns whether a field identifies a document. A search engine has more such fields.
+    fn identifies(&self, name: &str) -> bool {
+        name == ID || (self.store.kind() == StoreKind::Search && ADDRESS.contains(&name))
+    }
+
+    /// Asks the store why a field that identifies a document cannot change.
+    fn identifier_refusal(&self, document: &Document, name: &str) -> Option<SharedString> {
         let change = DocumentChange::Replace {
             before: document.clone(),
-            after: with_value(&document.value, super::columns::ID, None),
+            after: with_value(&document.value, name, None),
         };
         let plan = documents(&self.store).ok()?.plan(&self.place, &[change]);
         plan.err().map(|error| error.to_string().into())

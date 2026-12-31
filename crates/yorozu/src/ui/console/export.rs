@@ -79,6 +79,8 @@ impl FileKind {
                 "One document in each line. The types of MongoDB have the names of Extended JSON, \
                  such as $oid."
             }
+            (Self::Json, StoreKind::Search) => "One value, as the server returned it.",
+            (Self::Lines, StoreKind::Search) => "One value in each line.",
             (Self::Json, _) => "One value. Types without a form in JSON, such as dates, are texts.",
             (Self::Lines, _) => {
                 "One value in each line. Types without a form in JSON, such as dates, are texts."

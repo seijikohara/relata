@@ -40,8 +40,15 @@ fn find(change: &Change, present: Option<&Document>) -> Finding {
     match change {
         Change::Added { value, .. } if comparable(value) == content => Finding::Present,
         Change::Added { .. } => Finding::Unknown,
+        // Two numbers with many digits can have the same shortest text, so the exact contents
+        // decide first.
         Change::Updated { before, after } => {
-            find_update(&comparable(&before.value), &comparable(after), &content)
+            match find_update(&before.value, after, &present.value) {
+                Finding::Unknown => {
+                    find_update(&comparable(&before.value), &comparable(after), &content)
+                }
+                finding => finding,
+            }
         }
         Change::Deleted { .. } => Finding::Absent,
     }
@@ -259,6 +266,11 @@ mod tests {
         assert_eq!(of("{_id: 1, a: 1.5, b: [2.0]}"), Finding::Present);
         assert_eq!(of("{_id: 1, a: 1.5, b: [2]}"), Finding::Unknown);
         assert_eq!(of("{_id: 1, a: 1.0}"), Finding::Unknown);
+        // The server can keep more digits than a floating-point number has.
+        let digits = |last: u8| format!("{{_id: 1, a: 0.1234567890123456789{last}}}");
+        let change = update(&digits(1), &digits(2));
+        assert_eq!(find(&change, Some(&document(&digits(1)))), Finding::Absent);
+        assert_eq!(find(&change, Some(&document(&digits(2)))), Finding::Present);
     }
 
     #[test]

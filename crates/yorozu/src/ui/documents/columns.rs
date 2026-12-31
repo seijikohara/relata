@@ -4,7 +4,7 @@ use std::{borrow::Cow, collections::HashSet};
 
 use yorozu_core::{Data, PlaceKind};
 
-/// The field with the identifier of a MongoDB document.
+/// The field with the identifier of a document in MongoDB and in a search engine.
 pub const ID: &str = "_id";
 /// The number of fields with a column of their own. A row with more cells is slow, and nobody
 /// can read it.
