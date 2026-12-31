@@ -30,6 +30,7 @@ impl SearchStore {
         let name = place.name();
         self.api.run(control, Access::Read, async |work| {
             let indexes = work.read(&Read::index(name)).await?;
+            self.known.learn_mappings(place, &indexes);
             let sizes = match work.read(&Read::sizes(Some(name))).await {
                 Ok(sizes) => sizes,
                 // The user does not have the privilege.

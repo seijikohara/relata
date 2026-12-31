@@ -9,6 +9,8 @@ mod danger;
 mod mask;
 mod parse;
 mod scan;
+mod suggest;
+mod words;
 
 use std::{
     ops::Range,
@@ -26,6 +28,8 @@ use super::{
 };
 use crate::{Access, Control, Data, Error, Reply, Suggestions, store};
 use parse::{Parsed, parse};
+
+pub(super) use suggest::Known;
 
 /// The parameters of a search that also describe its condition.
 const CONDITION_PARAMETERS: [&str; 9] = [
@@ -103,11 +107,8 @@ impl Console for SearchStore {
         }
     }
 
-    fn suggest(&self, _: &str, offset: usize, _: Option<&Place>) -> Suggestions {
-        Suggestions {
-            range: offset..offset,
-            candidates: Vec::new(),
-        }
+    fn suggest(&self, text: &str, offset: usize, place: Option<&Place>) -> Suggestions {
+        self.known.suggest(text, offset, place.map(Place::name))
     }
 
     fn mask_secrets(&self, text: &str) -> String {

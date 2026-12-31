@@ -286,8 +286,10 @@ impl Documents for SearchStore {
                 }
                 Some(position) => work.next_page(place, condition, position, page_size).await,
             })?;
+        let elapsed = start.elapsed();
+        self.known.learn_documents(place, &hits);
         Ok(DocumentPage {
-            elapsed: start.elapsed(),
+            elapsed,
             documents: hits
                 .into_iter()
                 .map(|mut hit| changes::document(place, &mut hit))
