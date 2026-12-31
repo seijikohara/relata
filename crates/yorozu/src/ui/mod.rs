@@ -10,6 +10,7 @@ pub mod dialogs;
 pub mod documents;
 pub mod elements;
 pub mod exchange;
+pub mod graph;
 pub mod grid;
 mod history;
 pub mod keys;
