@@ -9,12 +9,13 @@ use std::{
     time::Duration,
 };
 
+use secrecy::SecretString;
 use socket2::{SockRef, TcpKeepalive};
 use tokio::{net::TcpStream, select, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Control, Engine, Error, Password, Profile, Server, Session, Target,
+    Control, DatabaseKind, Engine, Error, Password, Profile, Server, Session, Target,
     link::Link,
     password::{Credentials, Supplied},
     tunnel::RunningTunnel,
@@ -41,7 +42,7 @@ pub struct ServerInfo {
     pub database: Option<String>,
 }
 
-/// A database that the user connected to.
+/// A database with SQL that the user connected to.
 ///
 /// The connection owns a main [`Session`] for the structure and the tables.
 /// [`Self::open_session`] opens more sessions, for example one for each SQL
@@ -51,6 +52,7 @@ pub struct ServerInfo {
 #[derive(Debug)]
 pub struct Connection {
     connector: Arc<Connector>,
+    engine: Engine,
     main: Session,
     /// Closes after all sessions ended. No session sends a message.
     ended: Mutex<Receiver<()>>,
@@ -62,22 +64,22 @@ impl Connection {
     /// # Errors
     ///
     /// Returns an error if the password command, the SSH tunnel, the sign-in,
-    /// or the startup SQL fails.
+    /// or the startup SQL fails, or if the profile describes a database without
+    /// SQL.
     pub fn open(profile: Profile, password: Password, control: &Control) -> Result<Self, Error> {
         crate::tls::prepare();
-        let (alive, ended) = mpsc::channel();
-        let connector = Arc::new(Connector {
-            allows_changes: AtomicBool::new(!profile.is_protected),
-            credentials: Mutex::new(Credentials::new(password)),
-            tunnel: Mutex::default(),
-            shutdown: CancellationToken::new(),
-            info: Mutex::default(),
-            alive: Mutex::new(Some(alive)),
-            profile,
-        });
+        let engine = match profile.kind() {
+            DatabaseKind::Sql(engine) => engine,
+            DatabaseKind::Store(kind) => {
+                let text = format!("{} has no connection with SQL.", kind.name());
+                return Err(Error::NotPossible(text));
+            }
+        };
+        let (connector, ended) = Connector::new(profile, password);
         let main = Session::open(&connector, control)?;
         Ok(Self {
             connector,
+            engine,
             main,
             ended: Mutex::new(ended),
         })
@@ -90,7 +92,7 @@ impl Connection {
 
     /// Returns the kind of the database.
     pub fn engine(&self) -> Engine {
-        self.connector.profile.engine()
+        self.engine
     }
 
     /// Describes the server.
@@ -120,9 +122,7 @@ impl Connection {
     /// Allows changes in a protected connection, or protects it again. The
     /// setting applies to the next statement of every session.
     pub fn set_allows_changes(&self, allows_changes: bool) {
-        self.connector
-            .allows_changes
-            .store(allows_changes, Ordering::Release);
+        self.connector.set_allows_changes(allows_changes);
     }
 
     /// Ends all sessions and the SSH tunnel, and waits until they ended.
@@ -134,7 +134,7 @@ impl Connection {
         self.connector.shut_down();
         let result = lock(&self.ended).recv_timeout(CLOSE_LIMIT);
         // A cancellation needs the tunnel, so the tunnel ends last.
-        drop(lock(&self.connector.tunnel).take());
+        self.connector.end_tunnel();
         result == Err(RecvTimeoutError::Disconnected)
     }
 }
@@ -160,8 +160,31 @@ pub(crate) struct Connector {
 }
 
 impl Connector {
+    /// Prepares the sign-ins. The receiver closes after all sessions ended.
+    pub fn new(profile: Profile, password: Password) -> (Arc<Self>, Receiver<()>) {
+        let (alive, ended) = mpsc::channel();
+        let connector = Arc::new(Self {
+            allows_changes: AtomicBool::new(!profile.is_protected),
+            credentials: Mutex::new(Credentials::new(password)),
+            tunnel: Mutex::default(),
+            shutdown: CancellationToken::new(),
+            info: Mutex::default(),
+            alive: Mutex::new(Some(alive)),
+            profile,
+        });
+        (connector, ended)
+    }
+
     pub fn allows_changes(&self) -> bool {
         self.allows_changes.load(Ordering::Acquire)
+    }
+
+    pub fn set_allows_changes(&self, allows_changes: bool) {
+        self.allows_changes.store(allows_changes, Ordering::Release);
+    }
+
+    pub fn end_tunnel(&self) {
+        drop(lock(&self.tunnel).take());
     }
 
     /// Describes the server of the last sign-in.
@@ -199,9 +222,22 @@ impl Connector {
         Ok(link)
     }
 
-    /// Signs in. A password command runs again if the server rejects its last
-    /// output, because a token is valid only for a short time.
+    /// Signs in to a database with SQL.
     pub async fn sign_in<L: Link>(self: &Arc<Self>, token: &CancellationToken) -> Result<L, Error> {
+        self.sign_in_with(token, async |password| {
+            L::connect(self, password, token).await
+        })
+        .await
+    }
+
+    /// Signs in with a function that receives the password. A password command runs
+    /// again if the server rejects its last output, because a token is valid only for a
+    /// short time.
+    pub async fn sign_in_with<T>(
+        &self,
+        token: &CancellationToken,
+        connect: impl AsyncFn(Option<&SecretString>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         loop {
             let Supplied { password, is_old } = lock(&self.credentials).get(token)?;
             // The tunnel has its own time limit.
@@ -209,7 +245,7 @@ impl Connector {
                 self.address(server, token)?;
             }
             let limit = self.profile.connect_timeout;
-            let sign_in = L::connect(self, password.as_ref(), token);
+            let sign_in = connect(password.as_ref());
             let result = select! {
                 biased;
                 () = token.cancelled() => Err(Error::Canceled),
@@ -279,11 +315,12 @@ impl Connector {
 
     /// Creates the error for a server that does not answer.
     pub fn unreachable(&self, reason: String) -> Error {
-        let address = match &self.profile.target {
-            Target::Sqlite(file) => file.display().to_string(),
-            Target::MySql(server) | Target::PostgreSql(server) | Target::SqlServer(server) => {
-                format!("{}:{}", server.host, server.port)
-            }
+        let address = match (&self.profile.target, self.profile.server()) {
+            (Target::Sqlite(file), _) => file.display().to_string(),
+            // The DNS supplies the ports.
+            (Target::MongoDb(cluster), Some(server)) if cluster.is_seed_list => server.host.clone(),
+            (_, Some(server)) => format!("{}:{}", server.host, server.port),
+            (_, None) => String::new(),
         };
         Error::Connect { address, reason }
     }

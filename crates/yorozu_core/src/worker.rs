@@ -345,7 +345,7 @@ impl<L: Link> Connected<L> {
             };
             self.discard().await;
             if was_in_transaction && matches!(error, Error::ConnectionLost(_)) {
-                let dialect = self.connector.profile.engine().dialect();
+                let dialect = L::ENGINE.dialect();
                 return Err(lost_transaction(dialect, work.text));
             }
             if !can_repeat || sink.has_output() || matches!(error, Error::CancelFailed(_)) {
@@ -417,7 +417,7 @@ impl<L: Link> Connected<L> {
             return Err(Error::Protected);
         }
         self.ensure(Origin::App, token).await?;
-        let engine = self.connector.profile.engine();
+        let engine = L::ENGINE;
         let Some(link) = &mut self.link else {
             return Err(Error::Closed);
         };
@@ -446,7 +446,7 @@ impl<L: Link> Connected<L> {
     }
 
     async fn end(&mut self, is_commit: bool) -> Result<(), Error> {
-        let engine = self.connector.profile.engine();
+        let engine = L::ENGINE;
         let Some(link) = &mut self.link else {
             return Ok(());
         };

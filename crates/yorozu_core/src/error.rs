@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::{ImportProblem, Side};
+use crate::{ImportProblem, Side, SyntaxProblem};
 
 /// Explains why an operation failed. The text is ready for the user.
 ///
@@ -91,6 +91,12 @@ pub enum Error {
     /// The server rejected a statement.
     #[error("{0}")]
     Server(ServerError),
+    /// Yorozu cannot read a condition or a command, so the server did not receive it.
+    #[error("{0}")]
+    Syntax(SyntaxProblem),
+    /// Another user changed the data after Yorozu read it.
+    #[error("Another user changed {0} after you read it. Yorozu did not change it. Read it again.")]
+    Conflict(String),
     /// A change affected another number of rows than expected, so the server
     /// discarded all changes.
     #[error(

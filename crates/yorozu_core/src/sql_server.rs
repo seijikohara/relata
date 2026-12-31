@@ -16,7 +16,7 @@ use tokio_util::{
 };
 
 use crate::{
-    Access, Column, Error, Kind, Server, ServerError, ServerInfo, Target, Tls, Value,
+    Access, Column, Engine, Error, Kind, Server, ServerError, ServerInfo, Target, Tls, Value,
     connection::Connector,
     link::{CANCEL_TIMEOUT, Link, Sink, Work},
 };
@@ -52,6 +52,8 @@ impl fmt::Debug for SqlServerLink {
 }
 
 impl Link for SqlServerLink {
+    const ENGINE: Engine = Engine::SqlServer;
+
     async fn connect(
         connector: &Arc<Connector>,
         password: Option<&SecretString>,

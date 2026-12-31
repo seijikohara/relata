@@ -118,6 +118,7 @@ mod script;
 mod session;
 mod sql_server;
 mod sqlite;
+mod store;
 mod structure;
 mod suggest;
 mod tls;
@@ -145,10 +146,16 @@ pub use exchange::{
 };
 pub use input::InvalidValue;
 pub use password::Password;
-pub use profile::{Profile, Server, Target, Tls, Tunnel};
+pub use profile::{Cluster, DatabaseKind, Profile, Server, Target, Tls, Tunnel};
 pub use script::{Refusal, ScriptStatement, plan_script};
 pub use session::{
     Access, Change, Cursor, DEFAULT_LIMIT, Event, Notice, Outcome, Session, Statement,
+};
+pub use store::{
+    Backend, ChangePlan, ChangeReport, Command, Console, DataStore, Document, DocumentChange,
+    DocumentPage, DocumentQuery, Documents, KeyChange, KeyContent, KeyEntry, KeyItems, KeyKind,
+    KeyName, KeyPage, KeyQuery, Keys, Language, Listing, Mark, Opens, Permit, Place, PlaceEntry,
+    PlaceKind, Reply, StoreKind, StreamEntry, Structure,
 };
 pub use structure::{
     ColumnDefinition, ForeignKey, Index, Object, Relation, RelationKind, Routine, RoutineKind,

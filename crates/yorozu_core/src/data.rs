@@ -104,6 +104,16 @@ impl Data {
         }
     }
 
+    /// Returns the named values of an object, of a node, or of a relationship.
+    pub fn fields(&self) -> Option<&Fields> {
+        match self {
+            Self::Object(fields) => Some(fields),
+            Self::Node(node) => Some(&node.properties),
+            Self::Relationship(relationship) => Some(&relationship.properties),
+            _ => None,
+        }
+    }
+
     /// Returns the text of a text.
     pub fn as_text(&self) -> Option<&str> {
         match self {
