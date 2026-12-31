@@ -1,0 +1,223 @@
+//! Sends the statements of one operation of the user.
+
+use std::{ops::ControlFlow, sync::Arc};
+
+use hyper::{Method, StatusCode, header::HeaderValue};
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    answer::{Splitter, Summary},
+    api::Api,
+    message::{AFFINITY, Reply, Request, Settings, Statement, Version, path},
+};
+use crate::{Access, Data, Error, connection::lock, http::Authorization};
+
+/// The parts of the codes for bookmarks that the server does not accept, for example
+/// after an administrator restored the database.
+const BOOKMARK_CODES: [&str; 2] = ["Bookmark", "bookmark"];
+
+/// Receives the names of the columns and the next rows. The first call can have no rows.
+pub(super) type OnRows<'a> = dyn FnMut(&Arc<[String]>, Vec<Vec<Data>>) -> ControlFlow<()> + 'a;
+
+/// One operation of the user. All its transactions have the same tag.
+#[derive(Debug)]
+pub(super) struct Work<'a> {
+    pub api: &'a Api,
+    pub tag: String,
+    /// Prevents new requests.
+    pub token: CancellationToken,
+}
+
+impl Work<'_> {
+    pub fn version(&self) -> Version {
+        self.api.version.get().copied().unwrap_or_default()
+    }
+
+    /// Runs a statement in a transaction of its own, and returns all rows.
+    pub async fn rows(
+        &self,
+        database: &str,
+        statement: &Statement,
+    ) -> Result<Vec<Vec<Data>>, Error> {
+        let mut rows = Vec::new();
+        self.run(database, statement, &mut |_, next| {
+            rows.extend(next);
+            ControlFlow::Continue(())
+        })
+        .await?;
+        Ok(rows)
+    }
+
+    /// Runs a statement in a transaction of its own. Returns nothing if `on_rows` stopped
+    /// the answer. The server then ends the statement.
+    pub async fn run(
+        &self,
+        database: &str,
+        statement: &Statement,
+        on_rows: &mut OnRows<'_>,
+    ) -> Result<Option<Summary>, Error> {
+        let mut can_repeat = true;
+        loop {
+            let mut has_output = false;
+            let request = self.request(database, statement);
+            let reply = self
+                .send(&request, &mut |columns, rows| {
+                    has_output = true;
+                    on_rows(columns, rows)
+                })
+                .await;
+            let is_repeatable = match &reply {
+                // The server can have performed a change before the connection ended.
+                Err(Error::ConnectionLost(_)) => statement.access == Access::Read && !has_output,
+                Err(error) => self.forget_bookmarks(database, error),
+                Ok(_) => false,
+            };
+            if can_repeat && is_repeatable {
+                can_repeat = false;
+                continue;
+            }
+            let reply = reply?;
+            if let Some(summary) = &reply.summary {
+                self.remember(database, statement.access, summary);
+            } else {
+                // The server notices the closed connection only when it sends more rows.
+                let other = self.api.background();
+                let end = Box::pin(other.terminate(&self.tag)).await;
+                end.unwrap_or_else(|error| log::debug!("The result stays open: {error}"));
+            }
+            return Ok(reply.summary);
+        }
+    }
+
+    /// Creates the request for a statement in a transaction of its own.
+    pub fn request(&self, database: &str, statement: &Statement) -> Request {
+        let bookmarks = self.bookmarks(database);
+        let settings = self.settings(&bookmarks);
+        Request::new(Method::POST, path(database), self.version())
+            .starting(statement.access, &settings)
+            .running(statement, &settings)
+    }
+
+    pub fn settings<'b>(&'b self, bookmarks: &'b [String]) -> Settings<'b> {
+        Settings {
+            version: self.version(),
+            tag: &self.tag,
+            bookmarks,
+        }
+    }
+
+    pub fn bookmarks(&self, database: &str) -> Vec<String> {
+        let bookmarks = lock(&self.api.bookmarks);
+        bookmarks.get(database).cloned().unwrap_or_default()
+    }
+
+    /// Keeps the bookmarks of a change. A read can have older ones.
+    pub fn remember(&self, database: &str, access: Access, summary: &Summary) {
+        if let (Access::Write, Some(bookmarks)) = (access, &summary.bookmarks) {
+            lock(&self.api.bookmarks).insert(database.to_owned(), bookmarks.clone());
+        }
+    }
+
+    /// Removes the bookmarks if they caused an error. Returns whether it removed some.
+    pub fn forget_bookmarks(&self, database: &str, error: &Error) -> bool {
+        let Error::Server(error) = error else {
+            return false;
+        };
+        let is_cause = BOOKMARK_CODES.iter().any(|part| error.code.contains(part));
+        is_cause && lock(&self.api.bookmarks).remove(database).is_some()
+    }
+
+    /// Sends a request. If the server rejects an old password, the request starts one more
+    /// time with the current one.
+    pub async fn send(&self, request: &Request, on_rows: &mut OnRows<'_>) -> Result<Reply, Error> {
+        let authorization = lock(&self.api.authorization).clone();
+        match self.exchange(request, authorization, on_rows).await {
+            Err(Error::Authentication(_)) => {
+                self.sign_in().await?;
+                let authorization = lock(&self.api.authorization).clone();
+                self.exchange(request, authorization, on_rows).await
+            }
+            result => result,
+        }
+    }
+
+    /// Sends a request once, and returns the answer with its rows.
+    pub async fn collect(
+        &self,
+        request: &Request,
+        authorization: Option<Authorization>,
+    ) -> Result<Reply, Error> {
+        let mut rows = Vec::new();
+        let on_rows = &mut |_: &Arc<[String]>, next| {
+            rows.extend(next);
+            ControlFlow::Continue(())
+        };
+        let reply = self.exchange(request, authorization, on_rows).await?;
+        Ok(Reply { rows, ..reply })
+    }
+
+    async fn exchange(
+        &self,
+        request: &Request,
+        authorization: Option<Authorization>,
+        on_rows: &mut OnRows<'_>,
+    ) -> Result<Reply, Error> {
+        if self.token.is_cancelled() {
+            return Err(Error::Canceled);
+        }
+        let http = request.to_http(authorization);
+        let response = self.api.client.send(&http, &self.token).await?;
+        let status = response.status;
+        let affinity: Option<HeaderValue> = response.headers.get(AFFINITY).cloned();
+        let mut body = response.body;
+        let mut splitter = Splitter::default();
+        let mut reply = Reply {
+            affinity,
+            ..Reply::default()
+        };
+        let mut has_columns = false;
+        while let Some(chunk) = body.chunk().await? {
+            let rows = splitter
+                .push(&chunk)
+                .map_err(|error| unexpected(status).unwrap_or(error))?;
+            let Some(columns) = splitter.fields() else {
+                continue;
+            };
+            if (!has_columns || !rows.is_empty()) && on_rows(&columns, rows).is_break() {
+                return Ok(reply);
+            }
+            has_columns = true;
+            reply.columns = columns;
+        }
+        let summary = splitter
+            .finish()
+            .map_err(|error| unexpected(status).unwrap_or(error))?;
+        if let Some(problem) = summary.errors.first() {
+            return Err(problem.explain(&request.text, &request.origin));
+        }
+        if let Some(error) = unexpected(status) {
+            return Err(error);
+        }
+        reply.summary = Some(summary);
+        Ok(reply)
+    }
+}
+
+/// Explains an answer that does not come from the Query API.
+fn unexpected(status: StatusCode) -> Option<Error> {
+    if status.is_success() {
+        return None;
+    }
+    let text = match status {
+        StatusCode::NOT_FOUND => "The server has no Query API. Yorozu needs Neo4j 5.25 or later. \
+                                  Add QUERY_API_ENDPOINTS to the setting \
+                                  server.http_enabled_modules, and restart the server."
+            .to_owned(),
+        StatusCode::UNAUTHORIZED => {
+            let text = "The server needs a user name and a password.";
+            return Some(Error::Authentication(text.to_owned()));
+        }
+        status => format!("The server did not accept the request. Its status is {status}."),
+    };
+    Some(Error::NotPossible(text))
+}

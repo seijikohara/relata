@@ -247,8 +247,9 @@ fn byte_position(text: &str, offset: usize) -> Option<usize> {
 }
 
 impl Counters {
-    fn is_empty(&self) -> bool {
-        self.sentences().is_empty()
+    /// Returns whether the statement changed something.
+    pub fn has_changes(&self) -> bool {
+        self.system_updates > 0 || !self.sentences().is_empty()
     }
 
     fn sentences(&self) -> Vec<String> {
@@ -295,8 +296,9 @@ impl Counters {
 
 impl fmt::Display for Counters {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !self.is_empty() {
-            formatter.write_str(&self.sentences().join(" "))
+        let sentences = self.sentences();
+        if !sentences.is_empty() {
+            formatter.write_str(&sentences.join(" "))
         } else if self.system_updates > 0 {
             formatter.write_str("The server performed the command.")
         } else {

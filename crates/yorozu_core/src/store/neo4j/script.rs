@@ -142,14 +142,15 @@ fn prefix(text: &str, tokens: &[Token]) -> (Mode, usize) {
     (mode, tokens.len())
 }
 
-/// Returns the mode of a statement, and its text without `EXPLAIN` and `PROFILE`.
+/// Returns the mode of a statement, and its text without `EXPLAIN` and `PROFILE`. The other
+/// words keep their positions.
 pub(super) fn without_mode(text: &str) -> (Mode, String) {
     let tokens = split(text).tokens;
     let (mode, count) = prefix(text, &tokens);
     let mut rest = text.to_owned();
     for token in tokens[..count].iter().rev() {
         if token.is(text, "explain") || token.is(text, "profile") {
-            rest.replace_range(token.range.clone(), "");
+            rest.replace_range(token.range.clone(), &" ".repeat(token.range.len()));
         }
     }
     (mode, rest)

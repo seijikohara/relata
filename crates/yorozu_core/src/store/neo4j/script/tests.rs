@@ -123,7 +123,10 @@ fn a_mode_leaves_the_statement() {
     let (mode, text) = without_mode("CYPHER 25 profile MATCH (n) RETURN n.explain");
     assert_eq!(
         (mode, text.as_str()),
-        (Mode::Profile, "CYPHER 25  MATCH (n) RETURN n.explain")
+        (
+            Mode::Profile,
+            "CYPHER 25         MATCH (n) RETURN n.explain"
+        )
     );
     let (mode, text) = without_mode("RETURN 1");
     assert_eq!((mode, text.as_str()), (Mode::Run, "RETURN 1"));
