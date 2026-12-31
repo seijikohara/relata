@@ -10,7 +10,7 @@ use yorozu_core::{Control, Error, KeyContent, KeyItems, KeyKind, KeyName, Mark, 
 
 use super::{
     KeysTab, Reading,
-    elements::{Cell, Element, append, changed, columns, created, document, main_column},
+    elements::{Cell, Element, Known, changed, columns, created, document, main_column},
     failure,
     scan::{Key, keys, now},
     target::Target,
@@ -183,9 +183,10 @@ impl KeysTab {
             }
             Ok(Some(content)) => {
                 let key = Key::new(content.entry, now);
+                let mut known = Known::new(&open.items);
                 if is_first {
                     open.items = content.items;
-                } else if append(&mut open.items, content.items).is_err() {
+                } else if known.append(&mut open.items, content.items).is_err() {
                     // Another client replaced the key with another type.
                     self.read_value(true, window, cx);
                     return;

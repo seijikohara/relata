@@ -15,7 +15,7 @@ use yorozu_core::{
 
 use crate::{
     format,
-    ui::keys::{elements::append, scan::keys},
+    ui::keys::{elements::Known, scan::keys},
 };
 
 /// The number of attempts to read a value that another client changes at the same time.
@@ -36,6 +36,7 @@ fn read_all(
         let Some(mut content) = keys.read(place, name, None, control)? else {
             return Ok(None);
         };
+        let mut known = Known::new(&content.items);
         while let Some(next) = content.next.take() {
             if control.is_canceled() {
                 return Err(Error::Canceled);
@@ -44,7 +45,7 @@ fn read_all(
                 Ok(None) => return Ok(None),
                 Ok(Some(more)) => {
                     content.next = more.next;
-                    append(&mut content.items, more.items).is_ok()
+                    known.append(&mut content.items, more.items).is_ok()
                 }
                 Err(Error::Conflict(_)) => false,
                 Err(error) => return Err(error),

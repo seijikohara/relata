@@ -368,28 +368,70 @@ fn unread(change: &KeyChange, position: usize) -> Option<Element> {
     })
 }
 
-/// Adds the next part of a value. A server can return an element twice while other clients
-/// change the value.
-///
-/// # Errors
-///
-/// Returns the new part if it belongs to another type.
-pub fn append(items: &mut KeyItems, more: KeyItems) -> Result<(), KeyItems> {
-    fn add<T>(items: &mut Vec<T>, more: Vec<T>, name: fn(&T) -> &Vec<u8>) {
-        let known: HashSet<Vec<u8>> = items.iter().map(|item| name(item).clone()).collect();
-        let more = more.into_iter();
-        items.extend(more.filter(|item| !known.contains(name(item))));
+/// The names of the elements that the app read. A server can return an element twice while
+/// other clients change the value. A file needs all parts of a value, and a new set for each
+/// part would need a time that grows with the square of the size.
+#[derive(Default)]
+pub struct Known(HashSet<Vec<u8>>);
+
+impl Known {
+    pub fn new(items: &KeyItems) -> Self {
+        Self(match items {
+            KeyItems::Set(items) => items.iter().cloned().collect(),
+            KeyItems::SortedSet(items) => items.iter().map(|(name, _)| name.clone()).collect(),
+            KeyItems::Hash(items) => items.iter().map(|(name, _)| name.clone()).collect(),
+            _ => HashSet::new(),
+        })
     }
-    match (items, more) {
-        (KeyItems::Text(text), KeyItems::Text(more)) => text.extend(more),
-        (KeyItems::List(items), KeyItems::List(more)) => items.extend(more),
-        (KeyItems::Set(items), KeyItems::Set(more)) => add(items, more, |item| item),
-        (KeyItems::SortedSet(items), KeyItems::SortedSet(more)) => {
-            add(items, more, |(member, _)| member);
+
+    /// Adds the next part of a value.
+    ///
+    /// # Errors
+    ///
+    /// Returns the new part if it belongs to another type.
+    pub fn append(&mut self, items: &mut KeyItems, more: KeyItems) -> Result<(), KeyItems> {
+        match (items, more) {
+            (KeyItems::Text(text), KeyItems::Text(more)) => text.extend(more),
+            (KeyItems::List(items), KeyItems::List(more)) => items.extend(more),
+            (KeyItems::Set(items), KeyItems::Set(more)) => self.add(items, more, |item| item),
+            (KeyItems::SortedSet(items), KeyItems::SortedSet(more)) => {
+                self.add(items, more, |(member, _)| member);
+            }
+            (KeyItems::Hash(items), KeyItems::Hash(more)) => {
+                self.add(items, more, |(name, _)| name);
+            }
+            (KeyItems::Stream(items), KeyItems::Stream(more)) => items.extend(more),
+            (_, more) => return Err(more),
         }
-        (KeyItems::Hash(items), KeyItems::Hash(more)) => add(items, more, |(name, _)| name),
-        (KeyItems::Stream(items), KeyItems::Stream(more)) => items.extend(more),
-        (_, more) => return Err(more),
+        Ok(())
     }
-    Ok(())
+
+    fn add<T>(&mut self, items: &mut Vec<T>, more: Vec<T>, name: fn(&T) -> &Vec<u8>) {
+        let more = more.into_iter();
+        items.extend(more.filter(|item| self.0.insert(name(item).clone())));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_parts_have_every_element_once() {
+        const COUNT: usize = 100_000;
+        const PART: usize = 500;
+        // The last names of a part come again in the next one.
+        const REPEATED: usize = 5;
+        let part = |start: usize| {
+            let numbers = start.saturating_sub(REPEATED)..start + PART;
+            let pairs = numbers.map(|number| (number.to_string().into_bytes(), b"x".to_vec()));
+            KeyItems::Hash(pairs.collect())
+        };
+        let mut items = part(0);
+        let mut known = Known::new(&items);
+        for start in (PART..COUNT).step_by(PART) {
+            known.append(&mut items, part(start)).unwrap();
+        }
+        assert_eq!(items.len(), COUNT);
+    }
 }
