@@ -21,7 +21,7 @@ use gpui_kit::{
 use super::{
     GraphView, Selection,
     colors::{fill, label_color},
-    geometry::{Circle, Line, RADIUS, line, name_top},
+    geometry::{Circle, Line, Name, RADIUS, line, name_tops},
     layout::{LINK_LENGTH, Spot},
     movement::Direction,
 };
@@ -268,25 +268,45 @@ impl GraphView {
         circles.collect()
     }
 
-    /// Shows the name of a small node below or above it.
+    /// Shows the names of the small nodes below or above them.
+    fn render_names(&self, window: &Window, cx: &App) -> Vec<AnyElement> {
+        if !self.has_names_beside() {
+            return Vec::new();
+        }
+        let width = (LINK_LENGTH * self.zoom).max(NAME_WIDTH);
+        let circles = self.circles();
+        let nodes = self.graph.nodes().iter().zip(&circles);
+        let captions = nodes.map(|(node, _)| SharedString::from(node.caption()));
+        let captions: Vec<_> = captions.collect();
+        let names = captions.iter().zip(&circles).map(|(caption, circle)| {
+            let (text_width, height) = name_size(caption, window);
+            Name {
+                width: text_width.min(width),
+                height,
+                // The ring of a selected node is wider than the usual space.
+                distance: (RADIUS * self.zoom + NAME_SPACE).max(circle.radius),
+            }
+        });
+        let tops = name_tops(&circles, &names.collect::<Vec<_>>());
+        let names = captions.into_iter().zip(tops).enumerate();
+        names
+            .filter_map(|(index, (caption, top))| self.render_name(index, caption, width, top, cx))
+            .collect()
+    }
+
+    /// Shows the name of a node. `top` is relative to the center of the node.
     fn render_name(
         &self,
         index: usize,
-        circles: &[Circle],
-        window: &Window,
+        caption: SharedString,
+        width: f32,
+        top: f32,
         cx: &App,
     ) -> Option<AnyElement> {
         let center = self.node_position(index)?;
-        let width = (LINK_LENGTH * self.zoom).max(NAME_WIDTH);
         if !self.is_visible(center, px(width / 2.)) {
             return None;
         }
-        let caption = SharedString::from(self.graph.nodes()[index].caption());
-        let (text_width, height) = name_size(&caption, window);
-        let size = (text_width.min(width), height);
-        // The ring of a selected node is wider than the usual space.
-        let distance = (RADIUS * self.zoom + NAME_SPACE).max(circles.get(index)?.radius);
-        let top = name_top(index, circles, size, distance);
         let origin = center - self.area?.origin + point(px(-width / 2.), px(top));
         let theme = cx.theme();
         let name = div()
@@ -454,14 +474,7 @@ impl GraphView {
         let nodes: Vec<_> = (0..self.spots.len())
             .filter_map(|index| self.render_node(index, has_focus, cx))
             .collect();
-        let circles = if self.has_names_beside() {
-            self.circles()
-        } else {
-            Vec::new()
-        };
-        let names: Vec<_> = (0..circles.len())
-            .filter_map(|index| self.render_name(index, &circles, window, cx))
-            .collect();
+        let names = self.render_names(window, cx);
         let border = if has_focus && self.selection.is_none() {
             cx.theme().ring
         } else {

@@ -101,29 +101,56 @@ fn toward(from: Spot, to: Spot, distance: f32) -> Spot {
     }
 }
 
-/// Returns the top of the name of a node, relative to the center of the node.
-///
-/// The name is below its node. It is above the node only if it covers another node below, and
-/// covers no node above. `size` is the width and the height of the name, and `distance` is
-/// the distance from the center of the node to the name.
-pub fn name_top(node: usize, circles: &[Circle], size: (f32, f32), distance: f32) -> f32 {
-    let covers = |top: f32| {
-        let center = circles[node].center;
-        let mut others = circles.iter().enumerate();
-        others.any(|(index, circle)| {
-            // The distance from the center of the circle to the rectangle of the name.
-            let (x, y) = (circle.center.x - center.x, circle.center.y - center.y);
-            let beside = (x.abs() - size.0 / 2.).max(0.);
-            let over = (top - y).max(y - top - size.1).max(0.);
-            index != node && beside.hypot(over) < circle.radius
-        })
-    };
-    let above = -distance - size.1;
-    if covers(distance) && !covers(above) {
-        above
-    } else {
-        distance
+/// The place that the name of a node needs. The unit is a point on the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Name {
+    pub width: f32,
+    pub height: f32,
+    /// The distance from the center of the node to the name.
+    pub distance: f32,
+}
+
+impl Name {
+    /// Returns whether the name covers a part of a node. `center` is the center of the node with
+    /// the name, and `top` is relative to it.
+    fn covers(&self, center: Spot, top: f32, circle: &Circle) -> bool {
+        // The distance from the center of the circle to the rectangle of the name.
+        let (x, y) = (circle.center.x - center.x, circle.center.y - center.y);
+        let beside = (x.abs() - self.width / 2.).max(0.);
+        let over = (top - y).max(y - top - self.height).max(0.);
+        beside.hypot(over) < circle.radius
     }
+}
+
+/// Returns the top of the name of each node, relative to the center of the node.
+///
+/// A name is below its node. It is above the node only if it covers another node below, and
+/// covers no node and no other name above.
+pub fn name_tops(circles: &[Circle], names: &[Name]) -> Vec<f32> {
+    let mut tops: Vec<f32> = names.iter().map(|name| name.distance).collect();
+    for (node, name) in names.iter().enumerate() {
+        let center = circles[node].center;
+        let covers_node = |top: f32| {
+            let mut circles = circles.iter().enumerate();
+            circles.any(|(other, circle)| other != node && name.covers(center, top, circle))
+        };
+        let covers_name = |top: f32| {
+            let mut others = names.iter().zip(circles).zip(&tops).enumerate();
+            others.any(|(index, ((other, circle), other_top))| {
+                let x = (circle.center.x - center.x).abs();
+                let distance = circle.center.y + other_top - center.y - top;
+                index != node
+                    && x < (name.width + other.width) / 2.
+                    && distance < name.height
+                    && -distance < other.height
+            })
+        };
+        let above = -name.distance - name.height;
+        if covers_node(name.distance) && !covers_node(above) && !covers_name(above) {
+            tops[node] = above;
+        }
+    }
+    tops
 }
 
 impl Line {
@@ -198,57 +225,84 @@ mod tests {
         assert_ne!(loops[0], loops[1]);
     }
 
-    /// Returns the top of the name of a node with other nodes at some places around it.
-    fn top_beside(others: &[(f32, f32)]) -> f32 {
-        let circle = |(x, y): (f32, f32)| Circle {
-            center: Spot {
-                x: 100. + x,
-                y: 100. + y,
-            },
-            radius: 10.,
-        };
-        let mut circles: Vec<Circle> = others.iter().map(|place| circle(*place)).collect();
-        circles.push(circle((0., 0.)));
-        name_top(others.len(), &circles, (60., 20.), 15.)
-    }
-
     /// The tops of a name below and above its node.
     const BELOW: f32 = 15.;
     const ABOVE: f32 = -35.;
 
+    /// Returns the tops of the names of nodes at some places. A name is wider than its node.
+    fn tops(places: &[(f32, f32)]) -> Vec<f32> {
+        tops_with_radius(places, 10.)
+    }
+
+    /// Returns the tops of the names. The last node has another radius.
+    fn tops_with_radius(places: &[(f32, f32)], radius: f32) -> Vec<f32> {
+        let circle = |(index, (x, y)): (usize, &(f32, f32))| Circle {
+            center: Spot {
+                x: 100. + x,
+                y: 100. + y,
+            },
+            radius: if index + 1 == places.len() {
+                radius
+            } else {
+                10.
+            },
+        };
+        let circles: Vec<Circle> = places.iter().enumerate().map(circle).collect();
+        let name = Name {
+            width: 60.,
+            height: 20.,
+            distance: BELOW,
+        };
+        name_tops(&circles, &vec![name; places.len()])
+    }
+
     #[test]
     fn a_name_is_below_its_node_if_it_covers_no_other_node() {
-        assert_eq!(top_beside(&[]), BELOW);
-        assert_eq!(top_beside(&[(0., 50.), (0., -20.), (45., 25.)]), BELOW);
+        assert_eq!(tops(&[(0., 0.)]), [BELOW]);
+        assert_eq!(
+            tops(&[(0., 0.), (0., 50.), (0., -20.), (45., 25.)])[0],
+            BELOW
+        );
         // The corner of the name is near the circle, and does not touch it.
-        assert_eq!(top_beside(&[(38., 43.)]), BELOW);
+        assert_eq!(tops(&[(0., 0.), (38., 43.)])[0], BELOW);
     }
 
     #[test]
     fn a_name_is_above_its_node_if_it_covers_a_node_only_below() {
-        assert_eq!(top_beside(&[(0., 40.)]), ABOVE);
-        assert_eq!(top_beside(&[(-35., 25.), (0., -50.)]), ABOVE);
-        assert_eq!(top_beside(&[(36., 41.)]), ABOVE);
+        assert_eq!(tops(&[(0., 0.), (0., 40.)]), [ABOVE, BELOW]);
+        assert_eq!(tops(&[(0., 0.), (-35., 25.)])[0], ABOVE);
+        assert_eq!(tops(&[(0., 0.), (36., 41.)])[0], ABOVE);
     }
 
     #[test]
     fn a_name_stays_below_its_node_if_it_covers_nodes_at_both_places() {
-        assert_eq!(top_beside(&[(0., 40.), (0., -40.)]), BELOW);
-        assert_eq!(top_beside(&[(35., 0.), (20., 30.), (-20., -30.)]), BELOW);
+        assert_eq!(tops(&[(0., 0.), (0., 40.), (0., -40.)])[0], BELOW);
+        assert_eq!(
+            tops(&[(0., 0.), (35., 0.), (20., 30.), (-20., -30.)])[0],
+            BELOW
+        );
     }
 
     #[test]
     fn a_name_does_not_cover_the_ring_of_another_node() {
-        let circle = |y: f32, radius: f32| Circle {
-            center: Spot { x: 0., y },
-            radius,
-        };
-        let top = |radius: f32| {
-            let circles = [circle(0., 10.), circle(47., radius)];
-            name_top(0, &circles, (60., 20.), 15.)
-        };
-        assert_eq!(top(10.), BELOW);
-        assert_eq!(top(14.), ABOVE);
+        assert_eq!(tops_with_radius(&[(0., 0.), (0., 47.)], 10.)[0], BELOW);
+        assert_eq!(tops_with_radius(&[(0., 0.), (0., 47.)], 14.)[0], ABOVE);
+    }
+
+    #[test]
+    fn a_name_does_not_move_to_the_name_of_another_node() {
+        // The name of the third node is between the third node and the first one.
+        assert_eq!(tops(&[(0., 0.), (0., 40.), (0., -60.)]), [BELOW; 3]);
+        // The name of the third node ends exactly where the name above the first one starts.
+        assert_eq!(tops(&[(0., 0.), (0., 40.), (0., -70.)])[0], ABOVE);
+        assert_eq!(tops(&[(0., 0.), (0., 40.), (60., -60.)])[0], ABOVE);
+    }
+
+    #[test]
+    fn two_names_do_not_move_to_the_same_place() {
+        // Each name covers a node below it, and the places above both names overlap.
+        let places = [(0., 0.), (50., 0.), (0., 40.), (50., 40.)];
+        assert_eq!(tops(&places)[..2], [ABOVE, BELOW]);
     }
 
     #[test]
