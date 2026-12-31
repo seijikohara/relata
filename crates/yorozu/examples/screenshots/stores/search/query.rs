@@ -26,6 +26,7 @@ const OTHER_FORM: &str = ".raw";
 pub struct Hit {
     pub index: String,
     pub id: String,
+    pub routing: Option<String>,
     /// The number of the last change in the index.
     pub number: usize,
     pub content: Data,
@@ -34,13 +35,17 @@ pub struct Hit {
 impl Hit {
     /// Writes the document as a part of an answer.
     pub fn to_data(&self) -> Data {
-        object([
+        let mut hit = object([
             ("_index", Data::text(&self.index)),
             ("_id", Data::text(&self.id)),
             ("_seq_no", Data::integer(self.number as i64)),
             ("_primary_term", Data::integer(1)),
             ("_source", self.content.clone()),
-        ])
+        ]);
+        if let (Data::Object(fields), Some(routing)) = (&mut hit, &self.routing) {
+            fields.push(("_routing".to_owned(), Data::text(routing)));
+        }
+        hit
     }
 
     /// Returns the values of a field. A list in the document gives several ones.

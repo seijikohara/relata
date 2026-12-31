@@ -179,7 +179,7 @@ impl Cluster {
     }
 
     /// Stores a content, and returns the number of the change.
-    fn store(&mut self, index: &str, id: &str, content: Data) -> usize {
+    fn store(&mut self, index: &str, id: &str, content: Data, address: &Address) -> usize {
         let Some(index) = self.indexes.get_mut(index) else {
             return 0;
         };
@@ -187,6 +187,7 @@ impl Cluster {
         index.next += 1;
         let document = Stored {
             id: id.to_owned(),
+            routing: address.parameter("routing").map(str::to_owned),
             number,
             content,
         };
@@ -217,7 +218,13 @@ impl Cluster {
         Err(conflict(id, &reason))
     }
 
-    pub(super) fn create(&mut self, name: &str, id: &str, content: Data) -> Result<Answer, Answer> {
+    pub(super) fn create(
+        &mut self,
+        name: &str,
+        id: &str,
+        content: Data,
+        address: &Address,
+    ) -> Result<Answer, Answer> {
         let index = self.write_index(name)?;
         let mut documents = self.indexes[&index].documents.iter();
         if documents.any(|document| document.id == id) {
@@ -225,7 +232,7 @@ impl Cluster {
             return Err(conflict(id, reason));
         }
         self.check_types(&index, id, &content)?;
-        let number = self.store(&index, id, content);
+        let number = self.store(&index, id, content, address);
         Ok(changed(201, &index, id, "created", number))
     }
 
@@ -239,8 +246,13 @@ impl Cluster {
         let index = self.write_index(name)?;
         self.check_number(&index, id, address)?;
         self.check_types(&index, id, &content)?;
-        let number = self.store(&index, id, content);
-        Ok(changed(200, &index, id, "updated", number))
+        let mut documents = self.indexes[&index].documents.iter();
+        let is_known = documents.any(|document| document.id == id);
+        let number = self.store(&index, id, content, address);
+        Ok(match is_known {
+            true => changed(200, &index, id, "updated", number),
+            false => changed(201, &index, id, "created", number),
+        })
     }
 
     pub(super) fn delete(

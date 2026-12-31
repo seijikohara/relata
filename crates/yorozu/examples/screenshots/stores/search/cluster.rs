@@ -46,6 +46,8 @@ pub struct Index {
 
 struct Stored {
     id: String,
+    /// The value that selects the shard of the document.
+    routing: Option<String>,
     number: usize,
     content: Data,
 }
@@ -62,6 +64,7 @@ impl Index {
         let documents: Vec<Stored> = documents
             .map(|(number, (id, content))| Stored {
                 id,
+                routing: None,
                 number,
                 content,
             })
@@ -150,7 +153,7 @@ impl Cluster {
             ("POST", [name, "_delete_by_query"]) => self.delete_found(name, &content, body),
             ("GET", [name, "_mapping"]) => self.describe(name, true),
             ("GET", [name, "_doc", id]) => self.find(name, id),
-            ("PUT", [name, "_create", id]) => self.create(name, id, content),
+            ("PUT", [name, "_create", id]) => self.create(name, id, content, &address),
             ("PUT", [name, "_doc", id]) => self.replace(name, id, content, &address),
             ("DELETE", [name, "_doc", id]) => self.delete(name, id, &address),
             ("GET", [name]) => self.describe(name, false),
@@ -208,6 +211,7 @@ impl Cluster {
             documents.map(|document| Hit {
                 index: index.clone(),
                 id: document.id.clone(),
+                routing: document.routing.clone(),
                 number: document.number,
                 content: document.content.clone(),
             })
