@@ -70,7 +70,6 @@ fn the_known_operations_read() {
         "POST /orders/_eql/search",
         "POST /_query",
         "POST /_query?format=csv",
-        "POST /_plugins/_ppl",
         // These requests keep a state of the server, but they change no data.
         "POST /_search/scroll",
         "POST /orders/_pit?keep_alive=5m",
@@ -159,6 +158,8 @@ fn everything_else_changes() {
         "POST /_async_search",
         "POST /orders/_async_search",
         "POST /_query/async",
+        "POST /_plugins/_ppl",
+        "GET /_plugins/_ppl",
         "POST /_plugins/_ppl/_explain",
         // The operation needs an index or an identifier.
         "POST /_explain/1",
@@ -406,4 +407,183 @@ fn a_statement_has_one_place() {
     let mut lines = message("POST /_sql", Some(read));
     lines.is_lines = true;
     assert_eq!(rate(&lines), Access::Write);
+}
+
+const EQL: &str = r#"{"query": "any where true"}"#;
+
+#[test]
+fn a_result_that_stays_on_the_server_is_a_change() {
+    let sql = r#"{"query": "SELECT 1"}"#;
+    let ppl = r#"{"query": "source=a"}"#;
+    for (line, body) in [
+        ("POST /a/_eql/search", EQL),
+        ("GET /a/_eql/search", EQL),
+        ("POST /_query", EQL),
+        ("POST /_sql", sql),
+        ("POST /_plugins/_sql", sql),
+        ("POST /_plugins/_ppl", ppl),
+    ] {
+        assert_eq!(rate(&message(line, Some(body))), Access::Read, "{line}");
+        for name in ["keep_on_completion", "wait_for_completion_timeout"] {
+            // The value does not decide.
+            let long = body.replacen('{', &format!("{{\"{name}\": false, "), 1);
+            assert_eq!(rate(&message(line, Some(&long))), Access::Write, "{long}");
+            let hidden = long
+                .replace("_on_", "\\u005fon_")
+                .replace("_for_", "\\u005Ffor_");
+            assert_eq!(
+                rate(&message(line, Some(&hidden))),
+                Access::Write,
+                "{hidden}"
+            );
+            for parameter in [
+                name.to_owned(),
+                format!("{name}=true"),
+                name.replace('_', "%5F"),
+            ] {
+                let line = format!("{line}?pretty&{parameter}");
+                assert_eq!(rate(&message(&line, Some(body))), Access::Write, "{line}");
+            }
+        }
+        for body in ["{", "[]", "{query: 1}", "{} {}", "/* a */ {}"] {
+            assert_eq!(
+                rate(&message(line, Some(body))),
+                Access::Write,
+                "{line} {body}"
+            );
+        }
+    }
+    // The parameter can replace the body.
+    let line = "POST /a/_eql/search?source=%7B%22keep_on_completion%22%3Atrue%7D";
+    assert_eq!(access(line), Access::Write);
+    // Only the outer names count. Other requests have no such option.
+    let body = r#"{"query": "keep_on_completion", "filter": {"keep_on_completion": 1}}"#;
+    let request = message("POST /a/_eql/search", Some(body));
+    assert_eq!(rate(&request), Access::Read);
+    let request = message("POST /a/_search", Some(r#"{"keep_on_completion": true}"#));
+    assert_eq!(rate(&request), Access::Read);
+}
+
+fn ppl(text: &str) -> Access {
+    let body = format!("{{\"query\": {}}}", Data::text(text).to_text());
+    let request = message("POST /_plugins/_ppl?format=jdbc", Some(&body));
+    let access = rate(&request);
+    let elastic = super::rate(&request, Release::elasticsearch(9, 2));
+    assert_eq!(elastic, Access::Write);
+    access
+}
+
+#[test]
+fn a_query_with_ppl_can_read() {
+    for text in [
+        "source=a",
+        "  SEARCH source = a b='c' | WHERE d > 1 | sort - d | head 5",
+        "index=a | stats count() by b | fields b",
+        "source=a | where b = 'x | rest' or c = \"kmeanss\" | fields `d | rest`",
+        "source=a | where b = 'it''s | rest' and c = 'a\\' | rest' | head",
+        "source=a // | rest 'x'\n| head /* | rest [ */ 1",
+        "source=a // one \\\n | rest\n| head",
+        "source=a |/**/where/**/b=1",
+        "source=a | left join left=l right=r on l.b = r.b [ source=c | head 1 ] | LEFT SEMI JOIN d e",
+        "source=a | where b in [ source=c | fields b ] and exists [search source=d]",
+        "source=a | append [ | where b=1 ] | appendcol [ stats count() ]",
+        "source=a | foreach b* [ eval <<FIELD>> = <<FIELD>> + 1 ]",
+        "| multisearch [search source=a] [source=b | head 1]",
+        "| makeresults count=2",
+        "describe a | fields TYPE_NAME",
+        "show datasources",
+        "explain source=a | head",
+        "explain extended describe a",
+        "source=html | where admin = adx | fields ml_x, x_ad",
+    ] {
+        assert_eq!(ppl(text), Access::Read, "{text}");
+    }
+}
+
+#[test]
+fn a_query_with_ppl_can_change_something() {
+    for text in [
+        "source=a | fields x | ml action='train' algorithm='kmeans'",
+        "source=a | ML action = train",
+        "source=a | kmeans centroids=2",
+        "source=a | AD time_field='t'",
+        // The words count at every place.
+        "source=ml",
+        "source=ml-logs",
+        "source=a | where b = 'an ad'",
+        "source=a // ml",
+        "source=a | fields `kmeans`",
+        // The server finds the command in another way than Yorozu could expect.
+        "source=a | kmean\u{17f} centroids=2",
+        "source=a | m/**/l",
+        "",
+        " ",
+        "a",
+        "a=1 source=b",
+        "delete source=a",
+        "source=a | rest '/_cluster/health'",
+        "| rest '/_cluster/health'",
+        "explain rest '/_cluster/health'",
+        "explain",
+        "source=a | outputlookup b",
+        "source=a | append [ outputlookup b ]",
+        "source=a | append [ | outputlookup b ]",
+        "source=a | appendcol [ head | outputlookup b ]",
+        "source=a | left outputlookup b",
+        "source=a | left",
+        "source=a | head outputlookup b | wherever c",
+        "source=a | (where b)",
+        "source=a | 'where' b",
+        "source=a | - where b",
+        "source=a || head",
+        "source=a |",
+        "source=a | where multi_match(['b'], 'c')",
+        "source=a | where b = 'c",
+        "source=a | where b = \"c",
+        "source=a | where `b = 1",
+        "source=a | where b = 'c\\'",
+        "source=a /* b",
+        "source=a // ' \n | outputlookup b // '",
+        "source=a /* ' */ | outputlookup b /* ' */",
+    ] {
+        assert_eq!(ppl(text), Access::Write, "{text}");
+    }
+}
+
+#[test]
+fn a_refused_query_with_ppl_has_an_explanation() {
+    let refused = |text: &str| {
+        let body = format!("{{\"query\": {}}}", Data::text(text).to_text());
+        let request = message("POST /_plugins/_ppl", Some(&body));
+        let error = Checked::new(request, Release::open_search(3, 10), None).unwrap_err();
+        assert!(matches!(error, Error::NotPossible(_)), "{error:?}");
+        error.to_string()
+    };
+    assert_eq!(
+        refused("source=a | ML action='train'"),
+        "The connection is protected, so it accepts only a PPL query that is certain to read. The \
+         query contains the word ML. The command ml can train or store a model. To run the query, \
+         allow changes."
+    );
+    for (text, part) in [
+        (
+            "source=a | outputLookup b",
+            " Yorozu does not know if the command outputLookup only reads. ",
+        ),
+        (
+            "source=a |",
+            " A command is missing at the start, or after one of the signs | and [. ",
+        ),
+        (
+            "source=a | where b = 'c",
+            " A text or a comment in the query has no end. ",
+        ),
+    ] {
+        let error = refused(text);
+        assert!(error.contains(part), "{error}");
+    }
+    let kept = r#"{"query": "source=a", "wait_for_completion_timeout": "1s"}"#;
+    let request = message("POST /_plugins/_ppl", Some(kept));
+    let error = Checked::new(request, Release::open_search(3, 10), None).unwrap_err();
+    assert_eq!(error, Error::Protected);
 }

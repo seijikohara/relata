@@ -4,13 +4,15 @@
 //! a connection. They examine the message that the server receives, not the text of the user.
 //! A request is a change unless a rule accepts it.
 
+mod ppl;
+
 use std::borrow::Cow;
 
 use hyper::Method;
 use serde::de::IgnoredAny;
 
 use super::{product::Release, request::Message};
-use crate::{Access, Data, Error};
+use crate::{Access, Data, Error, Fields};
 
 /// The largest number of times that a path can be encoded.
 const MAX_ROUNDS: usize = 4;
@@ -55,6 +57,16 @@ const SQL_REFUSAL: &str = "The connection is protected, so it accepts only a sta
                            certain to read. Write one statement that starts with SELECT, SHOW, \
                            DESCRIBE, or EXPLAIN. Remove a comment, a bracket, or WITH before the \
                            first word. To run another statement, allow changes.";
+const PPL: &str = "_ppl";
+/// The path that runs a query with PPL.
+const PPL_PATH: &str = "/_plugins/_ppl";
+/// The words in the paths of the requests that can leave their result on the server.
+const KEEPING_PATHS: [&str; 4] = ["_eql", PPL, "_query", SQL];
+/// The options that leave a result on the server. Some of them do it only together with a slow
+/// request, so their value does not decide.
+const KEEPING_OPTIONS: [&str; 2] = ["keep_on_completion", "wait_for_completion_timeout"];
+/// The parameter that replaces the body.
+const BODY_PARAMETER: &str = "source";
 /// The name of the operation that returns the next page of a search.
 const SCROLL: &str = "scroll";
 
@@ -90,7 +102,7 @@ enum Servers {
 ///
 /// Elasticsearch 7 reads the path of an unknown operation as `/<index>/<type>/<id>` of a
 /// document, and can create the index. So each operation names the servers that know it.
-const READING: [(&str, Index, Id, Servers); 22] = [
+const READING: [(&str, Index, Id, Servers); 21] = [
     ("_analyze", Index::Optional, Id::Missing, Servers::All),
     ("_count", Index::Optional, Id::Missing, Servers::All),
     (
@@ -115,12 +127,6 @@ const READING: [(&str, Index, Id, Servers); 22] = [
         Index::Needed,
         Id::Missing,
         Servers::AnyElasticsearch,
-    ),
-    (
-        "_plugins/_ppl",
-        Index::Missing,
-        Id::Missing,
-        Servers::OpenSearch,
     ),
     (
         "_query",
@@ -169,13 +175,18 @@ const READING: [(&str, Index, Id, Servers); 22] = [
 pub(super) fn rate(message: &Message, release: Release) -> Access {
     let (path, parameters) = split(&message.path);
     let is_reading = forms(path).is_some_and(|forms| {
+        let can_keep = KEEPING_PATHS.iter().any(|word| has_word(&forms, word));
         !forms.iter().any(|form| has_folder(form))
+            && !(can_keep && keeps_result(message, parameters))
             && match message.method {
                 Method::GET | Method::HEAD if has_word(&forms, SQL) => {
                     SQL_PATHS.contains(&path) && reads_sql(message, parameters)
                 }
+                // The server has only a request with POST.
+                Method::GET | Method::HEAD if has_word(&forms, PPL) => false,
                 Method::GET | Method::HEAD => reads_with_get(path, &forms),
                 Method::POST if SQL_PATHS.contains(&path) => reads_sql(message, parameters),
+                Method::POST if path == PPL_PATH => release.is_open_search() && reads_ppl(message),
                 Method::POST => reads_with_post(path, release),
                 _ => false,
             }
@@ -190,9 +201,18 @@ pub(super) fn rate(message: &Message, release: Release) -> Access {
 pub(super) fn refusal(message: &Message) -> Error {
     let (path, _) = split(&message.path);
     let statement = message.body.as_deref().and_then(statement);
-    match statement.filter(|_| SQL_PATHS.contains(&path)) {
-        Some(statement) if !is_query(&statement) => Error::NotPossible(SQL_REFUSAL.to_owned()),
-        _ => Error::Protected,
+    let Some(statement) = statement else {
+        return Error::Protected;
+    };
+    if SQL_PATHS.contains(&path) && !is_query(&statement) {
+        return Error::NotPossible(SQL_REFUSAL.to_owned());
+    }
+    match ppl::problem(&statement).filter(|_| path == PPL_PATH) {
+        Some(problem) => Error::NotPossible(format!(
+            "The connection is protected, so it accepts only a PPL query that is certain to read. \
+             {problem} To run the query, allow changes."
+        )),
+        None => Error::Protected,
     }
 }
 
@@ -346,13 +366,45 @@ fn reads_sql(message: &Message, parameters: &str) -> bool {
     has_known_parameters && body.and_then(statement).is_some_and(|text| is_query(&text))
 }
 
+/// Returns whether a request runs one query that reads.
+fn reads_ppl(message: &Message) -> bool {
+    let body = message.body.as_deref().filter(|_| !message.is_lines);
+    body.and_then(statement)
+        .is_some_and(|query| ppl::problem(&query).is_none())
+}
+
+/// Returns whether the server can keep the result of a request. A body that Yorozu cannot read
+/// can contain the option.
+fn keeps_result(message: &Message, parameters: &str) -> bool {
+    let has_parameter = parameters.split('&').any(|parameter| {
+        let name = parameter.split('=').next().unwrap_or_default();
+        forms(name).is_none_or(|forms| {
+            let mut forms = forms.iter().map(String::as_str);
+            forms.any(|name| name == BODY_PARAMETER || KEEPING_OPTIONS.contains(&name))
+        })
+    });
+    let has_field = message.body.as_deref().is_some_and(|body| {
+        fields(body).is_none_or(|fields| {
+            let mut names = fields.iter().map(|(name, _)| name.as_str());
+            names.any(|name| KEEPING_OPTIONS.contains(&name))
+        })
+    });
+    has_parameter || has_field
+}
+
+/// Returns the fields of a body with strict JSON.
+fn fields(body: &str) -> Option<Fields> {
+    serde_json::from_str::<IgnoredAny>(body).ok()?;
+    match Data::parse(body).ok()? {
+        Data::Object(fields) => Some(fields),
+        _ => None,
+    }
+}
+
 /// Returns the statement of a body. The servers can choose another value if a name is there
 /// twice, so such a body has no statement.
 pub(super) fn statement(body: &str) -> Option<String> {
-    serde_json::from_str::<IgnoredAny>(body).ok()?;
-    let Data::Object(fields) = Data::parse(body).ok()? else {
-        return None;
-    };
+    let fields = fields(body)?;
     let is_unique = |name: &str| {
         let same = fields.iter().filter(|(other, _)| other == name);
         same.count() == 1
