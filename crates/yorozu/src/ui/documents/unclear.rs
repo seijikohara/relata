@@ -3,11 +3,11 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{Context, Window};
-use yorozu_core::{Data, Document, field};
+use yorozu_core::{Data, Document, StoreKind, field};
 
 use super::{
     DocumentsTab,
-    columns::ID,
+    columns::{ADDRESS, ID},
     edits::Origin,
     pending::{Change, Key},
 };
@@ -32,25 +32,25 @@ pub(super) enum Finding {
 }
 
 /// Compares a change with the document on the server.
-fn find(change: &Change, present: Option<&Document>) -> Finding {
+fn find(kind: StoreKind, change: &Change, present: Option<&Document>) -> Finding {
     let Some(present) = present else {
         return Finding::Unknown;
     };
+    let comparable = |value: &Data| comparable(kind, value);
     let content = comparable(&present.value);
-    match change {
+    let finding = match change {
         Change::Added { value, .. } if comparable(value) == content => Finding::Present,
         Change::Added { .. } => Finding::Unknown,
-        // Two numbers with many digits can have the same shortest text, so the exact contents
-        // decide first.
         Change::Updated { before, after } => {
-            match find_update(&before.value, after, &present.value) {
-                Finding::Unknown => {
-                    find_update(&comparable(&before.value), &comparable(after), &content)
-                }
-                finding => finding,
-            }
+            find_update(&comparable(&before.value), &comparable(after), &content)
         }
         Change::Deleted { .. } => Finding::Absent,
+    };
+    match finding {
+        // A search shows the earlier content until the server refreshes the index, so the
+        // server can have the change already.
+        Finding::Absent if kind == StoreKind::Search => Finding::Unknown,
+        finding => finding,
     }
 }
 
@@ -95,8 +95,17 @@ fn keeps_order(before: &Data, after: &Data) -> bool {
 
 /// Returns the content as the server writes it. The user can write a number with other digits,
 /// and the fields in another order.
-fn comparable(value: &Data) -> Data {
+fn comparable(kind: StoreKind, value: &Data) -> Data {
     let mut value = stored_form(value).into_owned();
+    if kind == StoreKind::Search {
+        // The connection puts the address at the start. The server keeps the text of the numbers,
+        // so two numbers with many digits stay different.
+        if let Data::Object(fields) = &mut value {
+            let position = |name: &str| ADDRESS.iter().position(|field| *field == name);
+            fields.sort_by_key(|(name, _)| position(name).unwrap_or(ADDRESS.len()));
+        }
+        return value;
+    }
     match &mut value {
         // MongoDB moves the identifier to the start.
         Data::Object(fields) => fields.sort_by_key(|(name, _)| name != ID),
@@ -169,11 +178,12 @@ impl DocumentsTab {
         let documents: HashMap<Key, Arc<Document>> = documents
             .map(|stored| (stored.key.clone(), stored.document.clone()))
             .collect();
+        let kind = self.store.kind();
         let present =
             |change: &Change| stored_key(change).and_then(|key| documents.get(&key).cloned());
         let found = self
             .pending
-            .resolve(|change| find(change, present(change).as_deref()));
+            .resolve(|change| find(kind, change, present(change).as_deref()));
         if found.is_empty() {
             return;
         }
@@ -198,7 +208,8 @@ impl DocumentsTab {
         let (Change::Added { value, .. } | Change::Updated { after: value, .. }) = change else {
             return;
         };
-        let before = if comparable(value) == comparable(&document.value) {
+        let kind = self.store.kind();
+        let before = if comparable(kind, value) == comparable(kind, &document.value) {
             document.clone()
         } else {
             // Another user changed other fields.
@@ -224,6 +235,11 @@ impl DocumentsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Compares a change with a document of MongoDB.
+    fn find(change: &Change, present: Option<&Document>) -> Finding {
+        super::find(StoreKind::MongoDb, change, present)
+    }
 
     fn data(text: &str) -> Data {
         Data::parse(text).unwrap()
@@ -266,11 +282,40 @@ mod tests {
         assert_eq!(of("{_id: 1, a: 1.5, b: [2.0]}"), Finding::Present);
         assert_eq!(of("{_id: 1, a: 1.5, b: [2]}"), Finding::Unknown);
         assert_eq!(of("{_id: 1, a: 1.0}"), Finding::Unknown);
-        // The server can keep more digits than a floating-point number has.
-        let digits = |last: u8| format!("{{_id: 1, a: 0.1234567890123456789{last}}}");
-        let change = update(&digits(1), &digits(2));
-        assert_eq!(find(&change, Some(&document(&digits(1)))), Finding::Absent);
-        assert_eq!(find(&change, Some(&document(&digits(2)))), Finding::Present);
+    }
+
+    #[test]
+    fn a_search_engine_keeps_all_digits() {
+        let content = |last: u8| format!("{{_id: 1, a: 0.1234567890123456789{last}, b: 1}}");
+        let change = update(&content(1), &content(2));
+        let of = |text: &str| super::find(StoreKind::Search, &change, Some(&document(text)));
+        assert_eq!(of(&content(2)), Finding::Present);
+        // Another user wrote the third number.
+        assert_eq!(of(&content(3)), Finding::Unknown);
+        // The user can write the identifier at another position.
+        let new = Change::Added {
+            number: 1,
+            value: data("{a: 1, _id: 7}").into(),
+        };
+        let of = |text: &str| super::find(StoreKind::Search, &new, Some(&document(text)));
+        assert_eq!(of("{_id: 7, a: 1}"), Finding::Present);
+        assert_eq!(of("{_id: 7, a: 1.0}"), Finding::Unknown);
+    }
+
+    #[test]
+    fn a_search_can_show_the_content_from_before_a_change() {
+        let before = document("{_id: 1, a: 1}");
+        let changes = [
+            update("{_id: 1, a: 1}", "{_id: 1, a: 2}"),
+            Change::Deleted {
+                before: before.clone().into(),
+            },
+        ];
+        for change in changes {
+            assert_eq!(find(&change, Some(&before)), Finding::Absent);
+            let finding = super::find(StoreKind::Search, &change, Some(&before));
+            assert_eq!(finding, Finding::Unknown);
+        }
     }
 
     #[test]

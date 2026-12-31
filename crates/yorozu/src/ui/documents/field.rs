@@ -7,7 +7,7 @@ use yorozu_core::{Data, Document, DocumentChange, StoreKind};
 
 use super::{
     DocumentsTab,
-    columns::{Column, ID},
+    columns::{ADDRESS, Column, ID},
     documents,
     edits::Origin,
     grid::Row,
@@ -18,8 +18,6 @@ use crate::ui::{elements::copy, grid::RowMark, notices};
 
 /// The number of rows that decide the type of a field without a value.
 const EXAMINED_ROWS: usize = 1_000;
-/// The fields that a search engine reads together with the identifier.
-const ADDRESS: [&str; 2] = ["_index", "_routing"];
 
 /// The open field. It belongs to a document, and not to a position in the table.
 pub(super) struct Field {
@@ -123,9 +121,12 @@ impl DocumentsTab {
 
     /// Asks the store why a field that identifies a document cannot change.
     fn identifier_refusal(&self, document: &Document, name: &str) -> Option<SharedString> {
+        // A document can have no value for the routing. The store then examines a new one.
+        let is_missing = document.value.get(name).is_none();
+        let other = is_missing.then(|| Data::text(name));
         let change = DocumentChange::Replace {
             before: document.clone(),
-            after: with_value(&document.value, name, None),
+            after: with_value(&document.value, name, other),
         };
         let plan = documents(&self.store).ok()?.plan(&self.place, &[change]);
         plan.err().map(|error| error.to_string().into())

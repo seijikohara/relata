@@ -2,7 +2,7 @@
 
 use yorozu_core::{Data, PlaceKind, store::neo4j::write_condition};
 
-use super::columns::Column;
+use super::columns::{ADDRESS, Column};
 
 /// The number of neighbors in the graph. More of them do not fit on the screen.
 const NEIGHBOR_LIMIT: usize = 100;
@@ -61,6 +61,9 @@ fn search_condition(column: &Column, value: Option<&Data>) -> Option<String> {
         // The server has a query of its own for the identifiers.
         Some(value @ Data::Text(_)) if column.is_key() => {
             format!(r#"{{"ids": {{"values": [{}]}}}}"#, value.to_text())
+        }
+        Some(value @ Data::Text(_)) if ADDRESS.contains(&name) => {
+            format!(r#"{{"term": {{{field}: {}}}}}"#, value.to_text())
         }
         // The type of the field is unknown here. The query finds the words of a text field in
         // their order, and the complete value of all other fields.
@@ -154,6 +157,11 @@ mod tests {
                 "_id",
                 Some(&Data::text("1001")),
                 r#"{"ids": {"values": ["1001"]}}"#,
+            ),
+            (
+                "_index",
+                Some(&Data::text("orders")),
+                r#"{"term": {"_index": "orders"}}"#,
             ),
             (
                 "note",
