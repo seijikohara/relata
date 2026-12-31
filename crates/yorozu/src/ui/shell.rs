@@ -37,17 +37,16 @@ use super::{
 use crate::{
     actions::{
         About, AddConnection, CloseTab, CloseWindow, DiscardChanges, Export, FilterSidebar, Find,
-        Import, LargerText, Minimize, NewComparison, NewEditor, NextTab, OpenFile, PreviousTab,
-        Quit, Refresh, ResetTextSize, ReviewChanges, ShowCommands, ShowHistory, ShowSettings,
-        ShowTab, SmallerText, ToggleInspector, ToggleProtection, ToggleSidebar, WINDOW_CONTEXT,
-        Zoom,
+        Import, Minimize, NewComparison, NewEditor, NextTab, OpenFile, PreviousTab, Quit, Refresh,
+        ReviewChanges, ShowCommands, ShowHistory, ShowSettings, ShowTab, ToggleInspector,
+        ToggleProtection, ToggleSidebar, WINDOW_CONTEXT, Zoom,
     },
     model::{
         ConnectionId, Connections, ConnectionsEvent, Entry, History, PasswordSource,
         SavedConnection, State,
     },
     secrets::Secrets,
-    settings::{Settings, Values},
+    settings::Settings,
     store::Store,
     theme::{self, protected_color},
 };
@@ -590,7 +589,7 @@ impl Shell {
 
     /// Adds the commands that work in every state of the window.
     fn add_app_commands<E: gpui_kit::InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
-        element
+        dialogs::settings::text_size_commands(element)
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.close(window, cx)))
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
@@ -599,15 +598,6 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
                 dialogs::settings::open(&this.history, window, cx);
             }))
-            .on_action(|_: &LargerText, _, cx| {
-                Settings::update(cx, |values| values.change_text_size(true));
-            })
-            .on_action(|_: &SmallerText, _, cx| {
-                Settings::update(cx, |values| values.change_text_size(false));
-            })
-            .on_action(|_: &ResetTextSize, _, cx| {
-                Settings::update(cx, Values::reset_text_size);
-            })
             .on_action(cx.listener(|this, _: &AddConnection, window, cx| {
                 dialogs::connection::add(&this.connections, window, cx);
             }))

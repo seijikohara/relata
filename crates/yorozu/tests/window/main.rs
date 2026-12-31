@@ -17,6 +17,7 @@ mod keys;
 mod menu;
 mod quit;
 mod review;
+mod settings;
 mod sql;
 mod stage;
 mod stores;
@@ -134,13 +135,18 @@ impl<'a> Desk<'a> {
         self.act(|window, _| window.try_find(id).is_some())
     }
 
+    /// Returns the tree that VoiceOver reads.
+    fn accessibility_tree(&mut self) -> serde_json::Value {
+        VisualTestContext::from_window(self.window, self.cx).simulate_accessibility_activation();
+        let tree = self.act(|window, _| window.debug_a11y_tree_json().unwrap());
+        serde_json::from_str(&tree).unwrap()
+    }
+
     /// Returns the text of an important state. The component `Alert` keeps its text only for
     /// VoiceOver, so a test cannot find it by its identifier.
     fn alert(&mut self, id: &'static str) -> Option<String> {
         let id = format!("{:?}", ElementId::from(id));
-        VisualTestContext::from_window(self.window, self.cx).simulate_accessibility_activation();
-        let tree = self.act(|window, _| window.debug_a11y_tree_json())?;
-        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let tree = self.accessibility_tree();
         let nodes = &tree["nodes"];
         let is_alert = |node: &&serde_json::Value| {
             node["element_id"] == id.as_str() && node["aria"]["role"] == "Alert"

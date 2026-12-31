@@ -35,6 +35,7 @@ macro_rules! icons {
 }
 
 icons![
+    ALargeSmall,
     ArrowDown,
     ArrowRight,
     ArrowUp,
@@ -55,11 +56,9 @@ icons![
     FileCode,
     FileUp,
     GitCompareArrows,
-    Hash,
     KeyRound,
     Layers,
     Link,
-    List,
     ListFilter,
     ListOrdered,
     Lock,
@@ -79,8 +78,6 @@ icons![
     SquareFunction,
     SquareTerminal,
     Table2,
-    Tag,
-    TextCursorInput,
     TriangleAlert,
     Undo2,
     Unplug,

@@ -459,6 +459,12 @@ const OTHER: &[(&str, Act)] = &[
         scene.update(|window, cx| window.dispatch_action(Box::new(ToggleProtection), cx))
     }),
     ("other-settings", |scene| scene.press("cmd-,")),
+    ("other-settings-sql", |scene| {
+        scene.press("cmd-, tab down enter")
+    }),
+    ("other-settings-appearance", |scene| {
+        scene.press("cmd-, tab down down enter")
+    }),
     ("other-about", |scene| {
         scene.update(|window, cx| window.dispatch_action(Box::new(About), cx))
     }),
