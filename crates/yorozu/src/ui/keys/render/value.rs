@@ -320,7 +320,12 @@ impl KeysTab {
         // The server can have more elements that contain the text.
         let note = (has_filter && open.next.is_some()).then(|| {
             let read = count(open.items.len(), kind);
-            caption(format!("Only the {read} that Yorozu read"), cx)
+            let text = format!("Only the {read} that Yorozu read");
+            caption(text.clone(), cx)
+                .id("filter-note")
+                .role(Role::Status)
+                .aria_label(text)
+                .test_support()
                 .min_w_0()
                 .truncate()
         });
@@ -332,6 +337,7 @@ impl KeysTab {
             .child(
                 div().w(px(FILTER_WIDTH)).child(
                     Input::new(&self.filter)
+                        .id("filter-elements")
                         .small()
                         .cleanable(true)
                         .prefix(quiet_icon(IconName::ListFilter, cx))

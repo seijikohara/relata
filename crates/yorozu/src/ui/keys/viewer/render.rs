@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -109,6 +109,7 @@ impl Viewer {
             .id("hex")
             .role(Role::Document)
             .aria_label("The bytes as hexadecimal numbers")
+            .test_support()
             .relative()
             .size_full()
             .font_family(cx.theme().mono_font_family.clone())

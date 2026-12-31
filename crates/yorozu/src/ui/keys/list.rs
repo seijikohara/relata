@@ -267,7 +267,7 @@ impl KeysTab {
     pub(super) fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let names = self.selected_keys();
         let groups = self.selection.iter().filter_map(|id| match id {
-            RowId::Group(prefix) => Some(KeyName(prefix.clone()).to_string()),
+            RowId::Group(prefix) => Some(shorten(prefix).to_string()),
             RowId::Key(_) => None,
         });
         let mut groups: Vec<String> = groups.collect();

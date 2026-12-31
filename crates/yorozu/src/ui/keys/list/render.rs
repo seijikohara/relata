@@ -16,9 +16,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, uniform_list,
 };
-use yorozu_core::{KeyChange, KeyEntry, KeyKind, KeyName};
+use yorozu_core::{KeyChange, KeyEntry, KeyKind};
 
 use super::ListRow;
+use crate::ui::keys::bytes;
 use crate::{
     actions::{Collapse, Confirm, Expand, SelectNext, SelectPrevious, TREE_CONTEXT},
     assets::IconName,
@@ -263,9 +264,9 @@ impl KeysTab {
                 .pl(px(8. + INDENT * depth as f32))
                 .text_size(BODY)
         };
-        let name = |bytes: &[u8]| -> SharedString {
+        let name = |part: &[u8]| -> SharedString {
             // A name can end with the colon of its group.
-            match bytes {
+            match part {
                 [] => "(empty)".into(),
                 bytes => shorten(bytes),
             }
@@ -376,7 +377,8 @@ impl KeysTab {
     }
 }
 
-/// Returns the start of a name in one line.
+/// Returns the start of a name in one line. Two names never look the same, so a character
+/// without a visible form has the form for the fields.
 pub fn shorten(name: &[u8]) -> SharedString {
-    crate::ui::data_tree::preview::shorten(&KeyName(name.to_vec()).to_string()).into()
+    crate::ui::data_tree::preview::shorten(&bytes::write_line(name)).into()
 }
