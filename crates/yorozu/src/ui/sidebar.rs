@@ -405,7 +405,7 @@ impl Sidebar {
         let is_group = |entry: &PlaceEntry| entry.place.kind.opens() == Opens::Places;
         let mut entries: Vec<&PlaceEntry> = outermost.iter().collect();
         entries.sort_by_key(|entry| {
-            let is_first = !is_group(entry) || Some(&entry.place) == first;
+            let is_first = !is_group(entry) || Some(&entry.place) == first.as_ref();
             (entry.is_system, !is_first)
         });
         for entry in entries {
@@ -415,8 +415,9 @@ impl Sidebar {
             }
             let has_header = !is_flat || entry.is_system;
             let is_toggled = self.toggled.contains(&place_key(id, &entry.place));
-            let is_open =
-                !query.is_empty() || !has_header || (Some(&entry.place) == first) != is_toggled;
+            let is_open = !query.is_empty()
+                || !has_header
+                || (Some(&entry.place) == first.as_ref()) != is_toggled;
             let mut inner = Vec::new();
             if is_open {
                 let depth = if has_header { 2 } else { 1 };

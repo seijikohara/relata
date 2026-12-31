@@ -282,6 +282,7 @@ impl SqlTab {
             duration,
             rows: collected.row_count(),
             has_failed,
+            place: None,
         };
         self.history.update(cx, |history, _| history.add(run));
     }

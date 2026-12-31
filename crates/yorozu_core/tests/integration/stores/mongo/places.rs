@@ -64,6 +64,35 @@ fn of_mongo_have_kinds_and_counts() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
+fn of_mongo_contain_the_database_of_the_connection() {
+    let server = Mongo::start(Settings::default());
+    let names = |store: &DataStore| -> Vec<(String, bool)> {
+        let entries = store.places(None, &Control::default()).unwrap().into_iter();
+        entries
+            .filter(|entry| !entry.is_system)
+            .map(|entry| (entry.place.name().to_owned(), entry.is_missing()))
+            .collect()
+    };
+    let missing = |name: &str| (name.to_owned(), true);
+    let created = |name: &str| (name.to_owned(), false);
+    assert_eq!(names(&server.open()), [missing("test")]);
+    let shop = try_open(server.with(|cluster| {
+        cluster.server.database = Some("shop".to_owned());
+    }))
+    .unwrap();
+    server.run("crm", doc! { "insert": "users", "documents": [{ "a": 1 }] });
+    assert_eq!(names(&server.open()), [created("crm")]);
+    assert_eq!(names(&shop), [created("crm"), missing("shop")]);
+    assert_eq!(collections(&shop, "shop"), []);
+    server.run(
+        "shop",
+        doc! { "insert": "orders", "documents": [{ "a": 1 }] },
+    );
+    assert_eq!(names(&shop), [created("crm"), created("shop")]);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
 fn of_mongo_are_only_the_permitted_ones() {
     let server = Mongo::start(Settings {
         has_users: true,

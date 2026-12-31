@@ -59,8 +59,7 @@ impl Shell {
         self.add_editor(draft, window, cx);
     }
 
-    /// Opens an editor with a text. An empty editor in the selected tab takes
-    /// the text.
+    /// Opens an editor with a text. See [`Self::open_draft`].
     pub fn open_sql(
         &mut self,
         connection: Option<ConnectionId>,
@@ -73,13 +72,29 @@ impl Shell {
             place: None,
             sql: sql.into(),
         };
+        self.open_draft(draft, window, cx);
+    }
+
+    /// Opens an editor with a text. An empty editor in the selected tab takes the text,
+    /// unless it runs something: the user would lose the result.
+    ///
+    /// A text without a database uses the database that the user selected in the console
+    /// of the selected tab.
+    pub fn open_draft(&mut self, mut draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         let is_console = self.needs_console(&draft, cx);
+        if let Some(tab) = self.console().map(|tab| tab.read(cx))
+            && is_console
+            && draft.place.is_none()
+            && tab.connection() == draft.connection.as_ref()
+        {
+            draft.place = tab.draft(cx).place;
+        }
         match (self.sql().cloned(), self.console().cloned()) {
             _ if draft.sql.is_empty() => self.add_editor(draft, window, cx),
-            (Some(tab), _) if !is_console && tab.read(cx).is_empty(cx) => {
+            (Some(tab), _) if !is_console && tab.read(cx).is_free(cx) => {
                 tab.update(cx, |tab, cx| tab.show(draft, window, cx));
             }
-            (_, Some(tab)) if is_console && tab.read(cx).is_empty(cx) => {
+            (_, Some(tab)) if is_console && tab.read(cx).is_free(cx) => {
                 tab.update(cx, |tab, cx| tab.show(draft, window, cx));
             }
             _ => self.add_editor(draft, window, cx),

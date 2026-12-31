@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{AppContext as _, Context, SharedString};
-use yorozu_core::{Control, DataStore, Error, Opens, Place, PlaceEntry};
+use yorozu_core::{Control, DataStore, Error, Opens, Place, PlaceEntry, PlaceKind, StoreKind};
 
 use super::{Connections, Opened, Permission, State};
 use crate::model::ConnectionId;
@@ -61,14 +61,33 @@ impl OpenStore {
 
     /// Returns the outermost place that a command uses without a selection: the database
     /// of the connection, or the first one that does not belong to the product.
-    pub fn default_place(&self) -> Option<&Place> {
+    ///
+    /// The server can omit the database of the connection from its list, for example
+    /// before the first document. The function never replaces it with another database.
+    pub fn default_place(&self) -> Option<Place> {
+        if let Some(name) = self.store.info().database {
+            let kind = match self.store.kind() {
+                StoreKind::Redis => PlaceKind::KeySpace,
+                StoreKind::MongoDb | StoreKind::Neo4j => PlaceKind::Database,
+            };
+            return Some(Place::new(kind, [name]));
+        }
         let entries = self.places(None)?.entries.as_ref()?;
-        let database = self.store.info().database;
-        entries
-            .iter()
-            .find(|entry| Some(entry.place.name()) == database.as_deref())
-            .or_else(|| entries.iter().find(|entry| !entry.is_system))
-            .map(|entry| &entry.place)
+        let entry = entries.iter().find(|entry| !entry.is_system)?;
+        Some(entry.place.clone())
+    }
+
+    /// Returns whether a command would create the database. Only MongoDB creates a
+    /// database without a command of its own.
+    pub fn is_missing(&self, place: &Place) -> bool {
+        let list = self.places(None).and_then(|list| list.entries.as_ref());
+        let entry = list.map(|entries| entries.iter().find(|entry| entry.place == *place));
+        match entry {
+            Some(Some(entry)) => entry.is_missing(),
+            Some(None) => self.store.kind() == StoreKind::MongoDb,
+            // The app does not know the databases yet.
+            None => false,
+        }
     }
 }
 
@@ -144,15 +163,14 @@ impl Connections {
         }
         // The tree shows the content of the default place at once. The other places
         // that the user opened can have changed too.
+        let first = open.default_place();
         let places: Vec<Place> = open
             .places(None)
             .and_then(|list| list.entries.as_ref())
             .into_iter()
             .flat_map(|entries| entries.iter().map(|entry| &entry.place))
             .filter(|place| place.kind.opens() == Opens::Places)
-            .filter(|place| {
-                open.default_place() == Some(*place) || open.places(Some(*place)).is_some()
-            })
+            .filter(|place| first.as_ref() == Some(*place) || open.places(Some(*place)).is_some())
             .cloned()
             .collect();
         open.lists.retain(|parent, _| match parent {

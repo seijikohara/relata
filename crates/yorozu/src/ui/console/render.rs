@@ -28,7 +28,7 @@ use crate::{
     format,
     settings::{RESULT_LIMITS, Settings},
     theme::{connection_color, protected_color},
-    ui::elements::banner,
+    ui::elements::{banner, caption},
 };
 
 const HEADER_HEIGHT: f32 = 44.;
@@ -37,6 +37,9 @@ const EDITOR_HEIGHT: f32 = 220.;
 const EDITOR_HEIGHTS: (f32, f32) = (96., 2_000.);
 /// The widest name of a database in the header.
 const PLACE_WIDTH: f32 = 200.;
+
+/// Explains a database that the server creates with its first document.
+const MISSING: &str = "not created yet";
 
 /// Returns the name of a database for the screen. A number needs a noun.
 fn place_name(place: &Place) -> SharedString {
@@ -95,28 +98,43 @@ impl ConsoleTab {
 
     /// Shows the database for the commands, and lets the user select another one.
     fn render_place(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let current = self.place_for_commands(cx)?;
-        let choices = self.places(cx);
+        let current = self.place(cx)?;
+        let is_missing = self.is_missing(&current, cx);
+        let label = |place: &Place, is_missing: bool| match (place_name(place), is_missing) {
+            (name, true) => SharedString::from(format!("{name}, {MISSING}")),
+            (name, false) => name,
+        };
+        let choices: Vec<(Place, SharedString)> = self
+            .places(cx)
+            .into_iter()
+            .map(|place| {
+                let label = label(&place, self.is_missing(&place, cx));
+                (place, label)
+            })
+            .collect();
         let this = cx.weak_entity();
         let button = Button::new("console-place")
             .outline()
             .small()
-            .accessibility_label(format!("Database: {}", place_name(&current)))
+            .accessibility_label(format!("Database: {}", label(&current, is_missing)))
             .child(
                 div()
                     .max_w(px(PLACE_WIDTH))
                     .truncate()
                     .child(place_name(&current)),
             )
+            .when(is_missing, |this| {
+                this.child(caption(MISSING, cx).flex_none())
+            })
             .dropdown_caret(true)
             .disabled(self.is_running() || choices.is_empty())
             .tooltip("The database for the commands")
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.scrollable(true);
-                choices.iter().fold(menu, |menu, place| {
+                choices.iter().fold(menu, |menu, (place, label)| {
                     let (this, choice) = (this.clone(), place.clone());
                     menu.item(
-                        PopupMenuItem::new(place_name(place))
+                        PopupMenuItem::new(label.clone())
                             .checked(current == *place)
                             .on_click(move |_, _, cx| {
                                 let _ = this.update(cx, |this, cx| {
@@ -226,11 +244,7 @@ impl ConsoleTab {
         let is_refused = self
             .store(cx)
             .is_some_and(|store| is_refused(&store, commands));
-        let mut dangers: Vec<&str> = commands
-            .iter()
-            .filter_map(|command| command.danger.as_deref())
-            .collect();
-        dangers.dedup();
+        let dangers = self.question();
         let run = |label: &'static str| {
             Button::new("run-anyway")
                 .xsmall()
@@ -247,16 +261,26 @@ impl ConsoleTab {
                 .xsmall()
                 .label("Allow changes…")
                 .on_click(dispatch(ToggleProtection));
-            (IconName::Lock, protected_color(cx), vec![text], allow)
+            (
+                IconName::Lock,
+                protected_color(cx),
+                vec![text.to_owned()],
+                allow,
+            )
         } else if dangers.is_empty() {
             let text = "The connection accepts changes now. Run the command to continue.";
             let color = cx.theme().blue;
-            (IconName::LockOpen, color, vec![text], run("Run").primary())
+            (
+                IconName::LockOpen,
+                color,
+                vec![text.to_owned()],
+                run("Run").primary(),
+            )
         } else {
             let button = run("Run anyway").danger();
             (IconName::TriangleAlert, cx.theme().red, dangers, button)
         };
-        let texts = texts.into_iter().map(|text| div().child(text.to_owned()));
+        let texts = texts.into_iter().map(|text| div().child(text));
         let content = h_flex()
             .w_full()
             .gap_3()

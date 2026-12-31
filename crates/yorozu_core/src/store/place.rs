@@ -46,7 +46,8 @@ pub enum Opens {
 pub struct PlaceEntry {
     /// The place.
     pub place: Place,
-    /// The number of documents or keys. The number can be an estimate.
+    /// The number of documents or keys. The number can be an estimate. For a database that
+    /// contains places, the number is `None`, or 0 if the server has not created it.
     pub count: Option<u64>,
     /// Whether the place belongs to the database product.
     pub is_system: bool,
@@ -92,6 +93,15 @@ impl Place {
     /// Returns the outermost name, for example the database of a collection.
     pub fn root(&self) -> &str {
         self.path.first().map_or("", String::as_str)
+    }
+}
+
+impl PlaceEntry {
+    /// Returns whether the server has not created the database yet. A MongoDB server
+    /// creates a database with its first document. The list contains such a database
+    /// because the connection uses it.
+    pub fn is_missing(&self) -> bool {
+        self.place.kind == PlaceKind::Database && self.count == Some(0)
     }
 }
 

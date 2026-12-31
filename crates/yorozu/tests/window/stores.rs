@@ -30,6 +30,13 @@ impl Desk<'_> {
         server
     }
 
+    /// Connects to a MongoDB server that has only the database of another app.
+    pub(super) fn open_new_catalog(&mut self) -> DocumentServer {
+        let server = DocumentServer::without_shop();
+        self.show_store(CATALOG, &server);
+        server
+    }
+
     /// Connects to the Neo4j server of the shop.
     pub(super) fn open_recommendations(&mut self) -> GraphServer {
         let server = GraphServer::new();
@@ -44,7 +51,7 @@ impl Desk<'_> {
         server
     }
 
-    fn show_store<T>(&mut self, id: &str, server: &Sample<T>)
+    pub(super) fn show_store<T>(&mut self, id: &str, server: &Sample<T>)
     where
         Sample<T>: Backend + 'static,
     {

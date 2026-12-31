@@ -4,7 +4,7 @@ use yorozu::ui::console::{ConsoleTab, View, open_and_run};
 use yorozu_core::{Data, Error, KeyItems, Place, PlaceKind};
 
 use super::{
-    demo::stores::{CATALOG, RECOMMENDATIONS, Request, SESSIONS},
+    demo::stores::{CATALOG, DocumentServer, RECOMMENDATIONS, Request, SESSIONS},
     *,
 };
 
@@ -51,6 +51,20 @@ impl Desk<'_> {
     /// Returns the view and the number of the documents or rows of every result.
     pub(super) fn console_results(&mut self, console: &Entity<ConsoleTab>) -> Vec<(View, usize)> {
         self.cx.update(|cx| console.read(cx).results().collect())
+    }
+
+    /// Returns the database for the commands, and whether the server has not created it.
+    pub(super) fn console_place(&mut self, console: &Entity<ConsoleTab>) -> (String, bool) {
+        self.cx.update(|cx| {
+            let console = console.read(cx);
+            let place = console.place(cx).expect("the console has a database");
+            (place.name().to_owned(), console.is_missing(&place, cx))
+        })
+    }
+
+    /// Selects a database like the menu above the editor.
+    fn select_console_place(&mut self, console: &Entity<ConsoleTab>, place: Place) {
+        self.act(|_, cx| console.update(cx, |tab, cx| tab.set_place(Some(place), cx)));
     }
 
     /// Returns the rows of the visible table.
@@ -377,4 +391,130 @@ fn the_editor_suggests_the_collections(cx: &mut TestAppContext) {
         .cx
         .update(|cx| console.read(cx).editor().read(cx).value());
     assert_eq!(text, "db.order_totals");
+}
+
+fn database(name: &str) -> Place {
+    Place::new(PlaceKind::Database, [name])
+}
+
+#[gpui_kit::test]
+fn a_command_uses_the_database_of_the_connection_before_it_exists(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_new_catalog();
+    let orders = |database: &str| Place::new(PlaceKind::Collection, [database, "orders"]);
+    let before = server.documents_of(&orders("crm")).len();
+    let console = desk.open_console(CATALOG, "db.orders.insertOne({ total: 1 })");
+    assert_eq!(desk.console_place(&console), ("shop".to_owned(), true));
+    desk.press("cmd-enter");
+    assert_eq!(server.documents_of(&orders("shop")).len(), 1);
+    assert_eq!(server.documents_of(&orders("crm")).len(), before);
+
+    // The first document created the database.
+    let connections = desk
+        .cx
+        .update(|cx| desk.shell.read(cx).connections().clone());
+    desk.act(|_, cx| connections.update(cx, |all, cx| all.refresh(CATALOG, cx)));
+    assert_eq!(desk.console_place(&console), ("shop".to_owned(), false));
+}
+
+#[gpui_kit::test]
+fn the_database_of_the_connection_needs_no_list(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = DocumentServer::new();
+    server.fail_next(Request::Places, Error::Closed);
+    desk.show_store(CATALOG, &server);
+    let console = desk.open_console(CATALOG, "db.orders.find({})");
+    assert_eq!(desk.console_place(&console), ("shop".to_owned(), false));
+}
+
+#[gpui_kit::test]
+fn a_question_names_the_selected_database(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_new_catalog();
+    let console = desk.open_console(CATALOG, "db.orders.deleteMany({})");
+    desk.select_console_place(&console, database("crm"));
+    desk.press("cmd-enter");
+    let question = desk.cx.update(|cx| console.read(cx).question());
+    assert_eq!(question.len(), 2, "{question:?}");
+    assert_eq!(question[1], "The selected database is crm.");
+}
+
+impl Desk<'_> {
+    /// Selects the newest command of the history that contains a text.
+    fn open_from_history(&mut self, text: &str) -> Entity<ConsoleTab> {
+        self.press("cmd-y");
+        self.write(text);
+        self.press("enter");
+        self.console()
+    }
+
+    fn console_text(&mut self, console: &Entity<ConsoleTab>) -> String {
+        self.cx
+            .update(|cx| console.read(cx).editor().read(cx).value().to_string())
+    }
+
+    /// Writes a history without databases, like an earlier version, and restarts.
+    fn with_old_history(cx: &mut TestAppContext) -> Desk<'_> {
+        let folder = tempfile::tempdir().unwrap();
+        let store = demo::create(folder.path()).unwrap();
+        let old = serde_json::json!([{
+            "sql": "db.orders.find({ old: 1 })", "connection": CATALOG,
+            "connection_name": "Shop catalog", "time": 0,
+            "duration": { "secs": 0, "nanos": 1 }, "rows": 1, "has_failed": false,
+        }]);
+        std::fs::write(folder.path().join("settings/history.json"), old.to_string()).unwrap();
+        Desk::with_store(store, folder, cx)
+    }
+}
+
+#[gpui_kit::test]
+fn the_history_returns_to_the_database_of_a_command(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_new_catalog();
+    let console = desk.open_console(CATALOG, "db.orders.find({ total: 7 })");
+    desk.select_console_place(&console, database("crm"));
+    desk.press("cmd-enter");
+    desk.select_console_place(&console, database("shop"));
+    desk.press("cmd-a");
+    desk.press("backspace");
+    // The empty console takes the text.
+    let opened = desk.open_from_history("total: 7");
+    assert_eq!(opened, console);
+    assert_eq!(desk.console_place(&console).0, "crm");
+}
+
+#[gpui_kit::test]
+fn an_old_history_keeps_the_selected_database(cx: &mut TestAppContext) {
+    let mut desk = Desk::with_old_history(cx);
+    desk.open_new_catalog();
+    let console = desk.open_console(CATALOG, "");
+    desk.select_console_place(&console, database("crm"));
+    let opened = desk.open_from_history("old: 1");
+    assert_eq!(desk.console_text(&opened), "db.orders.find({ old: 1 })");
+    assert_eq!(desk.console_place(&opened).0, "crm");
+}
+
+#[gpui_kit::test]
+fn the_history_does_not_stop_a_running_command(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_catalog();
+    let console = desk.open_console(CATALOG, "db.orders.find({ total: 7 })");
+    desk.press("cmd-enter");
+    desk.begin(|window, cx| window.press("cmd-enter", cx));
+    desk.begin(|window, cx| {
+        console.update(cx, |tab, cx| {
+            let editor = tab.editor().clone();
+            editor.update(cx, |editor, cx| editor.replace_all("", window, cx));
+        });
+    });
+    let id = gpui_kit::SharedString::from(CATALOG);
+    let shell = desk.shell.clone();
+    desk.begin(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_sql(Some(id), "db.products.find({})", window, cx);
+        });
+    });
+    assert_ne!(desk.console(), console);
+    desk.finish();
+    assert_eq!(desk.console_results(&console).len(), 1);
 }

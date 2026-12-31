@@ -206,6 +206,12 @@ impl SqlTab {
         self.editor.read(cx).text().len() == 0
     }
 
+    /// Returns whether the tab can take another text. The result of a running command
+    /// belongs to the previous one.
+    pub fn is_free(&self, cx: &App) -> bool {
+        self.is_empty(cx) && !self.is_running()
+    }
+
     /// Replaces the text and the connection.
     pub fn show(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.set_connection(draft.connection, cx);

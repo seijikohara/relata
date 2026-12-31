@@ -54,6 +54,8 @@ pub enum ConsoleEvent {
 #[derive(Clone, Debug)]
 struct Question {
     commands: Vec<Command>,
+    /// The database for the commands, as the question names it.
+    place: Option<Place>,
     /// The text of the editor. Another text ends the question.
     text: SharedString,
 }
@@ -161,7 +163,7 @@ impl ConsoleTab {
             suggest: Box::new(move |text, offset, cx| {
                 let tab = tab.upgrade()?;
                 let tab = tab.read(cx);
-                let place = tab.place_for_commands(cx);
+                let place = tab.place(cx);
                 let store = tab.store(cx)?;
                 Some(store.console().suggest(text, offset, place.as_ref()))
             }),
@@ -242,6 +244,12 @@ impl ConsoleTab {
     /// Returns whether the editor has no text.
     pub fn is_empty(&self, cx: &App) -> bool {
         self.editor.read(cx).text().len() == 0
+    }
+
+    /// Returns whether the tab can take another text. The result of a running command
+    /// belongs to the previous one.
+    pub fn is_free(&self, cx: &App) -> bool {
+        self.is_empty(cx) && !self.is_running()
     }
 
     /// Returns the titles of the messages about the commands.
@@ -332,7 +340,8 @@ impl ConsoleTab {
         cx.notify();
     }
 
-    fn set_place(&mut self, place: Option<Place>, cx: &mut Context<Self>) {
+    /// Selects the database for the commands.
+    pub fn set_place(&mut self, place: Option<Place>, cx: &mut Context<Self>) {
         if self.place == place || self.is_running() {
             return;
         }
@@ -357,29 +366,56 @@ impl ConsoleTab {
         Some(connections.store(self.id.as_deref()?)?.store.clone())
     }
 
-    /// Returns the databases that the user can select.
+    /// Returns the databases that the user can select, with the selected one.
     fn places(&self, cx: &App) -> Vec<Place> {
         let connections = self.connections.read(cx);
         let entries = self
             .id
             .as_deref()
             .and_then(|id| connections.store(id)?.places(None)?.entries.as_ref());
-        let places = entries
-            .into_iter()
-            .flat_map(|entries| entries.iter().map(|entry| &entry.place));
-        places
+        let Some(entries) = entries else {
+            return Vec::new();
+        };
+        let mut places: Vec<Place> = entries
+            .iter()
+            .map(|entry| &entry.place)
             .filter(|place| matches!(place.kind.opens(), Opens::Places | Opens::Keys))
             .cloned()
-            .collect()
+            .collect();
+        let selected = self.place(cx);
+        places.extend(selected.filter(|selected| !places.contains(selected)));
+        places
     }
 
     /// Returns the database for a command without a database.
-    fn place_for_commands(&self, cx: &App) -> Option<Place> {
+    pub fn place(&self, cx: &App) -> Option<Place> {
         let connections = self.connections.read(cx);
-        self.place.clone().or_else(|| {
-            let open = connections.store(self.id.as_deref()?)?;
-            open.default_place().cloned()
-        })
+        self.place
+            .clone()
+            .or_else(|| connections.store(self.id.as_deref()?)?.default_place())
+    }
+
+    /// Returns whether the server creates a database with the first document.
+    pub fn is_missing(&self, place: &Place, cx: &App) -> bool {
+        let connections = self.connections.read(cx);
+        let open = self.id.as_deref().and_then(|id| connections.store(id));
+        open.is_some_and(|open| open.is_missing(place))
+    }
+
+    /// Returns what the commands that wait for a decision can destroy.
+    pub fn question(&self) -> Vec<String> {
+        let Some(question) = &self.question else {
+            return Vec::new();
+        };
+        let commands = question.commands.iter();
+        let mut texts: Vec<String> = commands
+            .filter_map(|command| command.danger.clone())
+            .collect();
+        texts.dedup();
+        if let Some(place) = question.place.as_ref().filter(|_| !texts.is_empty()) {
+            texts.push(format!("The selected database is {}.", place.name()));
+        }
+        texts
     }
 
     fn is_running(&self) -> bool {

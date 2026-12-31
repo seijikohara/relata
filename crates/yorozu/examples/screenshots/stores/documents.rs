@@ -7,7 +7,7 @@ mod content;
 #[path = "documents/structure.rs"]
 mod structure;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use yorozu_core::{
     Backend, ChangePlan, ChangeReport, Console, Control, Data, Document, DocumentChange,
@@ -22,6 +22,8 @@ use super::{
 
 pub const DATABASE: &str = "shop";
 const SYSTEM_DATABASE: &str = "admin";
+/// The database of another app on the same server.
+const OTHER_DATABASE: &str = "crm";
 const VERSION: &str = "8.3.4";
 const EXAMPLE: &str = r#"{ status: "open", total: { $gt: 100 } }"#;
 /// The view with the sums of each month. The server calculates it for every request.
@@ -41,6 +43,22 @@ struct Collection {
 }
 
 impl Collections {
+    /// Returns the databases. As on a real server, a database without a collection does not
+    /// exist, and the list also has the database of the connection.
+    fn databases(&self) -> Vec<PlaceEntry> {
+        let stored: BTreeSet<&str> = self.stored.keys().map(|path| path[0].as_str()).collect();
+        let mut names = stored.clone();
+        names.insert(DATABASE);
+        names
+            .into_iter()
+            .map(|name| PlaceEntry {
+                place: Place::new(PlaceKind::Database, [name]),
+                count: (!stored.contains(name)).then_some(0),
+                is_system: name == SYSTEM_DATABASE,
+            })
+            .collect()
+    }
+
     fn entries(&self, database: &str) -> Vec<PlaceEntry> {
         let stored = self.stored.iter().filter(|(path, _)| path[0] == database);
         let mut entries: Vec<PlaceEntry> = stored
@@ -52,7 +70,7 @@ impl Collections {
                 is_system: path[1].starts_with("system."),
             })
             .collect();
-        if database == DATABASE {
+        if database == DATABASE && !entries.is_empty() {
             entries.push(PlaceEntry {
                 place: Place::new(PlaceKind::View, [DATABASE, TOTALS]),
                 count: None,
@@ -127,6 +145,19 @@ impl Sample<Collections> {
         Self::with(content::create())
     }
 
+    /// Creates a server that has only the database of another app. The database of the
+    /// connection does not exist yet.
+    pub fn without_shop() -> Self {
+        let mut data = content::create();
+        let stored = std::mem::take(&mut data.stored).into_iter();
+        let stored = stored.map(|([database, name], collection)| match database.as_str() {
+            DATABASE => ([OTHER_DATABASE.to_owned(), name], collection),
+            _ => ([database, name], collection),
+        });
+        data.stored = stored.collect();
+        Self::with(data)
+    }
+
     /// Changes a field like another user.
     pub fn change(&self, place: &Place, id: &Data, name: &str, value: Data) {
         let mut data = self.data();
@@ -167,13 +198,7 @@ impl Backend for Sample<Collections> {
         self.request(Request::Places, control, |data| {
             Ok(match parent {
                 Some(parent) => data.entries(parent.name()),
-                None => [SYSTEM_DATABASE, DATABASE]
-                    .map(|name| PlaceEntry {
-                        place: Place::new(PlaceKind::Database, [name]),
-                        count: None,
-                        is_system: name == SYSTEM_DATABASE,
-                    })
-                    .to_vec(),
+                None => data.databases(),
             })
         })
     }

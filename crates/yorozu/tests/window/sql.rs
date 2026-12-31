@@ -158,3 +158,24 @@ fn the_keys_stop_a_statement_in_the_editor(cx: &mut TestAppContext) {
     let (messages, rows) = desk.answers(&sql);
     assert_eq!(rows, [0; 0], "{messages:?}");
 }
+
+#[gpui_kit::test]
+fn a_running_statement_keeps_its_tab(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql("staging", "SELECT 7");
+    desk.begin(|window, cx| window.press("cmd-enter", cx));
+    desk.begin(|window, cx| {
+        let editor = sql.read(cx).editor().clone();
+        editor.update(cx, |editor, cx| editor.replace_all("", window, cx));
+    });
+    let shell = desk.shell.clone();
+    desk.begin(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_sql(Some("staging".into()), "SELECT 8", window, cx);
+        });
+    });
+    let opened = desk.cx.update(|cx| desk.shell.read(cx).sql().cloned());
+    assert_ne!(opened, Some(sql.clone()));
+    desk.finish();
+    assert_eq!(desk.answers(&sql).1, [1]);
+}

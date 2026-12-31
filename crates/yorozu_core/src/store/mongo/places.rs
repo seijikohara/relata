@@ -16,6 +16,8 @@ use crate::{
 
 /// The databases of the server itself.
 const SYSTEM_DATABASES: [&str; 3] = [ADMIN, "config", "local"];
+/// The database that `mongosh` uses if neither the user nor the server names one.
+const FALLBACK_DATABASE: &str = "test";
 /// The start of the names of the collections that belong to the server.
 const SYSTEM_PREFIX: &str = "system.";
 /// The number of collections that one request counts. A pipeline can have 1,000 stages.
@@ -58,25 +60,49 @@ async fn databases(
     let answer = channel
         .run(ADMIN, doc! { "listDatabases": 1, "nameOnly": true })
         .await;
-    let names: Vec<String> = match (answer, first) {
-        (Ok(answer), _) => {
+    match (answer, first) {
+        (Ok(answer), first) => {
             let databases = answer.get_array("databases").map(Vec::as_slice);
             let databases = databases.unwrap_or_default().iter();
             let names =
                 databases.filter_map(|database| database.as_document()?.get_str("name").ok());
-            names.map(str::to_owned).collect()
+            Ok(entries(names, first.as_deref()))
         }
-        (Err(failure), Some(first)) if failure.code == failure::UNAUTHORIZED => vec![first],
-        (Err(failure), _) => return Err(failure),
+        // The server does not tell whether the database exists.
+        (Err(failure), Some(first)) if failure.code == failure::UNAUTHORIZED => {
+            Ok(vec![database(&first)])
+        }
+        (Err(failure), _) => Err(failure),
+    }
+}
+
+/// Creates the list of the databases. `first` is the database in the settings of the
+/// connection. The server creates a database with its first document, so its answer can
+/// omit the database that the user wants to fill.
+fn entries<'a>(names: impl Iterator<Item = &'a str>, first: Option<&str>) -> Vec<PlaceEntry> {
+    let mut entries: Vec<PlaceEntry> = names.map(database).collect();
+    let is_known = |name: &str| entries.iter().any(|entry| entry.place.name() == name);
+    let missing = match first {
+        Some(first) => Some(first).filter(|first| !is_known(first)),
+        None => entries
+            .iter()
+            .all(|entry| entry.is_system)
+            .then_some(FALLBACK_DATABASE),
     };
-    Ok(names
-        .into_iter()
-        .map(|name| PlaceEntry {
-            is_system: SYSTEM_DATABASES.contains(&name.as_str()),
-            place: Place::new(PlaceKind::Database, [name]),
-            count: None,
-        })
-        .collect())
+    entries.extend(missing.map(|name| PlaceEntry {
+        count: Some(0),
+        ..database(name)
+    }));
+    entries.sort_by(|a, b| a.place.path.cmp(&b.place.path));
+    entries
+}
+
+fn database(name: &str) -> PlaceEntry {
+    PlaceEntry {
+        is_system: SYSTEM_DATABASES.contains(&name),
+        place: Place::new(PlaceKind::Database, [name]),
+        count: None,
+    }
 }
 
 async fn collections(mut channel: Channel, database: String) -> Result<Vec<PlaceEntry>, Failure> {
@@ -168,4 +194,56 @@ fn count_command(first: &str, rest: &[String]) -> Document {
         doc! { "$unionWith": { "coll": name.as_str(), "pipeline": pipeline } }
     }));
     doc! { "aggregate": first, "pipeline": stages, "cursor": {}, "maxTimeMS": COUNT_TIME }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Returns the names of the databases, and whether the server has not created them.
+    fn listed(names: &[&str], first: Option<&str>) -> Vec<(String, bool)> {
+        let entries = entries(names.iter().copied(), first).into_iter();
+        entries
+            .map(|entry| (entry.place.name().to_owned(), entry.is_missing()))
+            .collect()
+    }
+
+    fn expected<const N: usize>(entries: [(&str, bool); N]) -> Vec<(String, bool)> {
+        entries
+            .map(|(name, is_missing)| (name.to_owned(), is_missing))
+            .to_vec()
+    }
+
+    #[test]
+    fn the_list_contains_the_database_of_the_connection() {
+        assert_eq!(
+            listed(&["admin", "crm"], Some("shop")),
+            expected([("admin", false), ("crm", false), ("shop", true)])
+        );
+        assert_eq!(
+            listed(&["crm", "shop"], Some("shop")),
+            expected([("crm", false), ("shop", false)])
+        );
+        assert_eq!(
+            listed(&["admin", "local"], Some("admin")),
+            expected([("admin", false), ("local", false)])
+        );
+    }
+
+    #[test]
+    fn a_new_server_offers_the_database_of_the_shell() {
+        assert_eq!(
+            listed(&["admin", "config", "local"], None),
+            expected([
+                ("admin", false),
+                ("config", false),
+                ("local", false),
+                ("test", true)
+            ])
+        );
+        assert_eq!(
+            listed(&["admin", "crm"], None),
+            expected([("admin", false), ("crm", false)])
+        );
+    }
 }

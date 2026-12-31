@@ -84,11 +84,16 @@ impl ConsoleTab {
         };
         let text = self.editor.read(cx).value();
         let commands = store.console().plan(&text, selection);
+        let place = self.place(cx);
         self.question = None;
         if needs_decision(&store, &commands) {
-            self.question = Some(Question { commands, text });
+            self.question = Some(Question {
+                commands,
+                place,
+                text,
+            });
         } else if !commands.is_empty() {
-            self.execute(store, commands, window, cx);
+            self.execute(store, commands, place, window, cx);
         }
         cx.notify();
     }
@@ -101,7 +106,7 @@ impl ConsoleTab {
         // The permission can end while the question is open.
         let is_allowed = |question: &mut Question| !is_refused(&store, &question.commands);
         if let Some(question) = self.question.take_if(is_allowed) {
-            self.execute(store, question.commands, window, cx);
+            self.execute(store, question.commands, question.place, window, cx);
         }
         self.focus_handle(cx).focus(window, cx);
     }
@@ -128,13 +133,14 @@ impl ConsoleTab {
         &mut self,
         store: Arc<DataStore>,
         commands: Vec<Command>,
+        place: Option<Place>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.clear(cx);
         let destination = Destination {
             store,
-            place: self.place_for_commands(cx),
+            place,
             limit: Settings::get(cx).result_limit(),
             control: Control::default(),
         };
@@ -203,6 +209,7 @@ impl ConsoleTab {
                 duration: elapsed,
                 rows,
                 has_failed: result.is_err(),
+                place: destination.place.clone(),
             };
             self.history.update(cx, |history, _| history.add(run));
         }
@@ -265,7 +272,7 @@ impl ConsoleTab {
         let control = Control::default();
         let source = Source {
             store,
-            place: self.place_for_commands(cx),
+            place: self.place(cx),
         };
         let reading = cx.background_spawn({
             let (command, control, source) = (command.clone(), control.clone(), source.clone());
