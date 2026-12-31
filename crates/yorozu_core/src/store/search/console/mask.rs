@@ -11,25 +11,25 @@ use super::{
 /// that a request from the history sets the placeholder as the password.
 const MASK: &str = "<hidden>";
 /// The names of the fields with a secret.
-const SECRETS: [&str; 8] = [
-    "access_key",
-    "api_key",
-    "hash",
-    "password",
-    "password_hash",
-    "secret",
-    "secret_key",
-    "token",
-];
-/// The ends of more names, such as `new_password` and `refresh_token`.
-const SECRET_ENDS: [&str; 6] = [
-    "_access_key",
-    "_api_key",
+const SECRETS: [&str; 5] = ["hash", "password", "password_hash", "secret", "token"];
+/// The ends of more names, such as `new_password`, `openAI_key`, and `X-Api-Key`. A normal
+/// field such as `primary_key` also matches, because a visible secret is worse.
+const SECRET_ENDS: [&str; 11] = [
+    "-key",
+    "_key",
     "_password",
     "_secret",
-    "_secret_key",
     "_token",
+    "accesskey",
+    "apikey",
+    "authorization",
+    "passphrase",
+    "privatekey",
+    "secretkey",
 ];
+/// The names of the objects that contain only secrets, for example in a connector for a
+/// model. Their fields can have any name.
+const SECRET_GROUPS: [&str; 2] = ["credential", "credentials"];
 
 /// The largest number of comments and long texts inside of each other. The function reads a
 /// text once for each level.
@@ -54,10 +54,28 @@ pub(super) fn mask_secrets(text: &str) -> String {
 }
 
 fn is_secret(name: &str) -> bool {
-    // A setting can have the names of its groups before its own name.
-    let name = name.rsplit('.').next().unwrap_or_default();
     let name = name.to_ascii_lowercase();
-    SECRETS.contains(&name.as_str()) || SECRET_ENDS.iter().any(|end| name.ends_with(end))
+    // A setting can have the names of its groups before its own name.
+    let last = name.rsplit('.').next().unwrap_or_default();
+    SECRETS.contains(&last)
+        || SECRET_ENDS.iter().any(|end| last.ends_with(end))
+        || name.split('.').any(|part| SECRET_GROUPS.contains(&part))
+}
+
+fn is_group(name: &str) -> bool {
+    let last = name.rsplit('.').next().unwrap_or_default();
+    SECRET_GROUPS
+        .iter()
+        .any(|group| last.eq_ignore_ascii_case(group))
+}
+
+/// A part of a text with its own quotation marks.
+struct Part {
+    range: Range<usize>,
+    /// The number of the parts around it.
+    level: usize,
+    /// Whether an object from [`SECRET_GROUPS`] contains the part.
+    is_in_group: bool,
 }
 
 /// Finds the values of the fields with a secret, also in comments and in long texts.
@@ -65,8 +83,17 @@ fn secrets_of_values(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     // A comment and a long text are parts of their own, because their quotation marks do not
     // belong to the text around them.
-    let mut open = vec![(0..text.len(), 0)];
-    while let Some((outer, level)) = open.pop() {
+    let mut open = vec![Part {
+        range: 0..text.len(),
+        level: 0,
+        is_in_group: false,
+    }];
+    while let Some(Part {
+        range: outer,
+        level,
+        is_in_group,
+    }) = open.pop()
+    {
         let part = &text[outer.clone()];
         if level > MAX_LEVELS {
             // A part without a colon has no field.
@@ -76,6 +103,10 @@ fn secrets_of_values(text: &str) -> Vec<Range<usize>> {
         let mut position = 0;
         let mut before: Option<Token> = None;
         let mut is_value = false;
+        // The number of the open objects, and the number outside of the current group.
+        let mut depth = 0_usize;
+        let mut group: Option<usize> = None;
+        let mut starts_group = false;
         while let Some(token) = token_after(part, position) {
             position = token.range.end;
             if is_value
@@ -89,11 +120,26 @@ fn secrets_of_values(text: &str) -> Vec<Range<usize>> {
             }
             if let Some(content) = content(part, &token) {
                 let content = outer.start + content.start..outer.start + content.end;
-                open.push((content, level + 1));
+                open.push(Part {
+                    range: content,
+                    level: level + 1,
+                    is_in_group: is_in_group || group.is_some(),
+                });
             }
             if token.kind != Kind::Comment {
+                if token.is_sign('{') {
+                    group = group.or(starts_group.then_some(depth));
+                    depth += 1;
+                } else if token.is_sign('}') {
+                    depth = depth.saturating_sub(1);
+                    group = group.filter(|outside| *outside < depth);
+                }
                 let name = before.filter(|_| token.is_sign(':'));
-                is_value = name.is_some_and(|name| is_secret(&name_before(part, &name)));
+                let name = name.map(|name| name_before(part, &name));
+                is_value = name
+                    .as_ref()
+                    .is_some_and(|name| is_in_group || group.is_some() || is_secret(name));
+                starts_group = name.is_some_and(|name| is_group(&name));
                 before = Some(token);
             }
         }
@@ -242,6 +288,36 @@ mod tests {
                 "{\"a\": \"\"\"{\"password\": \"b\"}\"\"\"}",
                 "{\"a\": \"\"\"{\"password\": <hidden>}\"\"\"}",
             ),
+            (
+                "{\"Authorization\": \"Bearer a\", \"X-Api-Key\": \"b\", \"proxy-authorization\": \"c\"}",
+                "{\"Authorization\": <hidden>, \"X-Api-Key\": <hidden>, \"proxy-authorization\": <hidden>}",
+            ),
+            (
+                "{\"openAI_key\": \"a\", \"apiKey\": \"b\", \"awsAccessKey\": \"c\", \"SECRETKEY\": \"d\"}",
+                "{\"openAI_key\": <hidden>, \"apiKey\": <hidden>, \"awsAccessKey\": <hidden>, \"SECRETKEY\": <hidden>}",
+            ),
+            (
+                "{\"privateKey\": \"a\", \"passphrase\": \"b\", \"ssl.key_passphrase\": \"c\"}",
+                "{\"privateKey\": <hidden>, \"passphrase\": <hidden>, \"ssl.key_passphrase\": <hidden>}",
+            ),
+            // Every value of a credential is a secret, whatever its name is.
+            (
+                "{\"credential\": {\"user\": \"a\", \"more\": {\"n\": 1, \"b\": [\"c\", {\"d\": 2}]}}, \"e\": \"f\"}",
+                "{\"credential\": {\"user\": <hidden>, \"more\": {\"n\": <hidden>, \"b\": <hidden>}}, \"e\": \"f\"}",
+            ),
+            (
+                "{\"Credentials\": [\"a\", {\"b\": 1}], \"c\": 2}",
+                "{\"Credentials\": <hidden>, \"c\": 2}",
+            ),
+            (
+                "{\"credential\": /* x */ {/* \"a\": \"b\" */ \"c\": \"\"\"d\"\"\"}, \"credential.f\": 1, \"g\": 2}",
+                "{\"credential\": /* x */ {/* \"a\": <hidden> */ \"c\": <hidden>}, \"credential.f\": <hidden>, \"g\": 2}",
+            ),
+            ("{\"credential\": \"a\"}", "{\"credential\": <hidden>}"),
+            (
+                "{credential: {a: 'b', c: d",
+                "{credential: {a: <hidden>, c: <hidden>",
+            ),
             // The user did not finish the text, or it is not JSON.
             ("{\"password\": \"a\n}", "{\"password\": <hidden>\n}"),
             ("{\"password\": \"\"\"a\nb", "{\"password\": <hidden>"),
@@ -286,6 +362,7 @@ mod tests {
             "{\"properties\": {\"password\": {\"type\": \"keyword\"}}}",
             "{\"tokenizer\": \"standard\", \"a\": \"password\", \"passwords\": \"b\"}",
             "GET /password/_search?q=password",
+            "{\"key\": \"a\", \"keyword\": \"b\", \"monkey\": \"c\", \"credentialed\": {\"a\": 1}}",
             "{\"password\":",
             "{\"password\": }",
             "GET /a?password=",
