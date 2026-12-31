@@ -4,16 +4,18 @@ use std::{borrow::Cow, collections::HashSet};
 
 use yorozu_core::{
     ChangeKind, ChangePlan, ChangeReport, Control, Data, DataStore, Document, DocumentChange,
-    DocumentQuery, Documents, Error, Permit, Place, PlaceKind,
+    DocumentQuery, Documents, Error, Fields, Permit, Place, PlaceKind,
 };
 
 use super::{Current, CurrentValue, Description, FieldChange, Subject, compare::differences};
-use crate::ui::data_tree::preview::{labels, preview};
+use crate::ui::data_tree::preview::{labels, preview, shorten};
 
 /// The field with the identifier of a document in MongoDB and in a search engine.
 const ID: &str = "_id";
 /// The field with the index of a document in a search engine.
 const INDEX: &str = "_index";
+/// The field with the value that selects the shard of a document in a search engine.
+const ROUTING: &str = "_routing";
 
 /// Describes and applies the changes of the documents of a place.
 #[derive(Clone, Debug)]
@@ -24,13 +26,39 @@ fn documents(store: &DataStore) -> Result<&dyn Documents, Error> {
     store.documents().ok_or_else(missing)
 }
 
-/// Returns the text that identifies a document. The text of a node starts with its labels
-/// and its properties, because its identifier says nothing to the user.
-fn title(document: &Document) -> String {
-    match &document.value {
-        Data::Node(_) | Data::Relationship(_) => preview(&document.value),
-        _ => preview(&document.id),
-    }
+/// Writes the identifier of a document in a search engine. Another document can have the same
+/// `_id` with another routing. The routing is thus a separate text, which a long `_id` does not
+/// cut.
+fn search_title(id: &Data) -> String {
+    let Some(routing) = id.get(ROUTING).and_then(Data::as_text) else {
+        return preview(id);
+    };
+    let parts = id.fields().into_iter().flatten();
+    let parts: Fields = parts.filter(|(name, _)| name != ROUTING).cloned().collect();
+    let id = match parts.as_slice() {
+        [(name, id)] if name == ID => preview(id),
+        _ => preview(&Data::Object(parts)),
+    };
+    format!("{id} (routing {})", shorten(routing))
+}
+
+/// Writes the condition for one document of a search engine. Several indexes, and several
+/// shards of an index, can contain the same `_id`.
+fn search_condition(id: &Data) -> String {
+    let term = |name: &str, value: &Data| {
+        let value = value.to_text();
+        format!(r#"{{"term": {{"{name}": {value}}}}}"#)
+    };
+    let name = id.get(ID).unwrap_or(id).to_text();
+    let mut filters = vec![format!(r#"{{"ids": {{"values": [{name}]}}}}"#)];
+    filters.extend(id.get(INDEX).map(|index| term(INDEX, index)));
+    filters.push(match id.get(ROUTING) {
+        Some(routing) => term(ROUTING, routing),
+        None => {
+            format!(r#"{{"bool": {{"must_not": [{{"exists": {{"field": "{ROUTING}"}}}}]}}}}"#)
+        }
+    });
+    format!(r#"{{"bool": {{"filter": [{}]}}}}"#, filters.join(", "))
 }
 
 /// Returns the content that the server stores. Neo4j has no `null`, so a property with the
@@ -109,7 +137,7 @@ impl Subject for DocumentChanges {
             }
             DocumentChange::Replace { before, after } => Description {
                 kind: ChangeKind::Update,
-                title: title(before),
+                title: self.title(before),
                 fields: differences(&before.value, &stored_form(after)),
             },
             DocumentChange::Delete(document) => {
@@ -118,7 +146,7 @@ impl Subject for DocumentChanges {
                 let fields = fields.filter(|(name, _)| name != ID);
                 Description {
                     kind: ChangeKind::Delete,
-                    title: title(document),
+                    title: self.title(document),
                     fields: fields
                         .map(|(name, text)| FieldChange::removed(name, text))
                         .collect(),
@@ -183,20 +211,27 @@ impl Subject for DocumentChanges {
 }
 
 impl DocumentChanges {
+    fn is_search(&self) -> bool {
+        matches!(
+            self.0.kind,
+            PlaceKind::Index | PlaceKind::Alias | PlaceKind::DataStream
+        )
+    }
+
+    /// Returns the text that identifies a document. The text of a node starts with its labels
+    /// and its properties, because its identifier says nothing to the user.
+    fn title(&self, document: &Document) -> String {
+        match &document.value {
+            Data::Node(_) | Data::Relationship(_) => preview(&document.value),
+            _ if self.is_search() => search_title(&document.id),
+            _ => preview(&document.id),
+        }
+    }
+
     /// Writes the condition for the document with an identifier.
     fn condition(&self, id: &Data) -> String {
-        let by_id = |id: &Data| format!(r#"{{"ids": {{"values": [{}]}}}}"#, id.to_text());
-        if self.0.kind == PlaceKind::Index {
-            return by_id(id);
-        }
-        // Several indexes can contain the same identifier.
-        if let (PlaceKind::Alias | PlaceKind::DataStream, Some(name), Some(index)) =
-            (self.0.kind, id.get(ID), id.get(INDEX))
-        {
-            let (name, index) = (by_id(name), index.to_text());
-            return format!(
-                r#"{{"bool": {{"filter": [{name}, {{"term": {{"{INDEX}": {index}}}}}]}}}}"#
-            );
+        if self.is_search() {
+            return search_condition(id);
         }
         let id = id.to_text();
         match self.0.kind {

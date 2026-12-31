@@ -140,8 +140,10 @@ impl Cluster {
         ])))
     }
 
-    pub(super) fn find(&self, name: &str, id: &str) -> Result<Answer, Answer> {
-        let hit = self.hits(name)?.into_iter().find(|hit| hit.id == id);
+    pub(super) fn find(&self, name: &str, id: &str, address: &Address) -> Result<Answer, Answer> {
+        let routing = address.parameter("routing");
+        let mut hits = self.hits(name)?.into_iter();
+        let hit = hits.find(|hit| hit.id == id && hit.routing.as_deref() == routing);
         let Some(mut hit) = hit.map(|hit| hit.to_data()) else {
             let body = object([
                 ("_index", Data::text(name)),
@@ -192,7 +194,7 @@ impl Cluster {
             content,
         };
         let mut documents = index.documents.iter_mut();
-        match documents.find(|stored| stored.id == id) {
+        match documents.find(|stored| stored.is_at(id, address)) {
             Some(stored) => *stored = document,
             None => index.documents.push(document),
         }
@@ -205,7 +207,7 @@ impl Cluster {
             return Ok(());
         };
         let mut documents = self.indexes[index].documents.iter();
-        let current = documents.find(|document| document.id == id);
+        let current = documents.find(|document| document.is_at(id, address));
         let current = match current {
             Some(document) if document.number.to_string() == expected => return Ok(()),
             Some(document) => format!(
@@ -227,7 +229,7 @@ impl Cluster {
     ) -> Result<Answer, Answer> {
         let index = self.write_index(name)?;
         let mut documents = self.indexes[&index].documents.iter();
-        if documents.any(|document| document.id == id) {
+        if documents.any(|document| document.is_at(id, address)) {
             let reason = "document already exists (current version [1])";
             return Err(conflict(id, reason));
         }
@@ -247,7 +249,7 @@ impl Cluster {
         self.check_number(&index, id, address)?;
         self.check_types(&index, id, &content)?;
         let mut documents = self.indexes[&index].documents.iter();
-        let is_known = documents.any(|document| document.id == id);
+        let is_known = documents.any(|document| document.is_at(id, address));
         let number = self.store(&index, id, content, address);
         Ok(match is_known {
             true => changed(200, &index, id, "updated", number),
@@ -268,7 +270,9 @@ impl Cluster {
         };
         let number = index.next;
         index.next += 1;
-        index.documents.retain(|document| document.id != id);
+        index
+            .documents
+            .retain(|document| !document.is_at(id, address));
         Ok(changed(200, &name, id, "deleted", number))
     }
 
@@ -282,7 +286,9 @@ impl Cluster {
         for hit in &found {
             if let Some(index) = self.indexes.get_mut(&hit.index) {
                 index.next += 1;
-                index.documents.retain(|document| document.id != hit.id);
+                index
+                    .documents
+                    .retain(|document| document.id != hit.id || document.routing != hit.routing);
             }
         }
         let count = number(found.len());

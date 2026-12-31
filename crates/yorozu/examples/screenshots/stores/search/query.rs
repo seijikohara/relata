@@ -18,6 +18,8 @@ const NAMES: [&str; 9] = [
     "range",
     "term",
 ];
+/// The fields that identify a document.
+const ADDRESS: [&str; 3] = ["_index", "_id", "_routing"];
 /// Another form of a field with words, which can have an order.
 const OTHER_FORM: &str = ".raw";
 
@@ -53,6 +55,7 @@ impl Hit {
         match name {
             "_index" => return vec![Data::text(&self.index)],
             "_id" => return vec![Data::text(&self.id)],
+            "_routing" => return self.routing.iter().map(Data::text).collect(),
             _ => {}
         }
         let mut values = Vec::new();
@@ -151,9 +154,14 @@ pub fn accepts(query: &Data, hit: &Hit) -> Result<bool, Answer> {
         ("term" | "match" | "match_phrase", Some((name, rule))) => {
             let expected = rule.get("value").or(rule.get("query")).unwrap_or(rule);
             let expected = plain(expected);
-            hit.values(name)
-                .iter()
-                .any(|value| has_text(value, &expected))
+            let values = hit.values(name);
+            let mut values = values.iter();
+            // The server does not separate the words of an address.
+            if ADDRESS.contains(&name.as_str()) {
+                values.any(|value| plain(value) == expected)
+            } else {
+                values.any(|value| has_text(value, &expected))
+            }
         }
         _ => true,
     })

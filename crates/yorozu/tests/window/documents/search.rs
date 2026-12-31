@@ -1,5 +1,7 @@
 //! The documents of an index, of an alias, and of a data stream.
 
+mod routing;
+
 use yorozu_core::Direction;
 
 use super::{
@@ -269,12 +271,13 @@ fn the_fields_with_the_address_do_not_change(cx: &mut TestAppContext) {
 fn a_document_gets_no_new_routing(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let server = desk.open_index(PRODUCTS);
-    let path = format!("/{PRODUCTS}/_doc/{}?routing=mina", desk.text_of(0, "_id"));
-    assert_eq!(server.send("PUT", &path, r#"{"name": "Lamp"}"#).0, 200);
+    let path = format!("/{PRODUCTS}/_doc/lamp?routing=mina");
+    assert_eq!(server.send("PUT", &path, r#"{"name": "Lamp"}"#).0, 201);
     desk.press("cmd-r");
-    assert_eq!(desk.text_of(0, "_routing"), "mina");
-    // The second document has no value in the column.
-    for row in [0, 1] {
+    let last = desk.document_count() - 1;
+    assert_eq!(desk.text_of(last, "_routing"), "mina");
+    // The first document has no value in the column.
+    for row in [last, 0] {
         desk.select_document(row, "_routing");
         desk.press("enter");
         assert_eq!(desk.of_grid(Grid::field_text), None, "{row}");

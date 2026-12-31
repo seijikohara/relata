@@ -52,6 +52,15 @@ struct Stored {
     content: Data,
 }
 
+impl Stored {
+    /// Returns whether a request concerns the document. The real server has an identifier only
+    /// once in each shard, and the routing selects the shard. The sample gives each routing a
+    /// shard of its own.
+    fn is_at(&self, id: &str, address: &Address) -> bool {
+        self.id == id && self.routing.as_deref() == address.parameter("routing")
+    }
+}
+
 /// A path without the parameters, and the parameters.
 struct Address {
     parts: Vec<String>,
@@ -152,7 +161,7 @@ impl Cluster {
                 .map(|_| Answer::ok(object([("_shards", super::answers::shards())]))),
             ("POST", [name, "_delete_by_query"]) => self.delete_found(name, &content, body),
             ("GET", [name, "_mapping"]) => self.describe(name, true),
-            ("GET", [name, "_doc", id]) => self.find(name, id),
+            ("GET", [name, "_doc", id]) => self.find(name, id, &address),
             ("PUT", [name, "_create", id]) => self.create(name, id, content, &address),
             ("PUT", [name, "_doc", id]) => self.replace(name, id, content, &address),
             ("DELETE", [name, "_doc", id]) => self.delete(name, id, &address),

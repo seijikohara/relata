@@ -1,6 +1,7 @@
 //! The requests for Elasticsearch, and the ends of requests that a real server does not
 //! produce on demand. The answers follow the documentation of Elasticsearch.
 
+mod changes;
 mod console;
 
 use std::{

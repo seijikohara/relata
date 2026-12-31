@@ -1,7 +1,8 @@
 //! Changes documents.
 
 use yorozu_core::{
-    ChangeReport, Control, Data, DataStore, Document, DocumentChange, Error, Place, PlaceKind,
+    ChangeReport, Control, Data, DataStore, Document, DocumentChange, DocumentQuery, Error, Place,
+    PlaceKind,
 };
 
 use super::{TestServer, all, find, index, read};
@@ -92,6 +93,75 @@ fn each_change_has_a_reversal() {
     };
     let report = apply(&store, &place, &[same]).unwrap();
     assert_eq!((report.applied, report.undo.len()), (1, 0));
+}
+
+/// Adds a document with an identifier that the index already contains. Returns the routing,
+/// which selects another shard.
+fn add_twin(server: &TestServer, index: &str, id: &str, content: &str) -> String {
+    let mut routings = (0..100).map(|n| format!("r{n}"));
+    let is_added = |routing: &String| {
+        let path = format!("/{index}/_create/{id}?refresh=true&routing={routing}");
+        match server.try_send("PUT", &path, content) {
+            (201, _) => true,
+            // The routing selects the shard of the first document.
+            (409, _) => false,
+            answer => panic!("{answer:?}"),
+        }
+    };
+    routings.find(is_added).unwrap()
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_change_concerns_only_the_document_with_the_routing() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let body = r#"{"settings": {"number_of_shards": 5}, "aliases": {"twin-alias": {}}}"#;
+    server.send("PUT", "/twins", body);
+    server.fill("twins", [("1".to_owned(), r#"{"n": 1}"#.to_owned())]);
+    let routing = add_twin(&server, "twins", "1", r#"{"n": 2}"#);
+    let plain = "{bool: {must_not: [{exists: {field: '_routing'}}]}}".to_owned();
+    let routed = format!("{{term: {{_routing: '{routing}'}}}}");
+    for place in [index("twins"), Place::new(PlaceKind::Alias, ["twin-alias"])] {
+        // The conditions are the ones of the window for a conflict.
+        let read_one = |filter: &String| {
+            let filter = format!("{{bool: {{filter: [{{ids: {{values: ['1']}}}}, {filter}]}}}}");
+            let mut found = read(&store, &place, &DocumentQuery { filter, ..all() });
+            assert_eq!(found.len(), 1, "{found:?}");
+            found.remove(0)
+        };
+        let start = contents(&store, &place);
+        assert_eq!(start.len(), 2);
+        for (own, other) in [(&plain, &routed), (&routed, &plain)] {
+            let rest = read_one(other).value.to_text();
+            for is_deletion in [true, false] {
+                let present = read_one(own);
+                assert_ne!(present.id, read_one(other).id);
+                let change = match is_deletion {
+                    true => DocumentChange::Delete(present),
+                    false => set(&present, 7),
+                };
+                let report = apply(&store, &place, &[change]).unwrap();
+                assert_eq!((report.applied, &report.failure), (1, &None));
+                assert_eq!(read_one(other).value.to_text(), rest);
+                let count = if is_deletion { 1 } else { 2 };
+                assert_eq!(contents(&store, &place).len(), count);
+                let undone = apply(&store, &place, &report.undo).unwrap();
+                assert_eq!((undone.applied, &undone.failure), (1, &None));
+                assert_eq!(contents(&store, &place), start);
+            }
+            // The version of the other document is no protection for a missing document.
+            let present = read_one(own);
+            let deletion = DocumentChange::Delete(present.clone());
+            let report = apply(&store, &place, &[deletion]).unwrap();
+            for change in [set(&present, 5), DocumentChange::Delete(present)] {
+                let error = apply(&store, &place, &[change]).unwrap_err();
+                assert!(matches!(error, Error::Conflict(_)), "{error:?}");
+            }
+            assert_eq!(read_one(other).value.to_text(), rest);
+            apply(&store, &place, &report.undo).unwrap();
+        }
+    }
 }
 
 #[test]

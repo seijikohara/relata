@@ -24,7 +24,10 @@ const HIT: &str = r#"{"_index": "orders", "_id": "a/1", "_score": null, "_seq_no
 #[test]
 fn a_document_starts_with_its_identifiers() {
     let document = saved(&index(), HIT);
-    assert_eq!(document.id, Data::text("a/1"));
+    assert_eq!(
+        document.id.to_text(),
+        r#"{"_id": "a/1", "_routing": "mina k"}"#
+    );
     assert_eq!(document.version.as_deref(), Some("12/1"));
     assert_eq!(
         document.value.to_text(),
@@ -34,7 +37,7 @@ fn a_document_starts_with_its_identifiers() {
     let document = saved(&alias, HIT);
     assert_eq!(
         document.id.to_text(),
-        r#"{"_index": "orders", "_id": "a/1"}"#
+        r#"{"_index": "orders", "_id": "a/1", "_routing": "mina k"}"#
     );
     let start = r#"{"_index": "orders", "_id": "a/1", "_routing": "mina k", "n""#;
     assert!(document.value.to_text().starts_with(start));
@@ -46,6 +49,33 @@ fn a_document_starts_with_its_identifiers() {
     );
     let hit = r#"{"_index": "orders", "_id": "1"}"#;
     assert_eq!(saved(&index(), hit).value.to_text(), r#"{"_id": "1"}"#);
+}
+
+#[test]
+fn a_document_without_a_routing_keeps_its_short_identifier() {
+    let hit = r#"{"_index": "orders", "_id": "a/1", "_seq_no": 1, "_primary_term": 1,
+        "_source": {}}"#;
+    assert_eq!(saved(&index(), hit).id, Data::text("a/1"));
+    let alias = Place::new(PlaceKind::Alias, ["shop"]);
+    assert_eq!(
+        saved(&alias, hit).id.to_text(),
+        r#"{"_index": "orders", "_id": "a/1"}"#
+    );
+}
+
+#[test]
+fn the_identifier_decides_about_the_routing() {
+    let alias = Place::new(PlaceKind::Alias, ["shop"]);
+    let hit = r#"{"_index": "orders", "_id": "a/1", "_seq_no": 1, "_primary_term": 1,
+        "_source": {}}"#;
+    for place in [index(), alias] {
+        // Without the routing, the server would delete the document of another shard.
+        for (hit, end) in [(HIT, "&routing=mina%20k"), (hit, "&if_primary_term=1")] {
+            let delete = DocumentChange::Delete(saved(&place, hit));
+            let requests = write_changes(&place, &[delete]).unwrap();
+            assert!(requests[0].ends_with(end), "{requests:?}");
+        }
+    }
 }
 
 #[test]

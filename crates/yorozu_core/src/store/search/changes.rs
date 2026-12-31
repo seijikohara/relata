@@ -104,8 +104,8 @@ impl Address {
         Ok((address, Data::Object(content.cloned().collect())))
     }
 
-    /// Adds the values to the start of a content.
-    fn join(&self, place: &Place, content: Data) -> Data {
+    /// Returns the values as fields. An index does not need its own name.
+    fn fields(&self, place: &Place) -> Fields {
         let index = self.index.as_ref().filter(|_| has_index(place));
         let values = [
             (INDEX, index),
@@ -113,9 +113,14 @@ impl Address {
             (ROUTING, self.routing.as_ref()),
         ];
         let values = values.into_iter();
-        let mut fields: Fields = values
+        values
             .filter_map(|(name, value)| Some((name.to_owned(), Data::text(value?))))
-            .collect();
+            .collect()
+    }
+
+    /// Adds the values to the start of a content.
+    fn join(&self, place: &Place, content: Data) -> Data {
+        let mut fields = self.fields(place);
         if let Data::Object(content) = content {
             fields.extend(content);
         }
@@ -123,34 +128,47 @@ impl Address {
     }
 
     /// Returns the value that identifies the document in a place.
+    ///
+    /// Each shard has identifiers of its own, and the routing selects the shard. An index can
+    /// thus contain several documents with the same `_id`, so the routing is a part of the
+    /// value. A document of an index without a routing needs only the text of its `_id`.
     fn key(&self, place: &Place) -> Data {
-        let id = Data::text(self.id.as_deref().unwrap_or_default());
-        match &self.index {
-            Some(index) if has_index(place) => json::object([(INDEX, Data::text(index)), (ID, id)]),
-            _ => id,
+        let fields = self.fields(place);
+        match fields.as_slice() {
+            [(name, id)] if name == ID => id.clone(),
+            _ => Data::Object(fields),
         }
     }
 
-    /// Reads the value of [`Self::key`].
+    /// Reads the value of [`Self::key`]. The server wrote all of its parts. The content is no
+    /// source for the routing, because the content can be a text of the user.
     fn of(place: &Place, document: &Document) -> Result<Self, Error> {
-        let (address, _) = Self::split(&document.value)?;
-        let (index, id) = match &document.id {
-            Data::Text(id) if !has_index(place) => (Some(place.name()), Some(id.as_str())),
-            key => (json::text_at(key, &[INDEX]), json::text_at(key, &[ID])),
+        let text = |name| json::text_at(&document.id, &[name]).map(str::to_owned);
+        let index = match has_index(place) {
+            true => text(INDEX),
+            false => Some(place.name().to_owned()),
         };
-        match (index, id) {
-            (Some(index), Some(id)) => Ok(Self {
-                index: Some(index.to_owned()),
-                id: Some(id.to_owned()),
-                routing: address.routing,
-            }),
-            _ => Err(Error::NotPossible(UNKNOWN.to_owned())),
+        let id = match &document.id {
+            Data::Text(id) if !has_index(place) => Some(id.clone()),
+            _ => text(ID),
+        };
+        if index.is_none() || id.is_none() {
+            return Err(Error::NotPossible(UNKNOWN.to_owned()));
         }
+        Ok(Self {
+            index,
+            id,
+            routing: text(ROUTING),
+        })
     }
 
     fn subject(&self) -> String {
         let id = Data::text(self.id.as_deref().unwrap_or_default());
-        format!("the document {}", id.to_text())
+        let id = id.to_text();
+        match &self.routing {
+            Some(routing) => format!("the document {id} (routing {routing})"),
+            None => format!("the document {id}"),
+        }
     }
 
     fn path(&self, index: &str, operation: &str, parameters: &[(&str, &str)]) -> String {
