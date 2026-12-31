@@ -104,6 +104,7 @@ mod changes;
 mod compare;
 mod connection;
 mod control;
+mod data;
 mod engine;
 mod error;
 mod exchange;
@@ -135,6 +136,7 @@ pub use compare::{
 };
 pub use connection::{Connection, ServerInfo};
 pub use control::Control;
+pub use data::{Data, Fields, Node, Relationship, SyntaxProblem, Typed, field};
 pub use engine::Engine;
 pub use error::{Error, ServerError};
 pub use exchange::{
