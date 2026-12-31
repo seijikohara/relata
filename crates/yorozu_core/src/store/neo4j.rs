@@ -26,6 +26,7 @@ use api::Api;
 use suggest::Names;
 
 pub use changes::write_changes;
+pub use value::write_condition;
 
 /// Connects to a server.
 pub(super) fn open(context: Context, control: &Control) -> Result<Box<dyn Backend>, Error> {
