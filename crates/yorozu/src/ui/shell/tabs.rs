@@ -206,7 +206,7 @@ impl Content {
             Self::Sql(tab) => tab.read(cx).unfinished_work().map(str::to_owned),
             Self::Compare(_) => None,
             Self::Documents(tab) => tab.read(cx).unfinished_work(),
-            Self::Keys(tab) => tab.read(cx).unfinished_work(),
+            Self::Keys(tab) => tab.read(cx).unfinished_work(cx),
             Self::Console(tab) => tab.read(cx).unfinished_work(),
         }
     }

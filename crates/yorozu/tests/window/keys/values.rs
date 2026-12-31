@@ -148,3 +148,23 @@ fn a_stream_gets_and_loses_entries(cx: &mut TestAppContext) {
     desk.apply();
     assert_eq!(count(&server), 240);
 }
+
+#[gpui_kit::test]
+fn a_text_in_a_cell_is_unfinished_work(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    desk.open_keys();
+    desk.open_key("config:shop");
+    desk.select_element(0, 1);
+    desk.press("enter");
+    // A field without a new text loses nothing.
+    assert_eq!(desk.unfinished_keys(), None);
+    desk.press("cmd-a");
+    desk.write("half");
+    assert!(desk.unfinished_keys().is_some());
+    desk.press("cmd-w");
+    // The app asks before the text disappears.
+    assert!(desk.cx.update(|cx| desk.0.shell.read(cx).keys().is_some()));
+    desk.click("cancel");
+    desk.select_element(0, 1);
+    desk.press("escape");
+}

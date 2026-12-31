@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 use yorozu_core::{KeyChange, KeyKind, KeyName};
 
 use super::{KeysTab, elements::Source, scan::now};
@@ -13,7 +13,7 @@ use crate::{
 
 impl KeysTab {
     /// Explains what the user loses if the tab closes now.
-    pub fn unfinished_work(&self) -> Option<String> {
+    pub fn unfinished_work(&self, cx: &App) -> Option<String> {
         if let Some(work) = &self.work {
             return Some(work.clone());
         }
@@ -21,7 +21,7 @@ impl KeysTab {
             let changes = self.describe_changes();
             return Some(format!("{changes}. The database does not have them yet."));
         }
-        self.has_new_text
+        (self.has_new_text || self.field_is_changed(cx))
             .then(|| "The new text of a value. The database does not have it yet.".to_owned())
     }
 

@@ -187,7 +187,7 @@ impl Browser<'_> {
 
     fn unfinished_keys(&mut self) -> Option<String> {
         let tab = self.keys();
-        self.cx.update(|cx| tab.read(cx).unfinished_work())
+        self.cx.update(|cx| tab.read(cx).unfinished_work(cx))
     }
 
     /// Reviews the changes, and sends them.
