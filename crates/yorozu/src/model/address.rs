@@ -2,12 +2,18 @@
 
 use std::path::PathBuf;
 
-use yorozu_core::{Engine, Tls};
+use yorozu_core::{DatabaseKind, Engine, StoreKind, Tls};
+
+/// The port of Neo4j for its own protocol. Yorozu uses the HTTP API at another port.
+const BOLT_PORT: u16 = 7687;
+/// The end of the names of the servers of Neo4j AuraDB, which use the standard port of HTTPS.
+const AURA_DOMAIN: &str = ".databases.neo4j.io";
+const HTTPS_PORT: u16 = 443;
 
 /// The parts of a URL. A URL does not need to contain all parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {
-    pub engine: Engine,
+    pub kind: DatabaseKind,
     /// The path of a SQLite file.
     pub file: Option<PathBuf>,
     pub host: String,
@@ -16,6 +22,10 @@ pub struct Address {
     pub password: Option<String>,
     pub database: Option<String>,
     pub tls: Option<Tls>,
+    /// Whether the name of the server stands for a list of servers in the DNS.
+    pub is_seed_list: bool,
+    /// The options of a MongoDB cluster that have no field.
+    pub options: String,
 }
 
 /// Reads a URL. Returns `None` if the text is not the URL of a database that
@@ -26,19 +36,14 @@ pub fn parse_address(text: &str) -> Option<Address> {
     if scheme.eq_ignore_ascii_case("jdbc") {
         return parse_address(rest);
     }
-    let engine = match scheme.to_ascii_lowercase().as_str() {
-        "mysql" | "mariadb" | "mysql2" => Engine::MySql,
-        "postgres" | "postgresql" => Engine::PostgreSql,
-        "sqlite" | "sqlite3" | "file" => Engine::Sqlite,
-        "sqlserver" | "mssql" => Engine::SqlServer,
-        _ => return None,
-    };
-    if engine == Engine::Sqlite {
+    let scheme = scheme.to_ascii_lowercase();
+    let (kind, tls) = read_scheme(&scheme)?;
+    if kind == DatabaseKind::Sql(Engine::Sqlite) {
         let path = rest.strip_prefix("//").unwrap_or(rest);
         let path = path.split('?').next().unwrap_or(path);
         return (!path.is_empty()).then(|| Address {
             file: Some(PathBuf::from(decode(path))),
-            ..Address::empty(engine)
+            ..Address::empty(kind)
         });
     }
     let rest = rest.strip_prefix("//")?;
@@ -57,6 +62,11 @@ pub fn parse_address(text: &str) -> Option<Address> {
         Some((user, password)) => (user, Some(decode(password))),
         None => (sign_in, None),
     };
+    // The other servers of a MongoDB cluster know the complete list.
+    let server = match kind {
+        DatabaseKind::Store(StoreKind::MongoDb) => server.split(',').next().unwrap_or(server),
+        _ => server,
+    };
     let (host, port) = split_port(server)?;
     let mut address = Address {
         host,
@@ -64,21 +74,57 @@ pub fn parse_address(text: &str) -> Option<Address> {
         user: decode(user),
         password,
         database: Some(decode(path)).filter(|name| !name.is_empty()),
-        ..Address::empty(engine)
+        tls,
+        is_seed_list: scheme == "mongodb+srv",
+        ..Address::empty(kind)
     };
-    for (name, value) in options
-        .split(['&', ';'])
-        .filter_map(|option| option.split_once('='))
-    {
-        address.set_option(&name.to_ascii_lowercase(), &decode(value));
+    for option in options.split(['&', ';']) {
+        let Some((name, value)) = option.split_once('=') else {
+            continue;
+        };
+        let (name, value) = (name.to_ascii_lowercase(), decode(value));
+        if kind != DatabaseKind::Store(StoreKind::MongoDb) {
+            address.set_option(&name, &value);
+        } else if !address.set_cluster_option(&name, &value) {
+            let separator = if address.options.is_empty() { "" } else { "&" };
+            address.options = format!("{}{separator}{option}", address.options);
+        }
+    }
+    if kind == DatabaseKind::Store(StoreKind::Neo4j) {
+        address.port = match address.port {
+            _ if address.host.ends_with(AURA_DOMAIN) => Some(HTTPS_PORT),
+            Some(BOLT_PORT) => None,
+            port => port,
+        };
     }
     Some(address)
 }
 
+/// Returns the database and the encryption that a scheme stands for.
+fn read_scheme(scheme: &str) -> Option<(DatabaseKind, Option<Tls>)> {
+    let sql = |engine| (DatabaseKind::Sql(engine), None);
+    let store = |kind, tls| (DatabaseKind::Store(kind), Some(tls));
+    let verified = Tls::Verified { ca_file: None };
+    Some(match scheme {
+        "mysql" | "mariadb" | "mysql2" => sql(Engine::MySql),
+        "postgres" | "postgresql" => sql(Engine::PostgreSql),
+        "sqlite" | "sqlite3" | "file" => sql(Engine::Sqlite),
+        "sqlserver" | "mssql" => sql(Engine::SqlServer),
+        "mongodb" => store(StoreKind::MongoDb, Tls::Off),
+        "mongodb+srv" => store(StoreKind::MongoDb, verified),
+        "redis" | "valkey" => store(StoreKind::Redis, Tls::Off),
+        "rediss" | "valkeys" => store(StoreKind::Redis, verified),
+        "neo4j" | "bolt" => store(StoreKind::Neo4j, Tls::Off),
+        "neo4j+s" | "bolt+s" => store(StoreKind::Neo4j, verified),
+        "neo4j+ssc" | "bolt+ssc" => store(StoreKind::Neo4j, Tls::Unverified),
+        _ => return None,
+    })
+}
+
 impl Address {
-    fn empty(engine: Engine) -> Self {
+    fn empty(kind: DatabaseKind) -> Self {
         Self {
-            engine,
+            kind,
             file: None,
             host: String::new(),
             port: None,
@@ -86,7 +132,38 @@ impl Address {
             password: None,
             database: None,
             tls: None,
+            is_seed_list: false,
+            options: String::new(),
         }
+    }
+
+    /// Reads an option of MongoDB. Returns `false` if no field contains the option.
+    fn set_cluster_option(&mut self, name: &str, value: &str) -> bool {
+        let is_on = value.eq_ignore_ascii_case("true");
+        let ca_file = match &self.tls {
+            Some(Tls::Verified { ca_file }) => ca_file.clone(),
+            _ => None,
+        };
+        match name {
+            "tls" | "ssl" => {
+                self.tls = Some(match &self.tls {
+                    _ if !is_on => Tls::Off,
+                    Some(Tls::Unverified) => Tls::Unverified,
+                    _ => Tls::Verified { ca_file },
+                });
+            }
+            "tlsinsecure" | "tlsallowinvalidcertificates" => {
+                if is_on {
+                    self.tls = Some(Tls::Unverified);
+                }
+            }
+            "tlscafile" => {
+                let ca_file = Some(PathBuf::from(value));
+                self.tls = Some(Tls::Verified { ca_file });
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn set_option(&mut self, name: &str, value: &str) {
@@ -158,7 +235,7 @@ mod tests {
         let address =
             parse_address("postgres://mina:a%40b@db.example.com:5433/shop?sslmode=verify-full&x=1")
                 .unwrap();
-        assert_eq!(address.engine, Engine::PostgreSql);
+        assert_eq!(address.kind, DatabaseKind::Sql(Engine::PostgreSql));
         assert_eq!(address.host, "db.example.com");
         assert_eq!(address.port, Some(5433));
         assert_eq!(address.user, "mina");
@@ -170,7 +247,7 @@ mod tests {
     #[test]
     fn a_short_url_leaves_parts_out() {
         let address = parse_address(" mysql://localhost ").unwrap();
-        assert_eq!(address.engine, Engine::MySql);
+        assert_eq!(address.kind, DatabaseKind::Sql(Engine::MySql));
         assert_eq!((address.host.as_str(), address.port), ("localhost", None));
         assert_eq!((address.user.as_str(), address.password), ("", None));
         assert_eq!((address.database, address.tls), (None, None));
@@ -179,7 +256,7 @@ mod tests {
     #[test]
     fn other_forms_work() {
         let address = parse_address("jdbc:sqlserver://db:1433;databaseName=shop;user=sa").unwrap();
-        assert_eq!(address.engine, Engine::SqlServer);
+        assert_eq!(address.kind, DatabaseKind::Sql(Engine::SqlServer));
         assert_eq!(address.database.as_deref(), Some("shop"));
         assert_eq!(address.user, "sa");
         let address = parse_address("postgresql://a:b@c@[::1]:5432/x").unwrap();
@@ -187,6 +264,57 @@ mod tests {
         assert_eq!(address.password.as_deref(), Some("b@c"));
         let address = parse_address("sqlite:///tmp/my%20shop.db").unwrap();
         assert_eq!(address.file, Some(PathBuf::from("/tmp/my shop.db")));
+    }
+
+    #[test]
+    fn the_url_of_a_cluster_has_its_first_server_and_its_options() {
+        let address = parse_address(
+            "mongodb://mina:x@db1:27018,db2:27019/shop?replicaSet=rs0&tls=true&authSource=a%26b",
+        )
+        .unwrap();
+        assert_eq!(address.kind, DatabaseKind::Store(StoreKind::MongoDb));
+        assert_eq!((address.host.as_str(), address.port), ("db1", Some(27018)));
+        assert_eq!(address.options, "replicaSet=rs0&authSource=a%26b");
+        assert_eq!(address.tls, Some(Tls::Verified { ca_file: None }));
+        assert!(!address.is_seed_list);
+        let address = parse_address("mongodb+srv://mina@cluster0.example.net").unwrap();
+        assert!(address.is_seed_list);
+        assert_eq!(address.tls, Some(Tls::Verified { ca_file: None }));
+        let address = parse_address("mongodb://localhost").unwrap();
+        assert_eq!((address.tls, address.port), (Some(Tls::Off), None));
+    }
+
+    #[test]
+    fn the_order_of_the_encryption_options_has_no_influence() {
+        let tls = |options: &str| {
+            parse_address(&format!("mongodb://db/?{options}"))
+                .unwrap()
+                .tls
+        };
+        let ca_file = Some(PathBuf::from("/ca.pem"));
+        let verified = Some(Tls::Verified { ca_file });
+        assert_eq!(tls("tlsCAFile=/ca.pem&tls=true"), verified);
+        assert_eq!(tls("tls=true&tlsCAFile=/ca.pem"), verified);
+        assert_eq!(tls("tlsInsecure=true&tls=true"), Some(Tls::Unverified));
+        assert_eq!(tls("tls=true&tlsInsecure=true"), Some(Tls::Unverified));
+    }
+
+    #[test]
+    fn the_scheme_of_redis_and_neo4j_contains_the_encryption() {
+        let address = parse_address("rediss://:secret@cache:6380/2").unwrap();
+        assert_eq!(address.kind, DatabaseKind::Store(StoreKind::Redis));
+        assert_eq!((address.user.as_str(), address.port), ("", Some(6380)));
+        assert_eq!(address.password.as_deref(), Some("secret"));
+        assert_eq!(address.database.as_deref(), Some("2"));
+        assert_eq!(address.tls, Some(Tls::Verified { ca_file: None }));
+        assert_eq!(parse_address("valkey://cache").unwrap().tls, Some(Tls::Off));
+        // The app uses the port of the HTTP API.
+        let address = parse_address("neo4j://localhost:7687").unwrap();
+        assert_eq!((address.port, address.tls), (None, Some(Tls::Off)));
+        let address = parse_address("neo4j+s://1a2b.databases.neo4j.io").unwrap();
+        assert_eq!(address.port, Some(443));
+        let address = parse_address("bolt+ssc://graph").unwrap();
+        assert_eq!(address.tls, Some(Tls::Unverified));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use tokio::{select, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Column, Control, Engine, Error, Row, ServerInfo, Target,
+    Column, Control, DatabaseKind, Engine, Error, Row, ServerInfo,
     connection::Connector,
     link::Answer,
     mysql::MySqlLink,
@@ -122,11 +122,14 @@ impl Session {
     pub(crate) fn open(connector: &Arc<Connector>, control: &Control) -> Result<Self, Error> {
         let token = connector.shutdown.child_token();
         let (sender, updates) = updates();
-        let start = match connector.profile.target {
-            Target::MySql(_) => Worker::start::<MySqlLink>,
-            Target::PostgreSql(_) => Worker::start::<PostgresLink>,
-            Target::Sqlite(_) => Worker::start::<SqliteLink>,
-            Target::SqlServer(_) => Worker::start::<SqlServerLink>,
+        let DatabaseKind::Sql(engine) = connector.profile.kind() else {
+            return Err(Error::Closed);
+        };
+        let start = match engine {
+            Engine::MySql => Worker::start::<MySqlLink>,
+            Engine::PostgreSql => Worker::start::<PostgresLink>,
+            Engine::Sqlite => Worker::start::<SqliteLink>,
+            Engine::SqlServer => Worker::start::<SqlServerLink>,
         };
         let worker = start(connector.clone(), token.clone(), sender, connector.alive()?)?;
         let mut pending = Pending {
@@ -139,7 +142,7 @@ impl Session {
         pending.claim.take();
         pending.finish(control)?;
         Ok(Self {
-            engine: connector.profile.engine(),
+            engine,
             info: connector.info().ok_or(Error::Closed)?,
             worker,
             shutdown: connector.shutdown.clone(),

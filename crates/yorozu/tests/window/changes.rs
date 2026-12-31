@@ -40,9 +40,10 @@ fn a_wrong_value_stays_in_its_field(cx: &mut TestAppContext) {
     desk.open("staging", "orders");
     let old = desk.cell(2, 1);
     desk.edit(2, 1, "many");
-    assert_eq!(desk.unfinished_work(), None);
+    assert!(desk.unfinished_work().is_some());
     assert_eq!(desk.field(), Some((2, 1)));
     desk.press("escape");
+    assert_eq!(desk.unfinished_work(), None);
     assert_eq!(desk.cell(2, 1), old);
 }
 

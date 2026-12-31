@@ -17,7 +17,7 @@ use crate::{
     exchange::{check_copy, check_large_files},
     protection::{Both, CONTENT, Server as ServerOnly, Text, check, prepare},
     servers::{change, create_numbers, events, rows, rows_of, try_run, value, write},
-    shared::{check_filter, check_pages},
+    shared::{check_filter, check_mistakes, check_pages},
     suggest::check_suggestions,
 };
 
@@ -290,6 +290,13 @@ fn pages_and_filters_find_the_rows() {
     let connection = database.connect();
     check_pages(&connection);
     check_filter(&connection);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_mistake_does_not_show_a_password() {
+    let database = Database::create("mistakes");
+    check_mistakes(&database.connect());
 }
 
 #[test]

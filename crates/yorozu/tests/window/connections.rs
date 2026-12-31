@@ -1,7 +1,8 @@
 //! The settings of the connections, and the work that ends with a connection.
 
 use gpui_kit::{ClipboardItem, component::WindowExt as _, point, px};
-use yorozu::model::{ConnectionId, State};
+use yorozu::model::{ConnectionId, PasswordSource, SavedConnection, State};
+use yorozu_core::Tls;
 
 use super::*;
 
@@ -191,4 +192,157 @@ fn the_field_for_a_url_does_not_keep_the_password(cx: &mut TestAppContext) {
     assert_eq!(saved.name, "shop on db.example.com");
     let password = desk.secrets.read(&saved.id).unwrap();
     assert_eq!(password.as_deref(), Some("cat"));
+}
+
+impl Desk<'_> {
+    /// Pastes a URL into the settings of a new connection.
+    fn paste_url(&mut self, url: &str) {
+        self.press("cmd-n");
+        self.paste_next_url(url);
+    }
+
+    /// Pastes a URL into the settings that are open.
+    fn paste_next_url(&mut self, url: &str) {
+        self.act(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned())));
+        self.press("cmd-v");
+    }
+
+    /// Gives the focus to the field for a URL, which is above the kinds of the databases.
+    fn focus_url(&mut self) {
+        self.act(|window, cx| {
+            let kind = window.within(("kinds", 0_usize)).find(0_usize).bounds();
+            let field = kind.origin + point(px(60.), px(-22.));
+            window.drag(field, field, cx);
+        });
+    }
+
+    fn last_connection(&mut self) -> SavedConnection {
+        self.cx.update(|cx| {
+            let connections = self.shell.read(cx).connections().read(cx);
+            connections.entries().last().unwrap().saved.clone()
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn a_server_without_a_sign_in_needs_no_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    for (url, expected) in [
+        ("redis://localhost:6379", PasswordSource::None),
+        ("mongodb://localhost:27017", PasswordSource::None),
+        ("redis://leo@localhost", PasswordSource::Keychain),
+        ("redis://:cat@localhost", PasswordSource::Keychain),
+    ] {
+        desk.paste_url(url);
+        desk.press("enter");
+        assert!(!desk.has_dialog(), "{url}");
+        assert_eq!(desk.last_connection().password, expected, "{url}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_second_url_can_need_a_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let urls = [
+        ("postgres://mina@db", PasswordSource::Keychain),
+        ("mysql://mina@db", PasswordSource::Keychain),
+        ("sqlserver://mina@db", PasswordSource::Keychain),
+        ("mongodb://localhost", PasswordSource::None),
+        ("redis://localhost", PasswordSource::None),
+        ("neo4j://localhost", PasswordSource::None),
+        ("mongodb://leo@shop", PasswordSource::Keychain),
+        ("redis://leo@cache", PasswordSource::Keychain),
+        ("neo4j://leo@graph", PasswordSource::Keychain),
+    ];
+    for (first, _) in &urls {
+        for (second, expected) in &urls {
+            desk.paste_url(first);
+            desk.paste_next_url(second);
+            desk.press("enter");
+            assert!(!desk.has_dialog(), "{first}, {second}");
+            let source = desk.last_connection().password;
+            assert_eq!(source, *expected, "{first}, {second}");
+        }
+    }
+    desk.paste_url("redis://localhost");
+    desk.paste_next_url("mongodb://localhost");
+    desk.paste_next_url("postgres://mina@db");
+    desk.press("enter");
+    assert_eq!(desk.last_connection().password, PasswordSource::Keychain);
+}
+
+#[gpui_kit::test]
+fn a_url_does_not_change_the_choice_of_no_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    // The app can have selected the same source before.
+    for first in ["redis://localhost", "postgres://mina@db"] {
+        for second in ["mysql://mina@shop", "redis://leo@cache"] {
+            desk.paste_url(first);
+            // The fourth source is “No password”. The font of the tests is wide, so the dialog
+            // cuts the end of its tab.
+            let start = point(px(8.), px(8.));
+            desk.act(|window, cx| window.within("source").click_at(3_usize, start, cx));
+            desk.focus_url();
+            desk.paste_next_url(second);
+            desk.click("perform");
+            let saved = desk.last_connection();
+            assert_eq!(saved.password, PasswordSource::None, "{first}, {second}");
+            let server = saved.profile.server().unwrap();
+            assert!(second.ends_with(&server.host), "{first}, {second}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn an_empty_password_without_a_user_is_not_saved(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.paste_url("redis://:cat@localhost");
+    // The source is still the Keychain.
+    desk.focus_password();
+    desk.press("cmd-a");
+    desk.press("backspace");
+    desk.click("perform");
+    assert_eq!(desk.last_connection().password, PasswordSource::None);
+}
+
+#[gpui_kit::test]
+fn a_secret_option_of_a_url_is_not_saved(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let count = |desk: &mut Desk<'_>| {
+        desk.cx.update(|cx| {
+            let connections = desk.shell.read(cx).connections().read(cx);
+            connections.entries().len()
+        })
+    };
+    let before = count(&mut desk);
+    for option in [
+        "authMechanismProperties=AWS_SESSION_TOKEN:hunter2",
+        "proxyPassword=hunter2",
+        "tlsCertificateKeyFilePassword=hunter2",
+        "unknownOption=hunter2",
+    ] {
+        desk.paste_url(&format!("mongodb://localhost/shop?{option}"));
+        desk.press("enter");
+        assert!(desk.has_dialog(), "{option}");
+        assert_eq!(count(&mut desk), before, "{option}");
+        desk.press("escape");
+    }
+    desk.paste_url("mongodb://localhost/shop?replicaSet=rs0");
+    desk.press("enter");
+    assert_eq!(count(&mut desk), before + 1);
+    let file = desk.folder.path().join("settings/connections.json");
+    assert!(!std::fs::read_to_string(file).unwrap().contains("hunter2"));
+}
+
+#[gpui_kit::test]
+fn the_certificate_file_of_a_url_fills_its_field(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.paste_url("mongodb://localhost/shop?tls=true&tlsCAFile=/certificates/shop.pem");
+    desk.press("enter");
+    let saved = desk.last_connection();
+    let ca_file = Some("/certificates/shop.pem".into());
+    assert_eq!(
+        saved.profile.server().unwrap().tls,
+        Tls::Verified { ca_file }
+    );
 }

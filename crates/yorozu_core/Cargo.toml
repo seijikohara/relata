@@ -12,16 +12,23 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64.workspace = true
 bytes.workspace = true
 encoding_rs.workspace = true
 fallible-iterator.workspace = true
 futures-util.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 jiff.workspace = true
 log.workspace = true
+mongodb.workspace = true
 mysql_async.workspace = true
 postgres-protocol.workspace = true
 yorozu_sql.workspace = true
+redis.workspace = true
 rusqlite.workspace = true
+rustix.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 secrecy.workspace = true

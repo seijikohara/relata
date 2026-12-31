@@ -21,7 +21,7 @@ use secrecy::SecretString;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Access, Column, Error, Kind, Row, ServerInfo, Target, Value, array,
+    Access, Column, Engine, Error, Kind, Row, ServerInfo, Target, Value, array,
     connection::Connector,
     link::{Link, Sink, Work},
 };
@@ -60,6 +60,8 @@ struct Type {
 }
 
 impl Link for PostgresLink {
+    const ENGINE: Engine = Engine::PostgreSql;
+
     async fn connect(
         connector: &Arc<Connector>,
         password: Option<&SecretString>,

@@ -1,24 +1,24 @@
-//! Suggests names and keywords in the SQL editor.
+//! Suggests names and keywords in an editor.
 
 use gpui_kit::{
-    App, Result, Task, WeakEntity, Window,
+    App, Result, Task, Window,
     component::input::{CompletionProvider, Rope, RopeExt as _},
 };
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
     Range, TextEdit,
 };
-use yorozu_core::{Candidate, CandidateKind};
+use yorozu_core::{Candidate, CandidateKind, Suggestions};
 
-use super::SqlTab;
-
-/// The characters after which the editor shows suggestions, together with
-/// letters and digits.
-const TRIGGERS: [&str; 5] = [".", "_", "\"", "`", "["];
+/// Returns the names for a position in a text, or `None` without a connection.
+type Suggest = Box<dyn Fn(&str, usize, &App) -> Option<Suggestions>>;
 
 /// Suggests the names of the connection.
-pub(super) struct Names {
-    pub tab: WeakEntity<SqlTab>,
+pub(in crate::ui) struct Names {
+    pub suggest: Suggest,
+    /// The characters after which the editor shows suggestions, together with letters
+    /// and digits.
+    pub triggers: &'static [&'static str],
 }
 
 impl CompletionProvider for Names {
@@ -31,13 +31,8 @@ impl CompletionProvider for Names {
         cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
         let script = text.to_string();
-        let suggestions = self.tab.read_with(cx, |tab, cx| {
-            let connections = tab.connections.read(cx);
-            let open = connections.open(tab.id.as_deref()?)?;
-            Some(open.catalog.suggest(&script, offset))
-        });
-        let items = match suggestions {
-            Ok(Some(suggestions)) => {
+        let items = match (self.suggest)(&script, offset, cx) {
+            Some(suggestions) => {
                 let range = Range {
                     start: text.offset_to_position(suggestions.range.start),
                     end: text.offset_to_position(suggestions.range.end),
@@ -50,7 +45,7 @@ impl CompletionProvider for Names {
                     .map(|candidate| item(candidate, range))
                     .collect()
             }
-            _ => Vec::new(),
+            None => Vec::new(),
         };
         Task::ready(Ok(CompletionResponse::Array(items)))
     }
@@ -60,7 +55,7 @@ impl CompletionProvider for Names {
         let is_letter = characters.next().is_some_and(char::is_alphanumeric)
             // A longer text comes from the clipboard.
             && characters.next().is_none();
-        is_letter || TRIGGERS.contains(&new_text)
+        is_letter || self.triggers.contains(&new_text)
     }
 }
 

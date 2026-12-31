@@ -7,10 +7,12 @@ const CITY: usize = 3;
 /// The positions of two commands. The commands that are not available do not count.
 const FILTER: usize = 3;
 const COPY: usize = 4;
+/// The largest distance between a cell and its menu.
+const NEAR: f32 = 12.;
 
 impl Desk<'_> {
     /// Selects a command in the open menu.
-    fn choose(&mut self, position: usize) {
+    fn choose_command(&mut self, position: usize) {
         let is_open = self.act(|window, _| window.try_find("popup-menu").is_some());
         assert!(is_open, "the window shows no menu");
         for _ in 0..position {
@@ -19,7 +21,25 @@ impl Desk<'_> {
         self.press("enter");
     }
 
-    fn copied(&mut self) -> Option<String> {
+    /// Opens the menu with the keyboard, and checks that it starts at a cell of the table.
+    pub(crate) fn open_menu_at(&mut self, row: usize, column: usize) {
+        self.press("shift-f10");
+        // The table writes both positions into one number.
+        let cell = ("table-cell", ((row as u64) << 32) | column as u64);
+        let (cell, menu) = self.act(|window, _| {
+            let menu = window.find("popup-menu").bounds();
+            (window.find(cell).bounds(), menu)
+        });
+        let distance = menu.origin - cell.bottom_left();
+        let limit = gpui_kit::px(NEAR);
+        assert!(
+            distance.x.abs() < limit && distance.y.abs() < limit,
+            "the menu is at {:?}, and the cell is at {cell:?}",
+            menu.origin
+        );
+    }
+
+    fn clipboard(&mut self) -> Option<String> {
         self.cx.read_from_clipboard()?.text()
     }
 }
@@ -32,12 +52,12 @@ fn a_right_click_opens_the_menu_of_the_cell(cx: &mut TestAppContext) {
     // The table writes both positions into one number.
     let cell = ("table-cell", (6 << 32) | CITY as u64);
     desk.act(|window, cx| window.right_click(cell, cx));
-    desk.choose(COPY);
-    assert_eq!(desk.copied(), Some(city.to_string()));
+    desk.choose_command(COPY);
+    assert_eq!(desk.clipboard(), Some(city.to_string()));
 
     let count = desk.rows().1.len();
     desk.act(|window, cx| window.right_click(cell, cx));
-    desk.choose(FILTER);
+    desk.choose_command(FILTER);
     let filtered = desk.rows().1.len();
     assert!((1..count).contains(&filtered), "{filtered} of {count} rows");
     for row in 0..filtered {
@@ -53,8 +73,15 @@ fn the_keyboard_opens_the_menu_of_the_selected_cell(cx: &mut TestAppContext) {
     // The next key belongs to the table.
     desk.press("right");
     desk.press("left");
-    desk.press("shift-f10");
-    desk.choose(COPY);
+    desk.open_menu_at(2, CITY);
+    desk.choose_command(COPY);
     let city = desk.cell(2, CITY);
-    assert_eq!(desk.copied(), Some(city.to_string()));
+    assert_eq!(desk.clipboard(), Some(city.to_string()));
+
+    // The menu follows the selection, and the table keeps the focus.
+    desk.press("down");
+    desk.open_menu_at(3, CITY);
+    desk.press("escape");
+    desk.press("right");
+    desk.open_menu_at(3, CITY + 1);
 }

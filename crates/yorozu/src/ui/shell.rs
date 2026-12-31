@@ -21,11 +21,14 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use yorozu_core::{TableName, Target};
+use yorozu_core::{Opens, Place, TableName, Target};
 
 pub(super) use self::tabs::{Content, Tab};
 use super::{
+    console,
     dialogs::{self, Dialog},
+    documents::{DocumentsEvent, DocumentsTab},
+    keys::KeysTab,
     notices,
     sidebar::{Sidebar, SidebarEvent},
     table::TableTab,
@@ -33,9 +36,10 @@ use super::{
 use crate::{
     actions::{
         About, AddConnection, CloseTab, CloseWindow, DiscardChanges, Export, FilterSidebar, Find,
-        Import, LargerText, Minimize, NewComparison, NewSql, NextTab, OpenFile, PreviousTab, Quit,
-        Refresh, ResetTextSize, ReviewChanges, ShowCommands, ShowHistory, ShowSettings, ShowTab,
-        SmallerText, ToggleInspector, ToggleProtection, ToggleSidebar, WINDOW_CONTEXT, Zoom,
+        Import, LargerText, Minimize, NewComparison, NewEditor, NextTab, OpenFile, PreviousTab,
+        Quit, Refresh, ResetTextSize, ReviewChanges, ShowCommands, ShowHistory, ShowSettings,
+        ShowTab, SmallerText, ToggleInspector, ToggleProtection, ToggleSidebar, WINDOW_CONTEXT,
+        Zoom,
     },
     model::{
         ConnectionId, Connections, ConnectionsEvent, Entry, History, PasswordSource,
@@ -67,9 +71,9 @@ pub struct Shell {
     next_tab: usize,
     store: Store,
     history: Entity<History>,
-    /// The number in the title of the next SQL editor.
+    /// The number in the title of the next editor.
     next_editor: usize,
-    /// Saves the texts of the SQL editors after a delay.
+    /// Saves the texts of the editors after a delay.
     saving: Option<Task<()>>,
     /// The window closes after the servers have ended the connections.
     is_closing: bool,
@@ -169,7 +173,7 @@ impl Shell {
     ) {
         match event {
             ConnectionsEvent::Opened(_) => {}
-            ConnectionsEvent::Closed(id) => self.remove_tables(id, window, cx),
+            ConnectionsEvent::Closed(id) => self.remove_content(id, window, cx),
             ConnectionsEvent::Failed(id, error) => {
                 let connections = self.connections.read(cx);
                 let name = connections.entry(id).map(|entry| entry.saved.name.clone());
@@ -194,10 +198,13 @@ impl Shell {
             SidebarEvent::Duplicate(id) => self.duplicate_connection(id, window, cx),
             SidebarEvent::Delete(id) => self.delete_connection(id, window, cx),
             SidebarEvent::OpenTable(id, table) => self.open_table(id, table, window, cx),
+            SidebarEvent::OpenPlace(id, place) => self.open_place(id, place, window, cx),
             SidebarEvent::CopyName(name) => {
                 super::elements::copy(name.clone(), "the name", window, cx);
             }
-            SidebarEvent::OpenSql(id) => self.open_sql(Some(id.clone()), "", window, cx),
+            SidebarEvent::OpenEditor(id, place) => {
+                self.open_editor(Some(id.clone()), place.clone(), window, cx);
+            }
             SidebarEvent::OpenRoutine(id, routine) => self.open_routine(id, routine, window, cx),
         }
     }
@@ -219,7 +226,7 @@ impl Shell {
         }
     }
 
-    /// Ends a connection. Its tables close.
+    /// Ends a connection. The tabs with its content close.
     pub fn disconnect(&mut self, id: &ConnectionId, window: &mut Window, cx: &mut Context<Self>) {
         let (id, work) = (id.clone(), self.work_of(id, cx));
         let end = move |shell: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
@@ -398,7 +405,7 @@ impl Shell {
                 let tab = tab.read(cx);
                 tab.connection() == id && tab.first_table() == table
             }
-            Content::Sql(_) | Content::Compare(_) => false,
+            _ => false,
         });
         if let Some(position) = position {
             self.select(position, window, cx);
@@ -419,13 +426,64 @@ impl Shell {
         self.add_tab(Content::Table(tab), window, cx);
     }
 
+    /// Opens a console for a command of a tab with documents.
+    fn handle_documents(
+        &mut self,
+        tab: &Entity<DocumentsTab>,
+        event: &DocumentsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let DocumentsEvent::RunText { place, text } = event;
+        let id = tab.read(cx).connection().clone();
+        console::open_and_run(self, id, Some(place.clone()), text.clone(), window, cx);
+    }
+
+    /// Shows the documents or the keys of a place. A place that a tab shows already gets no
+    /// second tab.
+    pub fn open_place(
+        &mut self,
+        id: &ConnectionId,
+        place: &Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_shown = |tab: &Tab| tab.content.place(cx) == Some((id, place));
+        if let Some(position) = self.tabs.iter().position(is_shown) {
+            self.select(position, window, cx);
+            return;
+        }
+        let Some(open) = self.connections.read(cx).store(id) else {
+            return;
+        };
+        let (connections, store) = (self.connections.clone(), open.store.clone());
+        let (id, place) = (id.clone(), place.clone());
+        // The commands for changes depend on the tab.
+        let content = match place.kind.opens() {
+            Opens::Documents => {
+                let tab = cx.new(|cx| DocumentsTab::new(connections, id, store, place, window, cx));
+                cx.observe(&tab, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(&tab, window, Self::handle_documents)
+                    .detach();
+                Content::Documents(tab)
+            }
+            Opens::Keys => {
+                let tab = cx.new(|cx| KeysTab::new(connections, id, store, place, window, cx));
+                cx.observe(&tab, |_, _, cx| cx.notify()).detach();
+                Content::Keys(tab)
+            }
+            Opens::Places => return,
+        };
+        self.add_tab(content, window, cx);
+    }
+
     /// Protects the connection of the tab, or asks to allow changes.
     fn toggle_protection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.current_connection(cx) else {
             return;
         };
         let id = entry.saved.id.clone();
-        if !entry.saved.profile.is_protected || entry.open().is_none() {
+        if !entry.saved.profile.is_protected || !entry.is_open() {
             return;
         }
         if entry.is_protected() {
@@ -551,9 +609,9 @@ impl Shell {
             .on_action(cx.listener(|this, _: &AddConnection, window, cx| {
                 dialogs::connection::add(&this.connections, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &NewSql, window, cx| {
+            .on_action(cx.listener(|this, _: &NewEditor, window, cx| {
                 let connection = this.connection_for_editor(cx);
-                this.open_sql(connection, "", window, cx);
+                this.open_editor(connection, None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewComparison, window, cx| {
                 this.open_comparison(window, cx);
@@ -626,13 +684,13 @@ impl Shell {
     ) -> E {
         element
             .on_action(cx.listener(|this, _: &ReviewChanges, window, cx| {
-                if let Some(table) = this.table().cloned() {
-                    table.update(cx, |table, cx| table.review(window, cx));
+                if let Some(tab) = this.tab() {
+                    tab.content.review(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &DiscardChanges, window, cx| {
-                if let Some(table) = this.table().cloned() {
-                    table.update(cx, |table, cx| table.discard_pending(window, cx));
+                if let Some(tab) = this.tab() {
+                    tab.content.discard_changes(window, cx);
                 }
             }))
     }
@@ -672,9 +730,7 @@ impl Render for Shell {
         } else {
             Self::add_tab_commands(content, cx)
         };
-        let has_changes = self
-            .table()
-            .is_some_and(|table| table.read(cx).unfinished_work().is_some());
+        let has_changes = self.tab().is_some_and(|tab| tab.content.has_changes(cx));
         let content = if has_changes {
             Self::add_change_commands(content, cx)
         } else {

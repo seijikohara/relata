@@ -4,6 +4,7 @@ use std::{collections::VecDeque, time::Duration};
 
 use gpui_kit::SharedString;
 use serde::{Deserialize, Serialize};
+use yorozu_core::Place;
 
 use super::ConnectionId;
 use crate::store::Store;
@@ -28,6 +29,9 @@ pub struct Run {
     pub rows: Option<u64>,
     /// Whether the server rejected the statement.
     pub has_failed: bool,
+    /// The database of a command without SQL. An earlier version did not write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
 }
 
 /// The statements that ran before. The newest one is the first.
@@ -58,11 +62,10 @@ impl History {
         if run.sql.len() > TEXT_LIMIT {
             return;
         }
-        if self
-            .runs
-            .front()
-            .is_some_and(|last| last.sql == run.sql && last.connection == run.connection)
-        {
+        let is_same = |last: &Run| {
+            last.sql == run.sql && last.connection == run.connection && last.place == run.place
+        };
+        if self.runs.front().is_some_and(is_same) {
             self.runs.pop_front();
         }
         self.runs.push_front(run);
@@ -85,6 +88,8 @@ impl History {
 
 #[cfg(test)]
 mod tests {
+    use yorozu_core::PlaceKind;
+
     use super::*;
 
     fn run(sql: &str) -> Run {
@@ -96,7 +101,37 @@ mod tests {
             duration: Duration::from_millis(2),
             rows: Some(1),
             has_failed: false,
+            place: None,
         }
+    }
+
+    #[test]
+    fn a_statement_keeps_its_database() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::in_folder(folder.path());
+        // An earlier version wrote no database.
+        let old = r#"[{ "sql": "GET a", "connection": "1", "connection_name": "Shop",
+                        "time": 0, "duration": { "secs": 0, "nanos": 1 }, "rows": 1,
+                        "has_failed": false }]"#;
+        std::fs::write(folder.path().join(FILE), old).unwrap();
+        let (mut history, problem) = History::load(store.clone());
+        assert_eq!(problem, None);
+        assert_eq!(history.runs()[0].place, None);
+        let in_database = |number: &str| Run {
+            place: Some(Place::new(PlaceKind::KeySpace, [number])),
+            ..run("GET a")
+        };
+        // The same text in another database is another command.
+        for number in ["3", "3", "4"] {
+            history.add(in_database(number));
+        }
+        let (history, _) = History::load(store);
+        let places: Vec<Option<&str>> = history
+            .runs()
+            .iter()
+            .map(|run| run.place.as_ref().map(Place::name))
+            .collect();
+        assert_eq!(places, [Some("4"), Some("3"), None]);
     }
 
     #[test]

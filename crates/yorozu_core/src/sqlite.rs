@@ -9,7 +9,7 @@ use secrecy::SecretString;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Access, Column, Error, Kind, ServerError, ServerInfo, Target, Value,
+    Access, Column, Engine, Error, Kind, ServerError, ServerInfo, Target, Value,
     connection::Connector,
     link::{Link, Sink, Work},
 };
@@ -36,6 +36,7 @@ impl fmt::Debug for SqliteLink {
 }
 
 impl Link for SqliteLink {
+    const ENGINE: Engine = Engine::Sqlite;
     // A setting protects the file, so no transaction of Yorozu is necessary.
     const GUARDS_OPEN_TRANSACTION: bool = true;
 

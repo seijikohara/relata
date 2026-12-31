@@ -191,13 +191,13 @@ impl Files {
         self.folder.path().join(name)
     }
 
-    fn text(&self, name: &str) -> String {
+    pub fn text(&self, name: &str) -> String {
         self.path(name).to_str().unwrap().to_owned()
     }
 }
 
 /// Returns the value of a variable with the path of a program.
-fn program(variable: &str) -> PathBuf {
+pub fn program(variable: &str) -> PathBuf {
     match env::var_os(variable) {
         Some(program) => program.into(),
         None => panic!("Set {variable}. See docs/development.md."),
@@ -292,8 +292,7 @@ fn server(port: u16, user: &str, database: Option<&str>) -> Server {
     }
 }
 
-/// Creates the table `numbers` with the columns `n` and `label`.
-/// Creates the table `numbers` with many rows.
+/// Creates the table `numbers` with many rows and the columns `n` and `label`.
 pub fn create_numbers(session: &Session) {
     write(
         session,
