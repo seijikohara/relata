@@ -351,6 +351,10 @@ const OTHER: &[(&str, Act)] = &[
     ("other-no-tab", |scene| scene.connect()),
     ("other-part-trees", |scene| scene.show_trees()),
     ("other-part-editors", |scene| scene.show_editors()),
+    ("other-part-documents", |scene| {
+        scene.show_document_changes()
+    }),
+    ("other-part-keys", |scene| scene.show_key_changes()),
     ("other-stores", |scene| scene.open_stores()),
     ("other-commands", |scene| {
         scene.connect()?;

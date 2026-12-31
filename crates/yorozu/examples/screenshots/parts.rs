@@ -5,8 +5,15 @@ use gpui_kit::{
     component::{WindowExt as _, h_flex},
     div, px,
 };
-use yorozu::ui::{data_editor::DataEditor, data_tree::DataTree};
-use yorozu_core::{Data, Node, Relationship};
+use yorozu::ui::{
+    changes::{self, DocumentChanges, KeyChanges, Subject},
+    data_editor::DataEditor,
+    data_tree::DataTree,
+};
+use yorozu_core::{
+    Control, Data, Document, DocumentChange, DocumentQuery, Documents as _, KeyChange, KeyItems,
+    KeyName, Node, Relationship,
+};
 
 use super::*;
 
@@ -93,5 +100,89 @@ impl Scene<'_> {
         })?;
         self.press("cmd-up down down down cmd-right")?;
         self.write(" open")
+    }
+
+    /// Shows the changes of documents after another user changed one of them.
+    pub fn show_document_changes(&mut self) -> Result<()> {
+        let server = DocumentServer::new();
+        let place = Place::new(PlaceKind::Collection, ["shop", "customers"]);
+        self.open_store(CATALOG, server.clone(), &place)?;
+        let query = DocumentQuery {
+            filter: String::new(),
+            sort: Vec::new(),
+            page_size: 3,
+        };
+        let page = server.page(&place, &query, None, &Control::default())?;
+        let documents = page.documents;
+        let mut changes: Vec<DocumentChange> = documents[..2].iter().map(move_away).collect();
+        let new = Data::parse(r#"{name: "Kai Lund", city: "Kobe", tags: ["new", "newsletter"]}"#)?;
+        changes.push(DocumentChange::Insert(new));
+        changes.push(DocumentChange::Delete(documents[2].clone()));
+        server.change(&place, &documents[1].id, "city", Data::text("Nara"));
+        self.review(CATALOG, DocumentChanges(place), changes)?;
+        self.click("apply-changes")
+    }
+
+    /// Shows the changes of keys before the server receives them.
+    pub fn show_key_changes(&mut self) -> Result<()> {
+        let server = KeyServer::new();
+        let place = Place::new(PlaceKind::KeySpace, ["0"]);
+        self.open_store(SESSIONS, server, &place)?;
+        let long = "The start page shows the products of the season. ".repeat(6);
+        let changes = vec![
+            KeyChange::SetText {
+                name: KeyName::new("page:home"),
+                before: format!("{long}Winter").into_bytes(),
+                after: format!("{long}Spring").into_bytes(),
+            },
+            KeyChange::Create {
+                name: KeyName::new("session:kai"),
+                items: KeyItems::Hash(vec![
+                    (b"user".into(), b"kai".into()),
+                    (b"theme".into(), b"dark".into()),
+                ]),
+                expires_in: Some(std::time::Duration::from_secs(5_400)),
+            },
+            KeyChange::SetExpiry {
+                name: KeyName::new("queue:emails"),
+                expires_in: None,
+            },
+            KeyChange::Delete {
+                name: KeyName(b"cache:\xff\x00".into()),
+            },
+        ];
+        self.review(SESSIONS, KeyChanges(place), changes)
+    }
+
+    fn review<S: Subject>(&mut self, id: &str, subject: S, changes: Vec<S::Change>) -> Result<()> {
+        let connections = self
+            .cx
+            .update(|cx| self.shell.read(cx).connections().clone());
+        self.update(|window, cx| {
+            let open = connections.read(cx).store(id);
+            let store = open.context("The store is missing")?.store.clone();
+            let id = id.to_owned().into();
+            let request = changes::Request {
+                connections,
+                id,
+                store,
+                subject,
+                changes,
+            };
+            changes::open(request, |_, _, _| {}, window, cx);
+            anyhow::Ok(())
+        })?
+    }
+}
+
+/// Changes the city of a customer.
+fn move_away(customer: &Document) -> DocumentChange {
+    let mut fields = customer.fields().to_vec();
+    if let Some((_, city)) = fields.iter_mut().find(|(name, _)| name == "city") {
+        *city = Data::text("Osaka");
+    }
+    DocumentChange::Replace {
+        before: customer.clone(),
+        after: Data::Object(fields),
     }
 }
