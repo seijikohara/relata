@@ -1,20 +1,24 @@
 //! Writes the commands of changes.
 
 use std::{
-    collections::hash_map::RandomState,
+    collections::{HashSet, hash_map::RandomState},
     hash::{BuildHasher as _, Hasher as _},
     sync::OnceLock,
     time::Duration,
 };
 
 use super::{KeyChange, check::normal, words::join};
-use crate::{Data, KeyItems, StreamEntry};
+use crate::{Data, KeyItems, KeyName, StreamEntry};
 
 /// The words of a command.
 pub(super) type Words = Vec<Vec<u8>>;
 
 /// The identifier of an entry that the server chooses.
 const NEXT_ENTRY: &str = "*";
+const JSON_NOTE: &str = "Yorozu also sends JSON.GET, and PEXPIREAT if the key expires. The key \
+                         keeps its expiry.";
+const FIELD_NOTE: &str = "Yorozu also sends HPEXPIREAT for a field that expires. The field keeps \
+                          its expiry.";
 
 /// Writes the commands for changes, as the review shows them. The commands are one transaction,
 /// and the console accepts them as one command.
@@ -31,6 +35,52 @@ pub fn write_changes(changes: &[KeyChange], marker: &str) -> Vec<String> {
         texts.push("EXEC".to_owned());
     }
     texts
+}
+
+/// Names the commands of the transaction that [`write_changes`] does not contain. The server
+/// tells the expiry of a key and of a field directly before the transaction.
+pub fn write_notes(changes: &[KeyChange]) -> Vec<String> {
+    let mut notes = Vec::new();
+    // A new key and a new field have no expiry of a field.
+    let mut new_keys: HashSet<&KeyName> = HashSet::new();
+    let mut new_fields: HashSet<(&KeyName, &[u8])> = HashSet::new();
+    for change in changes {
+        let note = match change {
+            KeyChange::SetJson { .. } => Some(JSON_NOTE),
+            KeyChange::SetField {
+                name,
+                field,
+                before,
+                after: Some(_),
+            } => {
+                if before.is_none() {
+                    new_fields.insert((name, field));
+                }
+                let is_new = new_keys.contains(name) || new_fields.contains(&(name, field));
+                (!is_new).then_some(FIELD_NOTE)
+            }
+            KeyChange::Create { name, .. } => {
+                new_keys.insert(name);
+                None
+            }
+            // Another key can have the name after the change.
+            KeyChange::Rename { name, to } => {
+                for name in [name, to] {
+                    new_keys.remove(name);
+                    new_fields.retain(|(key, _)| *key != name);
+                }
+                None
+            }
+            KeyChange::Delete { name } | KeyChange::Restore { name, .. } => {
+                new_keys.remove(name);
+                new_fields.retain(|(key, _)| *key != name);
+                None
+            }
+            _ => None,
+        };
+        notes.extend(note.filter(|note| !notes.contains(note)));
+    }
+    notes.into_iter().map(str::to_owned).collect()
 }
 
 /// Creates a command from texts and bytes.
@@ -188,7 +238,7 @@ pub(super) fn marker() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{KeyName, store::redis::words::split};
+    use crate::store::redis::words::split;
 
     fn name() -> KeyName {
         KeyName::new("a key")
@@ -210,6 +260,52 @@ mod tests {
         };
         assert_eq!(texts(change), [r#"SET "a key" "\xff\n" KEEPTTL"#]);
         assert_eq!(write_changes(&[], "marker"), [""; 0]);
+    }
+
+    #[test]
+    fn the_notes_name_the_commands_that_depend_on_the_server() {
+        let field = |field: &str, before: Option<&str>, after: Option<&str>| {
+            let bytes = |text: Option<&str>| text.map(|text| text.as_bytes().to_vec());
+            KeyChange::SetField {
+                name: name(),
+                field: field.into(),
+                before: bytes(before),
+                after: bytes(after),
+            }
+        };
+        let json = || KeyChange::SetJson {
+            name: name(),
+            before: Data::Null,
+            after: Data::integer(1),
+        };
+        let update = || field("a", Some("1"), Some("2"));
+        assert_eq!(write_notes(&[update(), update()]), [FIELD_NOTE]);
+        let both = [json(), update(), json()];
+        assert_eq!(write_notes(&both), [JSON_NOTE, FIELD_NOTE]);
+        // A new field, a removed field, and a new key have no expiry to keep.
+        let new = [field("a", None, Some("1")), update()];
+        assert_eq!(write_notes(&new), [""; 0]);
+        assert_eq!(write_notes(&[field("a", Some("1"), None)]), [""; 0]);
+        let create = KeyChange::Create {
+            name: name(),
+            items: KeyItems::Hash(vec![("a".into(), "1".into())]),
+            expires_in: None,
+        };
+        assert_eq!(write_notes(&[create.clone(), update()]), [""; 0]);
+        // Another key gets the name of the new one.
+        let renames = [
+            create,
+            KeyChange::Rename {
+                name: name(),
+                to: KeyName::new("b"),
+            },
+            KeyChange::Rename {
+                name: KeyName::new("c"),
+                to: name(),
+            },
+            update(),
+        ];
+        assert_eq!(write_notes(&renames), [FIELD_NOTE]);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! The sheet with the changes of the databases without SQL.
 
+mod notes;
+
 use std::{cell::RefCell, rc::Rc};
 
 use yorozu::ui::changes::{

@@ -287,6 +287,7 @@ impl Documents for Sample<Collections> {
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
         Ok(ChangePlan {
             commands: write_changes(place, changes)?,
+            notes: Vec::new(),
             // Only a group of servers has transactions.
             is_atomic: false,
         })

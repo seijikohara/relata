@@ -1,6 +1,8 @@
 //! Performs changes in one transaction.
 
 mod draft;
+#[cfg(test)]
+mod sent;
 mod state;
 mod undo;
 

@@ -121,6 +121,7 @@ impl Documents for Mongo {
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
         Ok(ChangePlan {
             commands: changes::write_changes(place, changes)?,
+            notes: Vec::new(),
             is_atomic: self.is_atomic(place),
         })
     }

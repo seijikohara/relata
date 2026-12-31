@@ -1,6 +1,6 @@
 //! The changes of documents, of nodes, and of relationships.
 
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 use yorozu_core::{
     ChangeKind, ChangePlan, ChangeReport, Control, Data, DataStore, Document, DocumentChange,
@@ -29,6 +29,25 @@ fn title(document: &Document) -> String {
         Data::Node(_) | Data::Relationship(_) => preview(&document.value),
         _ => preview(&document.id),
     }
+}
+
+/// Returns the content that the server stores. Neo4j has no `null`, so a property with the
+/// value is not a part of a node or of a relationship, and the command does not contain it.
+pub(in crate::ui) fn stored_form(value: &Data) -> Cow<'_, Data> {
+    let is_graph = matches!(value, Data::Node(_) | Data::Relationship(_));
+    let mut value = Cow::Borrowed(value);
+    if is_graph {
+        match value.to_mut() {
+            Data::Node(node) => node.properties.retain(|(_, value)| *value != Data::Null),
+            Data::Relationship(relationship) => {
+                relationship
+                    .properties
+                    .retain(|(_, value)| *value != Data::Null);
+            }
+            _ => {}
+        }
+    }
+    value
 }
 
 /// Returns all parts of a document with a short text.
@@ -77,7 +96,7 @@ impl Subject for DocumentChanges {
                     Data::Relationship(_) => "New relationship",
                     _ => "New document",
                 };
-                let fields = parts(value).into_iter();
+                let fields = parts(&stored_form(value)).into_iter();
                 Description {
                     kind: ChangeKind::Insert,
                     title: title.to_owned(),
@@ -89,7 +108,7 @@ impl Subject for DocumentChanges {
             DocumentChange::Replace { before, after } => Description {
                 kind: ChangeKind::Update,
                 title: title(before),
-                fields: differences(&before.value, after),
+                fields: differences(&before.value, &stored_form(after)),
             },
             DocumentChange::Delete(document) => {
                 // The title contains the identifier.

@@ -276,6 +276,16 @@ impl<S: Subject> Review<S> {
             let text = this.plan.commands.join(separator(kind));
             copy(text, "the commands", window, cx);
         });
+        let notes = self.plan.notes.iter().enumerate();
+        let notes: Vec<_> = notes
+            .map(|(index, note)| {
+                caption(note.clone(), cx)
+                    .id(("plan-note", index))
+                    .role(Role::Status)
+                    .aria_label(note.clone())
+                    .test_support()
+            })
+            .collect();
         let border = cx.theme().border;
         v_flex()
             .flex_1()
@@ -318,6 +328,7 @@ impl<S: Subject> Review<S> {
                     .border_t_1()
                     .border_color(border)
                     .children(self.note.clone().map(|note| caption(note, cx)))
+                    .children(notes)
                     .children(explanations.into_iter().map(|text| caption(text, cx))),
             )
             .into_any_element()
