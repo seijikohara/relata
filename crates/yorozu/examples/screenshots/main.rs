@@ -394,7 +394,9 @@ const OTHER: &[(&str, Act)] = &[
     ("other-keys-changes", |scene| scene.keys_changes()),
     ("other-keys-review", |scene| scene.keys_review()),
     ("other-keys-document", |scene| scene.keys_document()),
-    ("other-keys-document-text", |scene| scene.keys_document_text()),
+    ("other-keys-document-text", |scene| {
+        scene.keys_document_text()
+    }),
     ("other-keys-text", |scene| scene.keys_text()),
     ("other-keys-text-editor", |scene| scene.keys_text_editor()),
     ("other-keys-bytes", |scene| scene.keys_bytes()),
@@ -403,7 +405,9 @@ const OTHER: &[(&str, Act)] = &[
     ("other-keys-problem", |scene| scene.keys_problem()),
     ("other-keys-new", |scene| scene.keys_new()),
     ("other-keys-expiry", |scene| scene.keys_expiry()),
-    ("other-keys-group-deletion", |scene| scene.keys_group_deletion()),
+    ("other-keys-group-deletion", |scene| {
+        scene.keys_group_deletion()
+    }),
     ("other-keys-password", |scene| scene.keys_password()),
     ("other-commands", |scene| {
         scene.connect()?;
