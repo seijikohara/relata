@@ -11,20 +11,28 @@ const COMMENT_SIGNS: [&str; 3] = ["//", "/*", "*/"];
 
 /// Returns the text without passwords. The comments can contain old statements, so they
 /// lose their passwords too.
+///
+/// The version of Cypher decides whether a code such as `\u0027` can end a text, so both
+/// forms of the text lose their passwords.
 pub(super) fn mask(text: &str) -> String {
-    let decoded = decode(text);
-    let secrets = secrets(&decoded);
+    let masked = mask_form(text).unwrap_or_else(|| text.to_owned());
+    mask_form(&decode(&masked)).unwrap_or(masked)
+}
+
+/// Returns the text without its passwords, or nothing if it has none.
+fn mask_form(text: &str) -> Option<String> {
+    let secrets = secrets(text);
     if secrets.is_empty() {
-        return text.to_owned();
+        return None;
     }
-    let mut masked = String::with_capacity(decoded.len());
+    let mut masked = String::with_capacity(text.len());
     let mut position = 0;
     for range in secrets {
-        masked.push_str(&decoded[position..range.start]);
+        masked.push_str(&text[position..range.start]);
         masked.push_str(HIDDEN);
         position = range.end;
     }
-    masked + &decoded[position..]
+    Some(masked + &text[position..])
 }
 
 /// Returns the positions of the passwords.
@@ -47,7 +55,9 @@ fn secrets(text: &str) -> Vec<Range<usize>> {
                 let continues = [":", "=", "from", "to"]
                     .iter()
                     .any(|word| text[token.range.clone()].eq_ignore_ascii_case(word));
-                is_secret = token.is(text, "password") || (is_secret && continues);
+                let is_name = token.kind == Kind::Name
+                    && text[token.range.clone()].eq_ignore_ascii_case("`password`");
+                is_secret = is_name || token.is(text, "password") || (is_secret && continues);
             }
         }
     }
@@ -119,6 +129,17 @@ mod tests {
                 "SET n.password = 'x', n.a = 'b'",
                 "SET n.password = ***, n.a = 'b'",
             ),
+            (
+                "SET n.`Password` = 'x', n.`a` = 'b'",
+                "SET n.`Password` = ***, n.`a` = 'b'",
+            ),
+            (
+                "CREATE (n {`password`: \"x\", `passwords`: 'y'})",
+                "CREATE (n {`password`: ***, `passwords`: 'y'})",
+            ),
+            ("SET n.`passw\\u006Frd` = 'x'", "SET n.`password` = ***"),
+            // Some versions do not replace the codes before they look for texts.
+            ("SET n.password = '\\u0027secret'", "SET n.password = ***"),
         ] {
             assert_eq!(mask(text), masked, "{text}");
         }
