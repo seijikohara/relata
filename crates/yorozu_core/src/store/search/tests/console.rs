@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use hyper::Method;
 
 use super::{
-    super::{access::rate, request::Message},
+    super::{access::rate, product::Release, request::Message},
     *,
 };
 use crate::{Access, Reply, connection::lock, store::Command};
@@ -44,7 +44,7 @@ fn rate_received(request: &str) -> Access {
     let method: Method = parts.next().unwrap().parse().unwrap();
     let mut message = Message::new(method, parts.next().unwrap());
     message.body = parts.next().filter(|body| !body.is_empty()).map(Into::into);
-    rate(&message)
+    rate(&message, Release::elasticsearch(9, 2))
 }
 
 /// The texts of the user, and the requests that the server receives for them.

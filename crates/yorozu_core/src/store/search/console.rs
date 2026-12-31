@@ -51,12 +51,15 @@ impl Console for SearchStore {
 
     fn plan(&self, text: &str, selection: Range<usize>) -> Vec<store::Command> {
         let ranges = scan::selected(text, selection).into_iter();
+        let release = self.api.release();
         let commands = ranges.map(|range| {
             let text = text[range.clone()].to_owned();
             // A request with a mistake counts as a change.
-            let (access, danger) = match parse(&text) {
-                Ok(Parsed { message, .. }) => (access::rate(&message), danger::danger(&message)),
-                Err(_) => (Access::Write, None),
+            let (access, danger) = match (parse(&text), &release) {
+                (Ok(Parsed { message, .. }), Ok(release)) => {
+                    (access::rate(&message, *release), danger::danger(&message))
+                }
+                _ => (Access::Write, None),
             };
             store::Command {
                 range,
@@ -79,7 +82,7 @@ impl Console for SearchStore {
     ) -> Result<Duration, Error> {
         // The text decides, because the caller can have changed the other fields.
         let parsed = parse(&command.text).map_err(Error::Syntax)?;
-        let request = Checked::new(parsed.message.clone(), permit)?;
+        let request = Checked::new(parsed.message.clone(), self.api.release()?, permit)?;
         let start = Instant::now();
         let answer = self.ask(&request, control)?;
         let time = start.elapsed();
@@ -99,7 +102,7 @@ impl Console for SearchStore {
         let Some(message) = explained(&parsed.message)? else {
             return Ok(None);
         };
-        let request = Checked::new(message, None)?;
+        let request = Checked::new(message, self.api.release()?, None)?;
         let answer = self.ask(&request, control)?;
         match answer.status.is_success() {
             true => json::read(&answer.body).map(Some),

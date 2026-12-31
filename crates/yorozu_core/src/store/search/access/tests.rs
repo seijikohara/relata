@@ -7,6 +7,16 @@ fn message(line: &str, body: Option<&str>) -> Message {
     message
 }
 
+/// Returns whether a message changes something on the newest servers of both products.
+fn rate(message: &Message) -> Access {
+    let releases = [Release::elasticsearch(9, 2), Release::open_search(3, 10)];
+    let is_reading = |release| super::rate(message, release) == Access::Read;
+    match releases.into_iter().any(is_reading) {
+        true => Access::Read,
+        false => Access::Write,
+    }
+}
+
 fn access(line: &str) -> Access {
     rate(&message(line, None))
 }
@@ -68,6 +78,59 @@ fn the_known_operations_read() {
         "POST /orders/_search/point_in_time?keep_alive=5m",
     ] {
         assert_eq!(access(line), Access::Read, "{line}");
+    }
+}
+
+/// An older server, or the other product, can read such a path as the name of a document. It
+/// then creates an index.
+#[test]
+fn some_operations_belong_to_a_product_and_a_version() {
+    let elastic = Release::elasticsearch;
+    let open = Release::open_search;
+    let unknown = [
+        Release::without_version(true),
+        Release::without_version(false),
+    ];
+    for (line, reading, changing) in [
+        (
+            "POST /a/_search/point_in_time?keep_alive=5m",
+            vec![open(2, 4), open(3, 10), unknown[1]],
+            vec![elastic(7, 17), elastic(9, 2), unknown[0]],
+        ),
+        (
+            "POST /a/_pit?keep_alive=5m",
+            vec![elastic(7, 12), elastic(9, 2), unknown[0]],
+            vec![open(2, 4), open(3, 10), unknown[1]],
+        ),
+        (
+            "POST /a/_eql/search",
+            vec![elastic(7, 12), unknown[0]],
+            vec![open(3, 10), unknown[1]],
+        ),
+        (
+            "POST /a/_terms_enum",
+            vec![elastic(7, 14), elastic(8, 0)],
+            vec![elastic(7, 13), open(3, 10), unknown[0], unknown[1]],
+        ),
+        (
+            "POST /_query",
+            vec![elastic(8, 11), elastic(9, 0)],
+            vec![elastic(7, 17), elastic(8, 10), open(3, 10), unknown[0]],
+        ),
+        (
+            "POST /a/_search",
+            vec![elastic(7, 12), open(2, 4), unknown[0], unknown[1]],
+            vec![],
+        ),
+    ] {
+        for release in reading {
+            let access = super::rate(&message(line, None), release);
+            assert_eq!(access, Access::Read, "{line} {release:?}");
+        }
+        for release in changing {
+            let access = super::rate(&message(line, None), release);
+            assert_eq!(access, Access::Write, "{line} {release:?}");
+        }
     }
 }
 
@@ -279,7 +342,8 @@ fn one_statement_with_sql_can_read() {
 #[test]
 fn a_refused_statement_has_an_explanation() {
     let refused = |line: &str, body: &str| {
-        let request = Checked::new(message(line, Some(body)), None);
+        let release = Release::open_search(3, 10);
+        let request = Checked::new(message(line, Some(body)), release, None);
         request.unwrap_err()
     };
     for text in [

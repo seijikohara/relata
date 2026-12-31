@@ -1,10 +1,20 @@
 use hyper::{HeaderMap, header::HeaderValue};
 
-use super::{super::parse::parse, *};
+use super::{
+    super::{
+        super::{access::rate, product::Release},
+        parse::parse,
+    },
+    *,
+};
 
 fn try_replies(request: &str, status: u16, body: &str, limit: usize) -> Result<Vec<Reply>, Error> {
     let message = parse(request).unwrap().message;
-    let access = super::super::super::access::rate(&message);
+    let release = match message.path.starts_with("/_plugins") {
+        true => Release::open_search(3, 10),
+        false => Release::elasticsearch(9, 2),
+    };
+    let access = rate(&message, release);
     let kind = if body.starts_with(['{', '[']) {
         "application/json"
     } else {

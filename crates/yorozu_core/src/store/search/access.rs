@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use hyper::Method;
 use serde::de::IgnoredAny;
 
-use super::request::Message;
+use super::{product::Release, request::Message};
 use crate::{Access, Data, Error};
 
 /// The largest number of times that a path can be encoded.
@@ -74,35 +74,99 @@ enum Id {
     Needed,
 }
 
+/// The servers that know an operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Servers {
+    All,
+    /// Elasticsearch, from the major and the minor number of a version.
+    Elasticsearch(u32, u32),
+    /// Every supported version of Elasticsearch.
+    AnyElasticsearch,
+    OpenSearch,
+}
+
 /// The operations that only read with `POST`. Some of them keep a state of the server for
 /// the next page, but they change no data.
-const READING: [(&str, Index, Id); 22] = [
-    ("_analyze", Index::Optional, Id::Missing),
-    ("_count", Index::Optional, Id::Missing),
-    ("_eql/search", Index::Needed, Id::Missing),
-    ("_explain", Index::Needed, Id::Needed),
-    ("_field_caps", Index::Optional, Id::Missing),
-    ("_mget", Index::Optional, Id::Missing),
-    ("_msearch", Index::Optional, Id::Missing),
-    ("_msearch/template", Index::Optional, Id::Missing),
-    ("_mtermvectors", Index::Optional, Id::Missing),
-    ("_pit", Index::Needed, Id::Missing),
-    ("_plugins/_ppl", Index::Missing, Id::Missing),
-    ("_query", Index::Missing, Id::Missing),
-    ("_rank_eval", Index::Optional, Id::Missing),
-    ("_render/template", Index::Missing, Id::Optional),
-    ("_search", Index::Optional, Id::Missing),
-    ("_search/point_in_time", Index::Needed, Id::Missing),
-    ("_search/scroll", Index::Missing, Id::Missing),
-    ("_search/template", Index::Optional, Id::Missing),
-    ("_search_shards", Index::Optional, Id::Missing),
-    ("_termvectors", Index::Needed, Id::Optional),
-    ("_terms_enum", Index::Needed, Id::Missing),
-    ("_validate/query", Index::Optional, Id::Missing),
+///
+/// Elasticsearch 7 reads the path of an unknown operation as `/<index>/<type>/<id>` of a
+/// document, and can create the index. So each operation names the servers that know it.
+const READING: [(&str, Index, Id, Servers); 22] = [
+    ("_analyze", Index::Optional, Id::Missing, Servers::All),
+    ("_count", Index::Optional, Id::Missing, Servers::All),
+    (
+        "_eql/search",
+        Index::Needed,
+        Id::Missing,
+        Servers::AnyElasticsearch,
+    ),
+    ("_explain", Index::Needed, Id::Needed, Servers::All),
+    ("_field_caps", Index::Optional, Id::Missing, Servers::All),
+    ("_mget", Index::Optional, Id::Missing, Servers::All),
+    ("_msearch", Index::Optional, Id::Missing, Servers::All),
+    (
+        "_msearch/template",
+        Index::Optional,
+        Id::Missing,
+        Servers::All,
+    ),
+    ("_mtermvectors", Index::Optional, Id::Missing, Servers::All),
+    (
+        "_pit",
+        Index::Needed,
+        Id::Missing,
+        Servers::AnyElasticsearch,
+    ),
+    (
+        "_plugins/_ppl",
+        Index::Missing,
+        Id::Missing,
+        Servers::OpenSearch,
+    ),
+    (
+        "_query",
+        Index::Missing,
+        Id::Missing,
+        Servers::Elasticsearch(8, 11),
+    ),
+    ("_rank_eval", Index::Optional, Id::Missing, Servers::All),
+    (
+        "_render/template",
+        Index::Missing,
+        Id::Optional,
+        Servers::All,
+    ),
+    ("_search", Index::Optional, Id::Missing, Servers::All),
+    (
+        "_search/point_in_time",
+        Index::Needed,
+        Id::Missing,
+        Servers::OpenSearch,
+    ),
+    ("_search/scroll", Index::Missing, Id::Missing, Servers::All),
+    (
+        "_search/template",
+        Index::Optional,
+        Id::Missing,
+        Servers::All,
+    ),
+    ("_search_shards", Index::Optional, Id::Missing, Servers::All),
+    ("_termvectors", Index::Needed, Id::Optional, Servers::All),
+    (
+        "_terms_enum",
+        Index::Needed,
+        Id::Missing,
+        Servers::Elasticsearch(7, 14),
+    ),
+    (
+        "_validate/query",
+        Index::Optional,
+        Id::Missing,
+        Servers::All,
+    ),
 ];
 
-/// Returns what a message does. A message that is not certain to read is a change.
-pub(super) fn rate(message: &Message) -> Access {
+/// Returns what a message does on a server. A message that is not certain to read is a change.
+pub(super) fn rate(message: &Message, release: Release) -> Access {
     let (path, parameters) = split(&message.path);
     let is_reading = forms(path).is_some_and(|forms| {
         !forms.iter().any(|form| has_folder(form))
@@ -112,7 +176,7 @@ pub(super) fn rate(message: &Message) -> Access {
                 }
                 Method::GET | Method::HEAD => reads_with_get(path, &forms),
                 Method::POST if SQL_PATHS.contains(&path) => reads_sql(message, parameters),
-                Method::POST => reads_with_post(path),
+                Method::POST => reads_with_post(path, release),
                 _ => false,
             }
     });
@@ -226,12 +290,12 @@ fn reads_with_get(path: &str, forms: &[String]) -> bool {
             .any(|words| words.iter().all(|word| has_word(forms, word)))
 }
 
-fn reads_with_post(path: &str) -> bool {
+fn reads_with_post(path: &str, release: Release) -> bool {
     let Some(path) = path.strip_prefix('/') else {
         return false;
     };
     let after_index = path.split_once('/').filter(|(name, _)| is_index(name));
-    READING.iter().any(|(operation, index, id)| {
+    READING.iter().any(|(operation, index, id, servers)| {
         let matches = |path: &str| match path.strip_prefix(operation) {
             Some("") => *id != Id::Needed,
             Some(rest) => {
@@ -241,11 +305,18 @@ fn reads_with_post(path: &str) -> bool {
             None => false,
         };
         let is_after_index = || after_index.is_some_and(|(_, rest)| matches(rest));
-        match index {
-            Index::Missing => matches(path),
-            Index::Optional => matches(path) || is_after_index(),
-            Index::Needed => is_after_index(),
-        }
+        let is_known = match servers {
+            Servers::All => true,
+            Servers::Elasticsearch(major, minor) => release.is_elasticsearch_since(*major, *minor),
+            Servers::AnyElasticsearch => !release.is_open_search(),
+            Servers::OpenSearch => release.is_open_search(),
+        };
+        is_known
+            && match index {
+                Index::Missing => matches(path),
+                Index::Optional => matches(path) || is_after_index(),
+                Index::Needed => is_after_index(),
+            }
     })
 }
 

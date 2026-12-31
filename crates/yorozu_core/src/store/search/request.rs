@@ -44,8 +44,8 @@ pub(super) enum Checked {
 
 impl Checked {
     /// Refuses a message that is not certain to read if the connection is protected.
-    pub fn new(message: Message, permit: Option<Permit>) -> Result<Self, Error> {
-        match (access::rate(&message), permit) {
+    pub fn new(message: Message, release: Release, permit: Option<Permit>) -> Result<Self, Error> {
+        match (access::rate(&message, release), permit) {
             (Access::Read, _) => Ok(Self::Read(Read(message))),
             (Access::Write, Some(permit)) => Ok(Self::Write(Write::new(message, permit))),
             (Access::Write, None) => Err(access::refusal(&message)),

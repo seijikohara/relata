@@ -60,6 +60,11 @@ impl Api {
         Ok((api, info))
     }
 
+    /// Returns the product. Before the sign-in, the version is unknown.
+    pub fn release(&self) -> Result<Release, Error> {
+        self.release.get().copied().ok_or(Error::Closed)
+    }
+
     /// Runs work in the thread of the caller. After a cancellation, the server ends the
     /// requests of the work.
     ///

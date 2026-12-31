@@ -50,7 +50,7 @@ pub(super) struct Answer {
 impl Work<'_> {
     /// Returns the product. Before the sign-in, the version is unknown.
     pub fn release(&self) -> Result<Release, Error> {
-        self.api.release.get().copied().ok_or(Error::Closed)
+        self.api.release()
     }
 
     /// Sends a request that only reads, and returns the JSON of the answer.

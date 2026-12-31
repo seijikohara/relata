@@ -330,7 +330,10 @@ fn check(text: &str) -> Result<(), SyntaxProblem> {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::super::access::rate, *};
+    use super::{
+        super::super::{access::rate, product::Release},
+        *,
+    };
     use crate::Access;
 
     fn message(text: &str) -> Message {
@@ -421,7 +424,8 @@ mod tests {
         let parsed = parse(text).unwrap();
         let body = parsed.message.body.clone().unwrap();
         assert_eq!(body, r#"{"query": "\nSELECT \"a\\b\"\n", "x": 1}"#);
-        assert_eq!(rate(&parsed.message), Access::Read);
+        let release = Release::elasticsearch(9, 2);
+        assert_eq!(rate(&parsed.message, release), Access::Read);
         // The positions behind the text fit again.
         let column = body.find("1}").unwrap() + 1;
         assert_eq!(parsed.position(1, column), text.find("1}"));

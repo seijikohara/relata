@@ -81,6 +81,27 @@ impl Release {
         }
     }
 
+    #[cfg(test)]
+    pub fn without_version(is_elasticsearch: bool) -> Self {
+        let product = match is_elasticsearch {
+            true => Product::Elasticsearch,
+            false => Product::OpenSearch,
+        };
+        Self {
+            product,
+            version: None,
+        }
+    }
+
+    /// Returns whether the server is Elasticsearch with a version or a later one. An unknown
+    /// version can be older.
+    pub fn is_elasticsearch_since(self, major: u32, minor: u32) -> bool {
+        let is_new = self
+            .version
+            .is_some_and(|version| version >= Version(major, minor));
+        !self.is_open_search() && is_new
+    }
+
     pub fn is_open_search(self) -> bool {
         self.product == Product::OpenSearch
     }
