@@ -166,6 +166,8 @@ fn replace_file<T>(
     if control.is_canceled() {
         return Err(Error::Canceled);
     }
+    // A network volume can report a full disk only here.
+    yorozu_core::flush(file.as_file()).map_err(|error| failure(&error))?;
     file.persist(path).map_err(|error| failure(&error.error))?;
     Ok(result)
 }

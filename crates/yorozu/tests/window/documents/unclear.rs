@@ -215,3 +215,29 @@ fn an_edit_during_the_check_starts_from_the_change(cx: &mut TestAppContext) {
     let stock = server.documents_of(&products())[0].get("stock").cloned();
     assert_eq!(stock, Some(Data::integer(78)));
 }
+
+#[gpui_kit::test(iterations = 20)]
+fn a_reading_during_the_application_keeps_the_other_changes(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let (server, documents) = open(&mut desk);
+    desk.edit_document(0, "stock", "77");
+    desk.edit_document(1, "stock", "78");
+    server.fail_next(Request::Read, lost());
+    desk.lose_the_answer(&server, || {});
+    assert!(desk.is_unclear());
+    // The server performs the first change, and refuses the second one.
+    let id = id_of(&documents[1]);
+    server.change(&products(), id, "stock", Data::integer(5));
+    desk.during_the_reading(&[&|window, cx| window.press("cmd-s", cx), &|window, cx| {
+        window.click("apply-changes", cx)
+    }]);
+    let stocks = server.documents_of(&products()).into_iter().take(2);
+    let stocks: Vec<_> = stocks
+        .map(|product| product.get("stock").cloned())
+        .collect();
+    assert_eq!(stocks, [Some(Data::integer(77)), Some(Data::integer(5))]);
+    assert_eq!(
+        desk.pending_documents().unwrap(),
+        "1 change in products: 1 updated"
+    );
+}

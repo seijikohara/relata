@@ -64,13 +64,19 @@ impl Change {
     }
 }
 
+/// A list that "Undo" or "Redo" returns.
+struct State {
+    changes: Vec<Change>,
+    is_unclear: bool,
+}
+
 /// The changes in the order of the user, with the earlier states for "Undo".
 #[derive(Default)]
 pub struct Pending {
     changes: Vec<Change>,
     positions: HashMap<Key, usize>,
-    past: Vec<Vec<Change>>,
-    future: Vec<Vec<Change>>,
+    past: Vec<State>,
+    future: Vec<State>,
     /// The number of the next new document.
     next: u64,
     /// Whether the server possibly has the changes, because it did not answer.
@@ -91,18 +97,23 @@ impl Pending {
         self.changes.get(*self.positions.get(key)?)
     }
 
-    /// Remembers that the server possibly has the changes.
+    /// Remembers that the server possibly has the changes. The other states can contain some of
+    /// them.
     pub fn doubt(&mut self) {
         self.is_unclear = true;
+        for state in self.past.iter_mut().chain(&mut self.future) {
+            state.is_unclear = true;
+        }
     }
 
-    /// Returns whether the server possibly has the changes.
+    /// Returns whether the server possibly has the changes. An empty list has nothing to send.
     pub(super) fn is_unclear(&self) -> bool {
-        self.is_unclear
+        self.is_unclear && !self.changes.is_empty()
     }
 
     /// Removes and returns the changes that the server has. "Undo" cannot use the earlier states
-    /// after that. The list is clear again if the server has none of the remaining changes.
+    /// after that. The list is clear again if the server has none of the remaining changes. The
+    /// other states keep their doubt, because the function does not compare them.
     pub(super) fn resolve(&mut self, find: impl Fn(&Change) -> Finding) -> Vec<Change> {
         let mut found = Vec::new();
         let mut is_unclear = false;
@@ -144,9 +155,6 @@ impl Pending {
     /// Adds changes, or replaces the changes of the same rows. The user undoes all of them
     /// with one step.
     pub fn put(&mut self, changes: impl IntoIterator<Item = Change>) {
-        if self.changes.is_empty() {
-            self.is_unclear = false;
-        }
         self.step(|list, positions| {
             for change in changes {
                 let key = change.key();
@@ -185,11 +193,23 @@ impl Pending {
     fn step(&mut self, edit: impl FnOnce(&mut Vec<Option<Change>>, &mut HashMap<Key, usize>)) {
         let mut list: Vec<Option<Change>> = self.changes.iter().cloned().map(Some).collect();
         edit(&mut list, &mut self.positions);
-        let changes = list.into_iter().flatten().collect();
-        let earlier = std::mem::replace(&mut self.changes, changes);
+        let earlier = self.replace(State {
+            changes: list.into_iter().flatten().collect(),
+            // The server never received the first changes of a new list.
+            is_unclear: self.is_unclear(),
+        });
         self.past.push(earlier);
         self.future.clear();
+    }
+
+    /// Goes to a state, and returns the present one.
+    fn replace(&mut self, state: State) -> State {
+        let present = State {
+            changes: std::mem::replace(&mut self.changes, state.changes),
+            is_unclear: std::mem::replace(&mut self.is_unclear, state.is_unclear),
+        };
         self.index();
+        present
     }
 
     fn index(&mut self) {
@@ -204,9 +224,8 @@ impl Pending {
         let Some(earlier) = self.past.pop() else {
             return false;
         };
-        self.future
-            .push(std::mem::replace(&mut self.changes, earlier));
-        self.index();
+        let present = self.replace(earlier);
+        self.future.push(present);
         true
     }
 
@@ -215,8 +234,8 @@ impl Pending {
         let Some(later) = self.future.pop() else {
             return false;
         };
-        self.past.push(std::mem::replace(&mut self.changes, later));
-        self.index();
+        let present = self.replace(later);
+        self.past.push(present);
         true
     }
 
@@ -402,6 +421,32 @@ mod tests {
         assert!(!pending.undo());
         pending.forget(5);
         assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn a_change_returns_with_its_doubt() {
+        const UNCLEAR: &str = "The database possibly has them already.";
+        const ABSENT: &str = "The database does not have them yet.";
+        let mut pending = Pending::default();
+        pending.put([update(1, 5)]);
+        pending.put([update(2, 5)]);
+        assert_eq!(pending.explain(), ABSENT);
+        pending.doubt();
+        assert_eq!(pending.explain(), UNCLEAR);
+        // The server never received the first change of a new list.
+        pending.clear();
+        pending.put([update(3, 5)]);
+        assert_eq!(pending.explain(), ABSENT);
+
+        assert!(pending.undo() && pending.undo());
+        assert_eq!((pending.changes().len(), pending.explain()), (2, UNCLEAR));
+        // The server possibly has a part of the changes.
+        assert!(pending.undo());
+        assert_eq!((pending.changes().len(), pending.explain()), (1, UNCLEAR));
+        assert!(pending.redo() && pending.redo());
+        assert!(pending.is_empty() && !pending.is_unclear());
+        assert!(pending.redo());
+        assert_eq!((pending.changes().len(), pending.explain()), (1, ABSENT));
     }
 
     #[test]

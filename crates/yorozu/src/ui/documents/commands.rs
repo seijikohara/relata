@@ -33,6 +33,8 @@ fn document_condition(column: &Column, value: Option<&Data>) -> Option<String> {
     let name = Data::text(column.sort_name()?).to_text();
     Some(match value {
         None => format!("{{{name}: {{\"$exists\": false}}}}"),
+        // The condition `null` also finds the documents without the field.
+        Some(Data::Null) => format!("{{{name}: {{\"$type\": \"null\"}}}}"),
         // MongoDB reads operators in an object, and a pattern in a regular expression.
         Some(value @ Data::Object(_)) => format!("{{{name}: {{\"$eq\": {}}}}}", value.to_text()),
         Some(Data::Typed(typed)) if typed.name == "RegExp" => {
@@ -88,7 +90,7 @@ mod tests {
             condition(PlaceKind::Collection, &column, value).unwrap()
         };
         assert_eq!(write(Some(&Data::text("x\"y"))), r#"{"a b": "x\"y"}"#);
-        assert_eq!(write(Some(&Data::Null)), r#"{"a b": null}"#);
+        assert_eq!(write(Some(&Data::Null)), r#"{"a b": {"$type": "null"}}"#);
         assert_eq!(write(None), r#"{"a b": {"$exists": false}}"#);
         let size = Data::Object(vec![("w".to_owned(), Data::integer(1))]);
         assert_eq!(write(Some(&size)), r#"{"a b": {"$eq": {"w": 1}}}"#);
