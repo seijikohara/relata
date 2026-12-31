@@ -148,6 +148,11 @@ impl Read {
         Self::get(format!("/{}?flat_settings=true", encode(name)))
     }
 
+    /// Returns the indexes of a data stream.
+    pub fn data_stream(name: &str) -> Self {
+        Self::get(format!("/_data_stream/{}", encode(name)))
+    }
+
     /// Returns only the mappings of each index.
     pub fn mapping(name: &str) -> Self {
         Self::get(format!("/{}/_mapping", encode(name)))

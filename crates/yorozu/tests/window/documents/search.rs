@@ -336,6 +336,35 @@ fn a_data_stream_accepts_new_documents(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn only_a_deletion_from_the_newest_index_of_a_data_stream_has_an_undo(cx: &mut TestAppContext) {
+    const NEWEST: &str = ".ds-page-views-000002";
+    let mut desk = Desk::new(cx);
+    let server = desk.open_search();
+    assert_eq!(server.send("POST", "/page-views/_rollover", "").0, 200);
+    let content = r#"{"@timestamp": "2026-12-31T00:00:00Z", "path": "/"}"#;
+    assert_eq!(server.send("PUT", "/page-views/_create/v", content).0, 201);
+    desk.open_place(SEARCH, &stream());
+    let count = desk.document_count();
+    let last = count - 1;
+    assert_eq!(desk.text_of(last, "_index"), NEWEST);
+    let delete = |desk: &mut Desk<'_>, row: usize| {
+        desk.select_document(row, "path");
+        desk.press("cmd-backspace");
+        desk.press("cmd-s");
+        desk.click("apply-changes");
+        assert_eq!(desk.pending_documents(), None);
+        assert_eq!(desk.document_count(), count - 1);
+        desk.has_element("continue")
+    };
+    assert!(delete(&mut desk, last));
+    desk.click("continue");
+    desk.click("apply-changes");
+    let path = on_server(&server, NEWEST, "v", "path");
+    assert_eq!(path, Some(Data::text("/")));
+    assert!(!delete(&mut desk, 0));
+}
+
+#[gpui_kit::test]
 fn a_value_becomes_a_query(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open_index(PRODUCTS);

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{
-    ChangeReport, Document, DocumentChange, Permit, Place, SearchStore,
+    ChangeReport, Document, DocumentChange, Permit, Place, PlaceKind, SearchStore,
     changes::{self, Draft, drafts, look, undo},
     failure, json,
     mapping::missing_content,
@@ -30,7 +30,7 @@ impl SearchStore {
             });
         }
         self.api.run(control, Access::Write, async |work| {
-            let targets = check_content(work, changes, &drafts).await?;
+            let targets = check_content(work, place, changes, &drafts).await?;
             let mut undos = Vec::new();
             let mut indexes = Vec::new();
             let mut applied = 0;
@@ -82,7 +82,7 @@ impl SearchStore {
 /// The names that receive the changes.
 #[derive(Debug)]
 struct Targets {
-    /// Whether the previous content of the changes is known.
+    /// Whether the app can restore the state before the changes.
     is_restorable: bool,
     /// The descriptions of the indexes of each name.
     indexes: BTreeMap<String, Data>,
@@ -96,12 +96,14 @@ impl Targets {
     }
 }
 
-/// Reads whether the indexes store the complete documents.
+/// Reads whether the indexes store the complete documents, and whether they accept a deleted
+/// document again.
 ///
 /// The server creates a missing index for a new document, so the check also protects an index
 /// that another user deleted.
 async fn check_content(
     work: &Work<'_>,
+    place: &Place,
     changes: &[DocumentChange],
     drafts: &[Option<Draft>],
 ) -> Result<Targets, Error> {
@@ -133,7 +135,37 @@ async fn check_content(
             _ => {}
         }
     }
+    let deletions = changes.iter().zip(drafts);
+    let deletions = deletions.filter(|(change, _)| matches!(change, DocumentChange::Delete(_)));
+    let sources: Vec<&str> = deletions
+        .filter_map(|(_, draft)| Some(draft.as_ref()?.target.as_str()))
+        .collect();
+    if targets.is_restorable && place.kind == PlaceKind::DataStream && !sources.is_empty() {
+        // The server stores a new document only in the newest index of a data stream.
+        let newest = newest_index(work, place.name()).await?;
+        let mut sources = sources.into_iter();
+        targets.is_restorable = sources.all(|index| Some(index) == newest.as_deref());
+    }
     Ok(targets)
+}
+
+/// Returns the index that receives the new documents of a data stream. Returns `None` if the
+/// server does not tell it.
+async fn newest_index(work: &Work<'_>, stream: &str) -> Result<Option<String>, Error> {
+    let answer = match work.read(&Read::data_stream(stream)).await {
+        Err(Error::Server(error)) => {
+            log::debug!("The newest index of {stream} is unknown: {error}");
+            return Ok(None);
+        }
+        answer => answer?,
+    };
+    let streams = json::list_at(&answer, &["data_streams"]);
+    let indexes = streams
+        .first()
+        .map(|stream| json::list_at(stream, &["indices"]));
+    let newest = indexes.and_then(<[Data]>::last);
+    let newest = newest.and_then(|index| json::text_at(index, &["index_name"]));
+    Ok(newest.map(str::to_owned))
 }
 
 /// Reads the current state of a document.

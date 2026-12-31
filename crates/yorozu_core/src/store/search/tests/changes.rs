@@ -188,3 +188,67 @@ fn a_conflict_names_the_routing() {
         assert_eq!((report.applied, report.failure), (1, None));
     }
 }
+
+/// The document with the identifier 1 in an index of the data stream `logs`.
+fn logged(index: &str) -> String {
+    format!(
+        r#"{{"_index": "{index}", "_id": "1", "_seq_no": 4, "_primary_term": 1, "found": true,
+            "_source": {{"n": 1}}}}"#
+    )
+}
+
+/// Starts a server with a data stream. The server gives the answer to the question for its
+/// indexes.
+fn host_with_stream(status: u16, indexes: &'static str) -> Host {
+    let host = Host::start_with("elastic", Password::text("pw"), move |line, _, _| {
+        let name = line.split('/').nth(1).unwrap_or_default();
+        let index = name.split('?').next().unwrap_or_default();
+        match line {
+            "GET /" => ok(DESCRIPTION),
+            "GET /_data_stream/logs" => Answer::Json(status, indexes.to_owned()),
+            line if line.ends_with("?flat_settings=true") => {
+                ok(format!(r#"{{"{index}": {{"mappings": {{}}}}}}"#))
+            }
+            line if line.starts_with("GET") => ok(logged(index)),
+            _ => ok(SAVED.replace("orders", index)),
+        }
+    });
+    host.unwrap()
+}
+
+#[test]
+fn only_the_newest_index_of_a_data_stream_gets_its_documents_back() {
+    const STREAM: &str = r#"{"data_streams": [{"name": "logs", "indices": [
+        {"index_name": ".ds-logs-1", "index_uuid": "a"},
+        {"index_name": ".ds-logs-2", "index_uuid": "b"}]}]}"#;
+    let place = Place::new(PlaceKind::DataStream, ["logs"]);
+    let present = |index: &str| {
+        let mut hit = Data::parse(&logged(index)).unwrap();
+        crate::store::search::changes::document(&place, &mut hit)
+    };
+    let [old, new] = [".ds-logs-1", ".ds-logs-2"].map(present);
+    let delete = |document: &Document| DocumentChange::Delete(document.clone());
+    for (changes, status, answer, undo) in [
+        (vec![delete(&new)], 200, STREAM, 1),
+        // The server would store the document in the newest index.
+        (vec![delete(&old)], 200, STREAM, 0),
+        (vec![delete(&new), delete(&old)], 200, STREAM, 0),
+        (vec![set(&old, 2), delete(&new)], 200, STREAM, 2),
+        // The app does not know the newest index.
+        (vec![delete(&new)], 403, FORBIDDEN, 0),
+        (vec![delete(&new)], 200, r#"{"data_streams": []}"#, 0),
+        // A change keeps its index.
+        (vec![set(&old, 2)], 403, FORBIDDEN, 1),
+    ] {
+        let host = host_with_stream(status, answer);
+        let report = host.apply_to(&place, &changes).unwrap();
+        assert_eq!((report.applied, &report.failure), (changes.len(), &None));
+        assert_eq!(report.undo.len(), undo, "{changes:?}");
+    }
+    // An alias keeps its reversal, because a request can name the index.
+    let host = host_with_stream(403, FORBIDDEN);
+    let alias = Place::new(PlaceKind::Alias, ["shop"]);
+    let report = host.apply_to(&alias, &[delete(&old)]).unwrap();
+    assert_eq!((report.applied, report.undo.len()), (1, 1));
+    assert!(host.requests("_data_stream").is_empty());
+}

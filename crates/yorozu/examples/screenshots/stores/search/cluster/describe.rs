@@ -88,6 +88,27 @@ impl Cluster {
         ])
     }
 
+    /// Describes a data stream. The last index receives the new documents.
+    pub(super) fn describe_stream(&self, name: &str) -> Result<Answer, Answer> {
+        let parts = self.streams.get(name);
+        let parts = parts.ok_or_else(|| Answer::missing_index(name))?;
+        let indexes = parts.iter().map(|part| {
+            object([
+                ("index_name", Data::text(part)),
+                ("index_uuid", Data::Text(uuid(part))),
+            ])
+        });
+        let stream = object([
+            ("name", Data::text(name)),
+            ("timestamp_field", json(r#"{"name": "@timestamp"}"#)),
+            ("indices", Data::Array(indexes.collect())),
+        ]);
+        Ok(Answer::ok(object([(
+            "data_streams",
+            Data::Array(vec![stream]),
+        )])))
+    }
+
     /// Lists the indexes. The hidden ones need a parameter.
     pub(super) fn sizes(&self, name: Option<&str>, address: &Address) -> Result<Answer, Answer> {
         let names = match name {

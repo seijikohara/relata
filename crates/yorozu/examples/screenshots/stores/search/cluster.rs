@@ -149,6 +149,7 @@ impl Cluster {
             ("GET", ["_cat", "indices", name]) => self.sizes(Some(name), &address),
             ("GET", ["_cluster", "health"]) => Ok(Answer::ok(self.health())),
             ("GET", ["_field_caps"]) => Ok(Answer::ok(json("{}"))),
+            ("GET", ["_data_stream", name]) => self.describe_stream(name),
             ("POST", ["_aliases"]) => Ok(self.change_aliases(&content)),
             ("POST", [name, "_search", "point_in_time"]) => self.open_point(name),
             ("DELETE", ["_search", "point_in_time"]) => Ok(self.close_points(&content)),
@@ -159,6 +160,7 @@ impl Cluster {
             ("POST", [name, "_refresh"]) => self
                 .resolve(name)
                 .map(|_| Answer::ok(object([("_shards", super::answers::shards())]))),
+            ("POST", [name, "_rollover"]) => self.roll_over(name),
             ("POST", [name, "_delete_by_query"]) => self.delete_found(name, &content, body),
             ("GET", [name, "_mapping"]) => self.describe(name, true),
             ("GET", [name, "_doc", id]) => self.find(name, id, &address),
@@ -289,6 +291,23 @@ impl Cluster {
             ("shards_acknowledged", Data::Bool(true)),
             ("index", Data::text(name)),
         ]))
+    }
+
+    /// Adds a new index to a data stream.
+    fn roll_over(&mut self, name: &str) -> Result<Answer, Answer> {
+        let parts = self.streams.get_mut(name);
+        let parts = parts.ok_or_else(|| Answer::missing_index(name))?;
+        let old = parts.last().cloned().unwrap_or_default();
+        let new = format!(".ds-{name}-{:06}", parts.len() + 1);
+        parts.push(new.clone());
+        let mappings = self.indexes[&old].mappings.clone();
+        self.indexes.insert(new.clone(), Index::new(mappings, []));
+        Ok(Answer::ok(object([
+            ("acknowledged", Data::Bool(true)),
+            ("old_index", Data::Text(old)),
+            ("new_index", Data::Text(new)),
+            ("rolled_over", Data::Bool(true)),
+        ])))
     }
 
     fn delete_index(&mut self, name: &str) -> Result<Answer, Answer> {

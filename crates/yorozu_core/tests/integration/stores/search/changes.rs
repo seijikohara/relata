@@ -348,6 +348,38 @@ fn a_document_of_an_alias_and_of_a_data_stream_can_change() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
+fn only_the_newest_index_of_a_data_stream_gets_its_documents_back() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let template = r#"{"index_patterns": ["rolled*"], "data_stream": {}}"#;
+    server.send("PUT", "/_index_template/rolled", template);
+    server.send("PUT", "/_data_stream/rolled", "");
+    let content = r#"{"@timestamp": "2026-12-31T00:00:00Z", "n": 1}"#;
+    for id in ["old", "new"] {
+        let path = format!("/rolled/_create/{id}?refresh=true");
+        server.send("PUT", &path, content);
+        if id == "old" {
+            server.send("POST", "/rolled/_rollover", "");
+        }
+    }
+    let place = Place::new(PlaceKind::DataStream, ["rolled"]);
+    let start = contents(&store, &place);
+    assert_eq!(start.len(), 2);
+    let new = find(&store, &place, "new").unwrap();
+    let report = apply(&store, &place, &[DocumentChange::Delete(new)]).unwrap();
+    assert_eq!((report.applied, report.undo.len()), (1, 1));
+    let undone = apply(&store, &place, &report.undo).unwrap();
+    assert_eq!((undone.applied, &undone.failure), (1, &None));
+    assert_eq!(contents(&store, &place), start);
+    // The server would store the document in the newest index.
+    let old = find(&store, &place, "old").unwrap();
+    let report = apply(&store, &place, &[DocumentChange::Delete(old)]).unwrap();
+    assert_eq!((report.applied, report.undo.len()), (1, 0));
+    assert_eq!(contents(&store, &place).len(), 1);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
 fn an_index_without_its_content_protects_the_documents() {
     let server = TestServer::shared();
     let store = server.open();
