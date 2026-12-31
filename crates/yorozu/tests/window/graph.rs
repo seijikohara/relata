@@ -193,3 +193,28 @@ fn a_table_without_nodes_has_no_picture(cx: &mut TestAppContext) {
     assert_eq!(desk.console_results(&console), [(View::Table, 5)]);
     assert!(desk.cx.update(|cx| console.read(cx).graph().is_none()));
 }
+
+#[gpui_kit::test]
+fn another_node_does_not_show_the_last_expansion(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let (server, _, view) = show(&mut desk, PURCHASES);
+    let select = |desk: &mut Desk<'_>, node: usize| {
+        desk.begin(|_, cx| {
+            view.update(cx, |view, cx| view.select(Some(Selection::Node(node)), cx));
+        });
+    };
+    let outcome = |desk: &mut Desk<'_>| desk.cx.update(|cx| view.read(cx).outcome().cloned());
+    select(&mut desk, 0);
+    server.fail_next(Request::Run, Error::Closed);
+    desk.click("expand");
+    assert!(outcome(&mut desk).is_some());
+    select(&mut desk, 1);
+    assert_eq!(outcome(&mut desk), None);
+
+    // The answer arrives after the user selected another node.
+    select(&mut desk, 0);
+    desk.begin(|window, cx| window.click("expand", cx));
+    select(&mut desk, 1);
+    desk.finish();
+    assert_eq!(outcome(&mut desk), None);
+}

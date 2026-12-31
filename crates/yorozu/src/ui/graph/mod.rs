@@ -47,6 +47,7 @@ pub enum Selection {
 
 /// The search for the relationships of a node.
 struct Expansion {
+    node: usize,
     control: Control,
     /// Without the task, the answer of the database changes nothing.
     _task: Task<()>,
@@ -207,6 +208,8 @@ impl GraphView {
             return;
         }
         self.selection = selection;
+        // The text belongs to the previous node.
+        self.outcome = None;
         let value = match selection {
             Some(Selection::Node(index)) => self.graph.nodes().get(index).map(|node| {
                 let value = Data::Node(Box::new(node.node.clone()));
@@ -235,10 +238,11 @@ impl GraphView {
 
     /// Adds the relationships of the selected node.
     pub fn expand(&mut self, cx: &mut Context<Self>) {
-        let Some(node) = self.selected_node().filter(|_| self.can_expand()) else {
+        let Some(index) = self.selected_node().filter(|_| self.can_expand()) else {
             return;
         };
-        let (Some(source), Some(node)) = (self.source.clone(), self.graph.nodes().get(node)) else {
+        let (Some(source), Some(node)) = (self.source.clone(), self.graph.nodes().get(index))
+        else {
             return;
         };
         let (id, control) = (node.node.id.clone(), Control::default());
@@ -252,6 +256,7 @@ impl GraphView {
         });
         self.outcome = None;
         self.expansion = Some(Expansion {
+            node: index,
             control,
             _task: task,
         });
@@ -266,8 +271,8 @@ impl GraphView {
     }
 
     fn receive(&mut self, result: Result<Found, Error>, cx: &mut Context<Self>) {
-        self.expansion = None;
-        self.outcome = Some(match result {
+        let expansion = self.expansion.take();
+        let outcome = match result {
             Ok(found) => self.add(found, cx),
             Err(Error::Canceled) => Outcome {
                 text: "Stopped".into(),
@@ -277,7 +282,11 @@ impl GraphView {
                 text: error.to_string().into(),
                 is_problem: true,
             },
-        });
+        };
+        // The user can have selected another node during the search.
+        let node = expansion.map(|expansion| expansion.node);
+        let is_selected = node.is_some() && self.selected_node() == node;
+        self.outcome = is_selected.then_some(outcome);
         cx.notify();
     }
 
