@@ -33,9 +33,18 @@ SET counter 1
 ";
 
 impl Scene<'_> {
-    /// Opens a console with a text, and presses keys.
+    /// Connects to all servers, opens a console with a text, and presses keys.
     fn console(&mut self, id: &'static str, text: &'static str, keys: &'static str) -> Result<()> {
         self.open_stores()?;
+        self.open_console(id, text, keys)
+    }
+
+    fn open_console(
+        &mut self,
+        id: &'static str,
+        text: &'static str,
+        keys: &'static str,
+    ) -> Result<()> {
         self.shell(|shell, window, cx| {
             shell.open_editor(Some(id.into()), None, window, cx);
             let console = shell.console().expect("the tab shows a console").clone();
@@ -94,7 +103,8 @@ impl Scene<'_> {
 
     /// Shows the purchases of a customer, and selects a node.
     pub fn graph(&mut self) -> Result<()> {
-        self.console(RECOMMENDATIONS, PURCHASES, "cmd-enter")?;
+        self.open_graph(PlaceKind::Label, "Customer")?;
+        self.open_console(RECOMMENDATIONS, PURCHASES, "cmd-enter")?;
         let shell = self.shell.clone();
         self.update(|_, _| {})?;
         self.update(|_, cx| {
