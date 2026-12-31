@@ -2,8 +2,7 @@ name: Servers
 
 on:
   push:
-    # Temporary: the feature branches run the workflow during the development.
-    branches: [develop, "feat/stores*"]
+    branches: [develop]
   pull_request:
 
 permissions:
