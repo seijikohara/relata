@@ -124,7 +124,9 @@ fn the_search_finds_a_setting(cx: &mut TestAppContext) {
     desk.press("enter");
     assert!(desk.shows_text("Uppercase keywords"));
     desk.press("escape");
-    assert_eq!(desk.names("TreeItem"), ["Tables", "SQL", "Appearance"]);
+    // The tree with the connections is behind the settings.
+    let names = desk.names("TreeItem");
+    assert!(names.ends_with(&["Tables", "SQL", "Appearance"].map(ToOwned::to_owned)));
     desk.press("escape");
     assert!(!desk.has_dialog());
 }

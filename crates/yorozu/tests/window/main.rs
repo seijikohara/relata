@@ -18,6 +18,7 @@ mod menu;
 mod quit;
 mod review;
 mod settings;
+mod sidebar;
 mod sql;
 mod stage;
 mod stores;
@@ -110,8 +111,11 @@ impl<'a> Desk<'a> {
         self.cx.run_until_parked();
     }
 
-    fn press(&mut self, key: &str) {
-        self.act(|window, cx| window.press(key, cx));
+    /// Presses keys one after another. Spaces separate the keys.
+    fn press(&mut self, keys: &str) {
+        for key in keys.split(' ') {
+            self.act(|window, cx| window.press(key, cx));
+        }
     }
 
     fn write(&mut self, text: &str) {
