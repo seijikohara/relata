@@ -1,5 +1,6 @@
 //! Writes documents as strict JSON, which every other program reads.
 
+use jiff::Timestamp;
 use yorozu_core::{Data, Fields, StoreKind, Typed};
 
 use crate::format;
@@ -13,6 +14,53 @@ pub fn write(value: &Data, kind: StoreKind) -> String {
     let mut text = String::new();
     write_value(&mut text, value, kind);
     text
+}
+
+/// Returns a content of MongoDB for [`write`] that has the canonical form of Extended JSON. Each
+/// number then has the name of its type.
+pub fn canonical(value: &Data) -> Data {
+    let named = |name: &str, value: Data| Data::Object(vec![(name.to_owned(), value)]);
+    let list = |parts: &[Data]| parts.iter().map(canonical).collect::<Vec<_>>();
+    match value {
+        Data::Number(number) => named(number_type(number), Data::text(number)),
+        Data::Array(parts) => Data::Array(list(parts)),
+        Data::Object(fields) => {
+            let fields = fields.iter();
+            Data::Object(
+                fields
+                    .map(|(name, value)| (name.clone(), canonical(value)))
+                    .collect(),
+            )
+        }
+        Data::Typed(typed) => match (typed.name.as_str(), typed.arguments.as_slice()) {
+            ("NumberLong", [number]) => named("$numberLong", number.clone()),
+            ("ISODate", [Data::Text(date)]) => match date.parse::<Timestamp>() {
+                Ok(date) => {
+                    let milliseconds = Data::text(date.as_millisecond().to_string());
+                    named("$date", named("$numberLong", milliseconds))
+                }
+                // The library knows only the years with four digits.
+                Err(_) => value.clone(),
+            },
+            // The other types have no number, or their form is the same.
+            ("Code" | "DBRef" | "DBPointer", parts) => Data::typed(&typed.name, list(parts)),
+            _ => value.clone(),
+        },
+        value => value.clone(),
+    }
+}
+
+/// Returns the name of the type that MongoDB stores for a number of the console.
+fn number_type(number: &str) -> &'static str {
+    // An integer has no negative zero. NaN and Infinity have letters.
+    let is_integer = number != "-0" && number.parse::<i128>().is_ok();
+    if !is_integer {
+        "$numberDouble"
+    } else if number.parse::<i32>().is_ok() {
+        "$numberInt"
+    } else {
+        "$numberLong"
+    }
 }
 
 /// Returns the fields of a document for a file. A node and a relationship get fields for the
@@ -178,6 +226,42 @@ mod tests {
             let written = write(&Data::parse(text).unwrap(), StoreKind::MongoDb);
             assert_eq!(written, json);
             serde_json::from_str::<serde_json::Value>(&written).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_canonical_form_keeps_the_types() {
+        let cases = [
+            ("5", r#"{"$numberInt": "5"}"#),
+            ("2147483648", r#"{"$numberLong": "2147483648"}"#),
+            (r#"NumberLong("5")"#, r#"{"$numberLong": "5"}"#),
+            ("5.0", r#"{"$numberDouble": "5.0"}"#),
+            ("-0", r#"{"$numberDouble": "-0"}"#),
+            ("1e21", r#"{"$numberDouble": "1e21"}"#),
+            ("NaN", r#"{"$numberDouble": "NaN"}"#),
+            (r#"NumberDecimal("1.50")"#, r#"{"$numberDecimal": "1.50"}"#),
+            (
+                r#"ISODate("2026-12-31T09:30:00.123Z")"#,
+                r#"{"$date": {"$numberLong": "1798709400123"}}"#,
+            ),
+            (
+                r#"ISODate("1969-12-31T23:59:59.999Z")"#,
+                r#"{"$date": {"$numberLong": "-1"}}"#,
+            ),
+            ("Timestamp(7, 1)", r#"{"$timestamp": {"t": 7, "i": 1}}"#),
+            ("MinKey()", r#"{"$minKey": 1}"#),
+            (
+                r#"DBRef("a", 1)"#,
+                r#"{"$ref": "a", "$id": {"$numberInt": "1"}}"#,
+            ),
+            (
+                r#"{a: [1, {b: null}]}"#,
+                r#"{"a": [{"$numberInt": "1"}, {"b": null}]}"#,
+            ),
+        ];
+        for (text, json) in cases {
+            let value = canonical(&Data::parse(text).unwrap());
+            assert_eq!(write(&value, StoreKind::MongoDb), json);
         }
     }
 

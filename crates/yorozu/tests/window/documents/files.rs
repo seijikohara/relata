@@ -47,6 +47,37 @@ fn a_file_contains_all_documents_of_the_condition(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_file_can_keep_the_types_of_the_numbers(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let place = collection("products");
+    let id = server.documents_of(&place)[0].get("_id").unwrap().clone();
+    let views = Data::typed("NumberLong", [Data::text("5")]);
+    server.change(&place, &id, "views", views);
+    desk.open_place(CATALOG, &place);
+    let first = |text: String| -> serde_json::Value {
+        serde_json::from_str(text.lines().next().unwrap()).unwrap()
+    };
+    let relaxed = first(desk.write_documents("relaxed.ndjson", 1));
+    assert_eq!(relaxed["views"], serde_json::json!(5));
+
+    let path = desk.folder.path().join("canonical.ndjson");
+    desk.press("shift-cmd-e");
+    desk.act(|window, cx| window.within("format").click(2_usize, cx));
+    // A table has no types.
+    assert!(!desk.has_element("keep-types"));
+    desk.act(|window, cx| window.within("format").click(1_usize, cx));
+    desk.click("keep-types");
+    desk.click("export-file");
+    desk.cx.simulate_new_path_selection(|_| Some(path.clone()));
+    desk.act(|_, _| {});
+    let canonical = first(std::fs::read_to_string(path).unwrap());
+    assert_eq!(canonical["views"], serde_json::json!({"$numberLong": "5"}));
+    assert!(canonical["stock"]["$numberInt"].is_string(), "{canonical}");
+    assert_eq!(canonical["_id"], relaxed["_id"]);
+}
+
+#[gpui_kit::test]
 fn a_failure_leaves_no_file(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let server = desk.open_catalog();
