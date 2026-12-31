@@ -349,7 +349,7 @@ impl Grid {
     pub fn restore_order(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let grid = cx.weak_entity();
         self.table.update(cx, |table, cx| {
-            // The table reads the order of its columns only in this builder.
+            // The table reads the order of its columns only in the builder.
             let empty = TableState::new(Delegate::new(grid), window, cx);
             *table = std::mem::replace(table, empty).multi_sort(true);
             cx.notify();

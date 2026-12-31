@@ -168,7 +168,7 @@ impl Pending {
     }
 
     /// Forgets the first changes, because the server has them. The earlier states have them
-    /// too, so "Undo" does not return to these states.
+    /// too, so "Undo" cannot use the earlier states.
     pub fn forget(&mut self, count: usize) {
         self.changes.drain(..count.min(self.changes.len()));
         self.past.clear();
