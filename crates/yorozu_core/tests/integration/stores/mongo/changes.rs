@@ -2,7 +2,10 @@
 
 use std::{thread, time::Instant};
 
-use mongodb::bson::{Bson, Document as Fields, doc};
+use mongodb::{
+    ClientSession,
+    bson::{Bson, Document as Fields, doc},
+};
 use yorozu_core::{
     ChangeReport, Control, Data, DataStore, Document, DocumentChange, DocumentQuery, Error, Place,
     PlaceKind,
@@ -224,9 +227,7 @@ fn of_mongo_keep_the_work_of_other_users() {
     let place = create(&server, database);
     let store = server.open();
     let shown = read(&store, &place);
-    let session = server.admin(doc! { "startSession": 1 });
-    let session = session.get_document("id").unwrap();
-    server.run(database, in_transaction(session, 2));
+    let session = change_in_transaction(&server, database, 2);
     let changes = [
         replace(
             &shown[0],
@@ -239,7 +240,7 @@ fn of_mongo_keep_the_work_of_other_users() {
     ];
     let error = apply(&store, &place, &changes).unwrap_err();
     assert_eq!(error, Error::Conflict("the document 2".to_owned()));
-    server.admin(end_of_transaction(session));
+    server.abort(session);
     assert_eq!(apply(&store, &place, &changes).unwrap().applied, 2);
 }
 
@@ -247,7 +248,7 @@ fn of_mongo_keep_the_work_of_other_users() {
 #[ignore = "needs a server, see docs/development.md"]
 fn of_mongo_follow_the_rules_of_the_place() {
     let server = single();
-    let database = "of_places";
+    let database = "of_rules";
     let items = create(&server, database);
     let store = server.open();
     let documents = store.documents().unwrap();
@@ -328,9 +329,7 @@ fn of_mongo_stop_after_a_cancellation() {
     let shown = read(&store, &place);
     let original = find(&server, &place, doc! {});
     // Another client changed the document in a transaction, so the change waits.
-    let session = server.admin(doc! { "startSession": 1 });
-    let session = session.get_document("id").unwrap();
-    server.run(database, in_transaction(session, 2));
+    let session = change_in_transaction(&server, database, 2);
     let change = [DocumentChange::Delete(shown[1].clone())];
     let documents = store.documents().unwrap();
     let permit = store.permit().unwrap();
@@ -344,22 +343,14 @@ fn of_mongo_stop_after_a_cancellation() {
         assert!(start.elapsed() < SHORT);
         assert_eq!(open_operations(&server, database), 0);
     });
-    server.admin(end_of_transaction(session));
+    server.abort(session);
     assert_eq!(find(&server, &place, doc! {}), original);
     assert_eq!(apply(&store, &place, &change).unwrap().applied, 1);
 }
 
-/// Creates a command that changes a document in a new transaction of a session.
-fn in_transaction(session: &Fields, id: i32) -> Fields {
+/// Changes a document in a transaction of another client, and does not end the
+/// transaction.
+fn change_in_transaction(server: &Mongo, database: &str, id: i32) -> ClientSession {
     let update = doc! { "q": { "_id": id }, "u": { "$set": { "size": 7 } } };
-    doc! {
-        "update": "items", "updates": [update], "lsid": session.clone(), "txnNumber": 1_i64,
-        "startTransaction": true, "autocommit": false,
-    }
-}
-
-fn end_of_transaction(session: &Fields) -> Fields {
-    doc! {
-        "abortTransaction": 1, "lsid": session.clone(), "txnNumber": 1_i64, "autocommit": false,
-    }
+    server.begin(database, doc! { "update": "items", "updates": [update] })
 }

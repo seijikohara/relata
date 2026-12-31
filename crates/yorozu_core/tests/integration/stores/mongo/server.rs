@@ -9,7 +9,7 @@ use std::{
 };
 
 use mongodb::{
-    Client,
+    Client, ClientSession,
     bson::{Document, doc},
     options::{ClientOptions, Credential, Tls as DriverTls, TlsOptions},
 };
@@ -184,6 +184,24 @@ impl Mongo {
 
     pub fn admin(&self, command: Document) -> Document {
         self.run("admin", command)
+    }
+
+    /// Runs a command in a transaction that another client starts.
+    pub fn begin(&self, database: &str, command: Document) -> ClientSession {
+        let database = self.client().database(database);
+        self.runtime.block_on(async {
+            let mut session = database.client().start_session().await.unwrap();
+            session.start_transaction().await.unwrap();
+            let command = database.run_command(command);
+            command.session(&mut session).await.unwrap();
+            session
+        })
+    }
+
+    /// Discards the changes of a transaction.
+    pub fn abort(&self, mut session: ClientSession) {
+        let end = async { session.abort_transaction().await };
+        self.runtime.block_on(end).unwrap();
     }
 
     /// Returns a profile without encryption for the server.
