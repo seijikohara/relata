@@ -145,7 +145,7 @@ impl KeysTab {
                 && !open.is_gone
                 && !open.reading.is_running()
                 && self.pending.created(&open.name).is_none()
-                && self.scan.key(&open.name).is_none()
+                && self.scan.key(&open.name).is_none_or(|key| key.is_gone)
         });
         if is_lost {
             // The key existed only in the changes.

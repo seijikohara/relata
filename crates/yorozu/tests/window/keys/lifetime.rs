@@ -157,3 +157,32 @@ fn a_new_key_can_have_the_name_of_an_ended_key(cx: &mut TestAppContext) {
         Some(KeyItems::Text(b"newer".into()))
     );
 }
+
+#[gpui_kit::test]
+fn the_undo_of_a_key_with_the_name_of_an_ended_key_closes_it(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_ending_key("page:home", "5 s");
+    server.delete("page:home");
+    desk.wait(6);
+    // The list still shows the earlier key.
+    let row = desk.key_rows()[0].clone();
+    assert!(row.contains(", Gone"), "{row}");
+    for is_undo in [true, false] {
+        desk.click("new-key");
+        desk.write("page:home");
+        desk.press("tab");
+        desk.press("tab");
+        desk.write("new");
+        desk.click("perform");
+        assert_eq!(desk.label("key-name").as_deref(), Some("page:home"));
+        if is_undo {
+            desk.press("cmd-z");
+        } else {
+            desk.click("discard");
+        }
+        // The right side asks for another key.
+        assert!(!desk.has("key-name"));
+        assert_eq!(desk.unfinished_keys(), None);
+    }
+}
