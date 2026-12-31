@@ -73,7 +73,7 @@ impl RedisStore {
             })?;
             match self.send_with(&wire, &commands, script, control) {
                 // The server can have performed a change before the connection ended.
-                Err(Error::ConnectionLost(_)) if access == Access::Read && !is_retry => {
+                Err(Error::ConnectionLost(_)) if (access == Access::Read || !is_retry) && !is_retry => {
                     is_retry = true;
                 }
                 Ok(answers) => {
