@@ -35,9 +35,10 @@ use super::{
 use crate::{
     actions::{
         About, AddConnection, CloseTab, CloseWindow, DiscardChanges, Export, FilterSidebar, Find,
-        Import, LargerText, Minimize, NewComparison, NewEditor, NextTab, OpenFile, PreviousTab, Quit,
-        Refresh, ResetTextSize, ReviewChanges, ShowCommands, ShowHistory, ShowSettings, ShowTab,
-        SmallerText, ToggleInspector, ToggleProtection, ToggleSidebar, WINDOW_CONTEXT, Zoom,
+        Import, LargerText, Minimize, NewComparison, NewEditor, NextTab, OpenFile, PreviousTab,
+        Quit, Refresh, ResetTextSize, ReviewChanges, ShowCommands, ShowHistory, ShowSettings,
+        ShowTab, SmallerText, ToggleInspector, ToggleProtection, ToggleSidebar, WINDOW_CONTEXT,
+        Zoom,
     },
     model::{
         ConnectionId, Connections, ConnectionsEvent, Entry, History, PasswordSource,
@@ -446,8 +447,7 @@ impl Shell {
         // The commands for changes depend on the tab.
         let content = match place.kind.opens() {
             Opens::Documents => {
-                let tab =
-                    cx.new(|cx| DocumentsTab::new(connections, id, store, place, window, cx));
+                let tab = cx.new(|cx| DocumentsTab::new(connections, id, store, place, window, cx));
                 cx.observe(&tab, |_, _, cx| cx.notify()).detach();
                 Content::Documents(tab)
             }

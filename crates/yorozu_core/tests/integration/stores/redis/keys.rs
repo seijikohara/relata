@@ -276,5 +276,22 @@ fn a_document_keeps_its_expiry() {
     let error = super::try_apply(&store, &[change]).unwrap_err();
     assert_eq!(error, Error::Conflict("the key doc".to_owned()));
     apply(&store, &undo);
-    assert_eq!(elements(&store, "doc"), KeyItems::Json(before));
+    assert_eq!(elements(&store, "doc"), KeyItems::Json(before.clone()));
+
+    // The server writes some numbers in another form.
+    let set = |before: &Data, after: &str| yorozu_core::KeyChange::SetJson {
+        name: name.clone(),
+        before: before.clone(),
+        after: Data::parse(after).unwrap(),
+    };
+    let first = Data::parse("[1e3, 1.50]").unwrap();
+    let undo = apply(
+        &store,
+        &[set(&before, "[1e3, 1.50]"), set(&first, "{\"n\": 2.0e2}")],
+    );
+    assert_eq!(undo.len(), 2);
+    apply(&store, &undo);
+    let entry = content(&store, &name).unwrap();
+    assert_eq!(entry.items, KeyItems::Json(before));
+    assert!(entry.entry.expires_in.unwrap() > Duration::from_secs(900));
 }

@@ -4,6 +4,7 @@ mod changes;
 mod console;
 mod keys;
 mod sign_in;
+mod transactions;
 
 use std::{
     fs,

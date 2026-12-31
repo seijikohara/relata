@@ -128,7 +128,32 @@ mod tests {
                 "MIGRATE h 1 \"\" 0 9 AUTH2 u pw KEYS a",
                 "MIGRATE h 1 \"\" 0 9 AUTH2 u *** KEYS a",
             ),
+            (
+                "MIGRATE h 1 \"\" 0 9 COPY AUTH2 auth pw KEYS a auth b",
+                "MIGRATE h 1 \"\" 0 9 COPY AUTH2 auth *** KEYS a auth b",
+            ),
+            (
+                "MIGRATE h 1 \"\" 0 9 AUTH2 u auth KEYS a",
+                "MIGRATE h 1 \"\" 0 9 AUTH2 u *** KEYS a",
+            ),
+            (
+                "MIGRATE h 1 auth 0 9 AUTH pw",
+                "MIGRATE h 1 auth 0 9 AUTH ***",
+            ),
+            (
+                "HELLO 3 SETNAME auth AUTH user pw",
+                "HELLO 3 SETNAME auth AUTH user ***",
+            ),
+            // The user forgot an argument.
+            ("HELLO AUTH user pw", "HELLO AUTH user ***"),
+            ("HELLO 3 AUTH pw", "HELLO 3 AUTH ***"),
+            ("MIGRATE h 1 k 0 AUTH pw", "MIGRATE h 1 k 0 AUTH ***"),
             ("AUTH \"not finished", "AUTH ***"),
+            (
+                "\u{3000}CONFIG SET requirepass pw\u{a0}\nGET a",
+                "\u{3000}CONFIG SET requirepass ***\u{a0}\nGET a",
+            ),
+            ("\u{a0}# AUTH pw", "\u{a0}# AUTH ***"),
             ("# AUTH pw", "# AUTH ***"),
             (
                 "GET a\r\n  AUTH pw\r\nGET b",
@@ -152,6 +177,51 @@ mod tests {
             "AUTH",
         ] {
             assert_eq!(mask(text), text);
+        }
+    }
+
+    /// Returns the same numbers in each run.
+    fn random(seed: &mut u64) -> usize {
+        // The constants of Knuth for a linear congruential generator.
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(*seed >> 33).unwrap()
+    }
+
+    #[test]
+    fn no_line_stops_the_app() {
+        let words = ["auth", "AUTH2", "keys", "setname", "x"];
+        let mut seed = 1;
+        for name in ["AUTH", "HELLO", "MIGRATE", "CONFIG SET", "ACL SETUSER"] {
+            for _ in 0..20_000 {
+                let count = random(&mut seed) % 11;
+                let mut line = name.to_owned();
+                for _ in 0..count {
+                    line.push(' ');
+                    line.push_str(words[random(&mut seed) % words.len()]);
+                }
+                assert!(mask(&line).starts_with(name), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_correct_line_never_shows_its_password() {
+        let words = ["auth", "auth2", "keys", "setname", "copy", "x"];
+        let mut seed = 1;
+        for _ in 0..20_000 {
+            let mut word = || words[random(&mut seed) % words.len()];
+            let (key, user, name, other) = (word(), word(), word(), word());
+            for line in [
+                format!("MIGRATE h 1 {key} 0 9 COPY AUTH2 {user} secret REPLACE"),
+                format!("MIGRATE h 1 {key} 0 9 AUTH secret COPY"),
+                format!("MIGRATE h 1 \"\" 0 9 REPLACE AUTH2 {user} secret KEYS {key} {other}"),
+                format!("HELLO 3 SETNAME {name} AUTH {user} secret"),
+                format!("HELLO 3 AUTH {user} secret SETNAME {name}"),
+            ] {
+                assert_eq!(mask(&line), line.replace("secret", HIDDEN));
+            }
         }
     }
 }

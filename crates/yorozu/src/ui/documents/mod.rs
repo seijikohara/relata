@@ -15,10 +15,16 @@ use crate::{
 };
 
 pub struct DocumentsTab {
-    #[allow(dead_code, reason = "The content of the tab follows in the next commits.")]
+    #[allow(
+        dead_code,
+        reason = "The content of the tab follows in the next commits."
+    )]
     connections: Entity<Connections>,
     id: ConnectionId,
-    #[allow(dead_code, reason = "The content of the tab follows in the next commits.")]
+    #[allow(
+        dead_code,
+        reason = "The content of the tab follows in the next commits."
+    )]
     store: Arc<DataStore>,
     place: Place,
     focus: FocusHandle,
