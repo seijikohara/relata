@@ -30,8 +30,12 @@ pub(super) async fn together(
             return Err(failure);
         }
     }
-    channel.commit().await?;
-    Ok(report(steps, None))
+    match channel.commit().await {
+        Ok(()) => Ok(report(steps, None)),
+        // The primary server has all changes, so the user can reverse them.
+        Err(failure) if failure.is_saved => Ok(report(steps, Some(failure.error))),
+        Err(failure) => Err(failure),
+    }
 }
 
 /// Performs the changes one after the other, and stops at the first failure.
@@ -45,7 +49,7 @@ pub(super) async fn each(
             continue;
         };
         // The primary server can save a change that the other servers do not confirm.
-        let applied = index + usize::from(failure.changed > 0);
+        let applied = index + usize::from(failure.is_saved);
         if applied == 0 {
             return Err(failure);
         }

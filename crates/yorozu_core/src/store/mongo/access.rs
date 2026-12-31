@@ -145,6 +145,55 @@ fn stores_result(value: &Bson) -> bool {
     }
 }
 
+/// The commands that change everything or nothing, whatever their options are.
+const INDIVISIBLE: [&str; 6] = [
+    "collMod",
+    "create",
+    "createIndexes",
+    "drop",
+    "findAndModify",
+    "renameCollection",
+];
+
+/// Returns whether a change is complete or has no effect if the server ends it early. All
+/// other changes can leave a part of their work.
+pub(super) fn is_indivisible(command: &Document) -> bool {
+    let Some(name) = command.keys().next() else {
+        return false;
+    };
+    // The only part of a command, or `None` if it has more parts.
+    let only = |list: &str| match command.get_array(list).map(Vec::as_slice) {
+        Ok([part]) => part.as_document(),
+        _ => None,
+    };
+    match name.as_str() {
+        "insert" => only("documents").is_some(),
+        "update" => only("updates")
+            .is_some_and(|change| matches!(change.get("multi"), None | Some(Bson::Boolean(false)))),
+        "delete" => {
+            only("deletes").is_some_and(|change| change.get("limit").and_then(as_number) == Some(1))
+        }
+        // The server writes the result into a temporary collection, and renames it.
+        "aggregate" => last_stage(command).is_some_and(|stage| stage.contains_key("$out")),
+        name => INDIVISIBLE.contains(&name),
+    }
+}
+
+/// Returns whether a command is an aggregation that stores its result. The answer contains
+/// no documents then.
+pub(super) fn is_stored(command: &Document) -> bool {
+    let is_aggregation = command
+        .keys()
+        .next()
+        .is_some_and(|name| name == "aggregate");
+    let names = |stage: &Document| WRITING_STAGES.iter().any(|name| stage.contains_key(name));
+    is_aggregation && last_stage(command).is_some_and(names)
+}
+
+fn last_stage(command: &Document) -> Option<&Document> {
+    command.get_array("pipeline").ok()?.last()?.as_document()
+}
+
 /// Describes what a command can destroy, as a sentence for the user.
 pub(super) fn danger(command: &Document) -> Option<String> {
     let (name, target) = command.iter().next()?;
@@ -176,8 +225,7 @@ pub(super) fn danger(command: &Document) -> Option<String> {
             Some(format!("The command removes the existing collection {to}."))
         }
         "aggregate" => {
-            let stage = command.get_array("pipeline").ok()?.last()?.as_document()?;
-            let target = match stage.get("$out")? {
+            let target = match last_stage(command)?.get("$out")? {
                 Bson::String(target) => target,
                 target => target.as_document()?.get_str("coll").ok()?,
             };
@@ -310,5 +358,45 @@ mod tests {
         ] {
             assert_eq!(danger(&command), None, "{command}");
         }
+    }
+
+    #[test]
+    fn some_commands_change_everything_or_nothing() {
+        for command in [
+            doc! { "insert": "a", "documents": [{}] },
+            doc! { "update": "a", "updates": [{ "q": {}, "u": {}, "multi": false }] },
+            doc! { "update": "a", "updates": [{ "q": {}, "u": {} }] },
+            doc! { "delete": "a", "deletes": [{ "q": {}, "limit": 1 }] },
+            doc! { "findAndModify": "a", "remove": true },
+            doc! { "create": "a" },
+            doc! { "createIndexes": "a", "indexes": [{}, {}] },
+            doc! { "drop": "a" },
+            doc! { "renameCollection": "shop.a", "to": "shop.b" },
+            doc! { "collMod": "a" },
+            doc! { "aggregate": "a", "pipeline": [{ "$match": {} }, { "$out": "b" }] },
+        ] {
+            assert!(is_indivisible(&command), "{command}");
+        }
+        let update = doc! { "q": {}, "u": {}, "multi": false };
+        for command in [
+            doc! {},
+            doc! { "insert": "a", "documents": [{}, {}] },
+            doc! { "update": "a", "updates": [{ "q": {}, "u": {}, "multi": true }] },
+            doc! { "update": "a", "updates": [&update, &update] },
+            doc! { "delete": "a", "deletes": [{ "q": {}, "limit": 0 }] },
+            doc! { "delete": "a", "deletes": [{ "q": {} }] },
+            doc! { "aggregate": "a", "pipeline": [{ "$merge": "b" }] },
+            doc! { "aggregate": "a", "pipeline": [{ "$unknown": 1 }] },
+            doc! { "dropDatabase": 1 },
+            doc! { "dropIndexes": "a", "index": "*" },
+            doc! { "bulkWrite": 1 },
+            doc! { "unknown": 1 },
+        ] {
+            assert!(!is_indivisible(&command), "{command}");
+        }
+        let has_result = |stage: &str| {
+            is_stored(&doc! { "aggregate": "a", "pipeline": [{ "$match": {} }, { stage: "b" }] })
+        };
+        assert!(has_result("$out") && has_result("$merge") && !has_result("$unknown"));
     }
 }
