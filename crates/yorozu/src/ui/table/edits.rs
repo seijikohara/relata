@@ -327,8 +327,8 @@ impl TableTab {
             return;
         };
         let all = self.grid.read(cx).rows(cx);
-        let first = all.len();
         let rows: Vec<GridRow> = rows.iter().map(|row| all[*row].clone()).collect();
+        let count = rows.len();
         self.change(window, cx, |changes| {
             for row in rows {
                 if row.mark == RowMark::Added {
@@ -339,6 +339,9 @@ impl TableTab {
                 }
             }
         });
+        // The change can also remove rows from the grid: the new rows that the database
+        // accepted, until the grid has the answer with them.
+        let first = self.grid.read(cx).rows(cx).len() - count;
         self.grid.update(cx, |grid, cx| grid.select(first, 0, cx));
     }
 

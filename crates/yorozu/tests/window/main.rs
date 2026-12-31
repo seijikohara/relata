@@ -22,6 +22,7 @@ mod menu_keys;
 mod narrow;
 mod quit;
 mod review;
+mod selection;
 mod settings;
 mod sidebar;
 mod sql;
