@@ -212,7 +212,7 @@ Yorozu asks a question before a statement that can change or delete many rows, s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/documents-dark.png">
-  <img src="docs/images/documents-light.png" alt="The documents of the collection products as a table. The panel on the right shows the selected document as a tree.">
+  <img src="docs/images/documents-light.png" alt="The documents of the collection orders as a table. The panel on the right shows the selected document as a tree.">
 </picture>
 
 | Goal | Action |
@@ -348,7 +348,7 @@ Yorozu opens network connections only to your databases and SSH servers.
 ### Scope
 
 - **Not included:** Yorozu has no diagrams of the tables, no backups, and no management of database users.
-- **Earlier versions:** Yorozu 2026.12.31-2 and earlier versions cannot read the connections to MongoDB, Neo4j, and Redis. An earlier version moves the connections to a file with the name `connections-damaged-…json`.
+- **Earlier versions:** Yorozu 2026.12.31-3 and earlier versions cannot read the connections to MongoDB, Neo4j, and Redis. An earlier version moves the connections to a file with the name `connections-damaged-…json`.
 - **Language:** The app is available only in English.
 
 ## Prior art
