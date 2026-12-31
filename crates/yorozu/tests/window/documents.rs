@@ -8,6 +8,7 @@ mod graph;
 mod menu;
 mod notices;
 mod refusals;
+mod search;
 mod unclear;
 
 use gpui_kit::{Focusable as _, component::WindowExt as _};

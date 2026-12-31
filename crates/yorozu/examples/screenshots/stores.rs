@@ -15,6 +15,8 @@ mod documents;
 mod graph;
 #[path = "stores/keys.rs"]
 mod keys;
+#[path = "stores/search.rs"]
+mod search;
 #[path = "stores/shop.rs"]
 mod shop;
 
@@ -25,7 +27,7 @@ use std::{
 };
 
 use yorozu::model::SavedConnection;
-use yorozu_core::{Cluster, Control, Error, Listing, Target};
+use yorozu_core::{Cluster, Control, Error, Listing, Server, Target};
 
 use super::{connection, server};
 
@@ -33,6 +35,7 @@ use super::{connection, server};
 pub const CATALOG: &str = "catalog";
 pub const RECOMMENDATIONS: &str = "recommendations";
 pub const SESSIONS: &str = "sessions";
+pub const SEARCH: &str = "search";
 
 /// The time that every answer reports. A fixed value keeps the pictures equal.
 const ELAPSED: Duration = Duration::from_millis(4);
@@ -47,13 +50,19 @@ pub type DocumentServer = Sample<documents::Collections>;
 pub type GraphServer = Sample<graph::Graph>;
 /// A Redis server with the sessions and the carts.
 pub type KeyServer = Sample<keys::Databases>;
+/// An OpenSearch server with the products, the orders, and the visits.
+pub type SearchServer = Sample<search::SearchEngine>;
 
-/// Returns the connections to the three servers.
-pub fn connections() -> [SavedConnection; 3] {
+/// Returns the connections to the servers.
+pub fn connections() -> [SavedConnection; 4] {
     let cluster = Cluster {
         server: server("catalog.example.com", 27017, documents::DATABASE),
         is_seed_list: false,
         options: String::new(),
+    };
+    let search = Server {
+        database: None,
+        ..server("search.example.com", 9200, "")
     };
     [
         connection(CATALOG, "Shop catalog", 2, Target::MongoDb(cluster)),
@@ -69,6 +78,7 @@ pub fn connections() -> [SavedConnection; 3] {
             0,
             Target::Redis(server("sessions.example.com", 6379, "0")),
         ),
+        connection(SEARCH, "Shop search", 3, Target::Search(search)),
     ]
 }
 

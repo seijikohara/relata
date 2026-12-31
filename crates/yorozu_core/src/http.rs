@@ -255,6 +255,15 @@ impl Authorization {
         value.set_sensitive(true);
         Self(value)
     }
+
+    /// Creates the value for an API key of Elasticsearch. Returns `None` if the key contains
+    /// a character that a header cannot contain.
+    pub fn api_key(key: &SecretString) -> Option<Self> {
+        let text = format!("ApiKey {}", key.expose_secret().trim());
+        let mut value = HeaderValue::from_str(&text).ok()?;
+        value.set_sensitive(true);
+        Some(Self(value))
+    }
 }
 
 impl Body {

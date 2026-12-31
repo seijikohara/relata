@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::{MASK, failure::possible_secrets, replace};
+use super::{MASK, address::mask_addresses, failure::possible_secrets, replace};
 use crate::Dialect;
 
 /// The text in place of a secret, for a search in the visible part of a statement. No
@@ -16,6 +16,7 @@ const MIN_QUOTED_LENGTH: usize = 3;
 ///
 /// A server repeats a part of the statement in a message, for example MySQL in
 /// `near 'IDENTIFED BY 'secret'' at line 1`. The part can end inside of the secret.
+/// The function also hides the password of each address in the message.
 ///
 /// ```
 /// use yorozu_sql::{Dialect, mask_message};
@@ -29,7 +30,7 @@ const MIN_QUOTED_LENGTH: usize = 3;
 pub fn mask_message(dialect: Dialect, sql: &str, message: &str) -> String {
     let secrets = possible_secrets(dialect, sql);
     if secrets.is_empty() {
-        return message.to_owned();
+        return mask_addresses(message);
     }
     let visible = replace(sql, &secrets, GAP);
     let mut masked = match quotation(dialect, message) {
@@ -50,7 +51,7 @@ pub fn mask_message(dialect: Dialect, sql: &str, message: &str) -> String {
             }
         }
     }
-    masked
+    mask_addresses(&masked)
 }
 
 /// Returns the position of the text that a server repeats from the statement.
@@ -201,6 +202,27 @@ mod tests {
             let masked = mask_message(MySql, sql, &near(sql, start));
             assert!(masked.ends_with(expected), "{masked}");
         }
+    }
+
+    #[test]
+    fn a_message_hides_the_password_of_an_address() {
+        let sql = "SELECT load('https://app:s3cret@db/a') FRM t";
+        check(
+            Postgres,
+            sql,
+            "could not open \"https://app:s3cret@db/a\"",
+            "could not open \"https://app:<hidden>@db/a\"",
+        );
+        // The server can cut the address before its end.
+        let masked = mask_message(MySql, sql, "near 'https://app:s3c' at line 1");
+        assert_eq!(masked, "near 'https://app:<hidden>' at line 1");
+        // The server can know an address that the statement does not contain.
+        check(
+            Postgres,
+            "SELECT 1",
+            "cannot reach postgresql://app:s3cret@db",
+            "cannot reach postgresql://app:<hidden>@db",
+        );
     }
 
     #[test]

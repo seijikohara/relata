@@ -41,6 +41,11 @@ const ROW_HEIGHT: f32 = 28.;
 /// The distance between the levels of the tree.
 const INDENT: f32 = 14.;
 
+/// The titles for the names of a search engine, in the order of the tree. The last one has the
+/// names that belong to the product, and it is closed at first.
+const GROUPS: [&str; 4] = ["Indexes", "Aliases", "Data streams", SYSTEM_GROUP];
+const SYSTEM_GROUP: &str = "System";
+
 /// What the user wants to do with a row.
 #[derive(Clone, Debug)]
 pub enum SidebarEvent {
@@ -80,6 +85,12 @@ enum Row {
         routine: Arc<Routine>,
         depth: usize,
     },
+    /// A title above the names of a search engine that have the same kind.
+    Group {
+        connection: ConnectionId,
+        title: &'static str,
+        is_open: bool,
+    },
     /// A part of a database without SQL.
     Place {
         connection: ConnectionId,
@@ -96,8 +107,9 @@ pub struct Sidebar {
     focus: FocusHandle,
     /// The connections that the user closed in the tree.
     closed: HashSet<ConnectionId>,
-    /// The schemas and the databases whose state differs from the default. The default is
-    /// open for the first one of a connection.
+    /// The schemas, the databases, and the titles whose state differs from the default. The
+    /// default is open for the first schema or database of a connection, and for each title
+    /// except the one of the product.
     toggled: HashSet<String>,
     rows: Vec<Row>,
     selected: Option<String>,
@@ -121,6 +133,7 @@ impl Row {
             | Self::Schema { connection, .. }
             | Self::Relation { connection, .. }
             | Self::Routine { connection, .. }
+            | Self::Group { connection, .. }
             | Self::Place { connection, .. } => connection,
         }
     }
@@ -128,7 +141,7 @@ impl Row {
     /// Returns whether the user can show and hide the content of the row.
     fn is_group(&self) -> bool {
         match self {
-            Self::Connection(_) | Self::Schema { .. } => true,
+            Self::Connection(_) | Self::Schema { .. } | Self::Group { .. } => true,
             Self::Place { entry, .. } => entry.place.kind.opens() == Opens::Places,
             Self::Message(..) | Self::Relation { .. } | Self::Routine { .. } => false,
         }
@@ -146,6 +159,7 @@ impl Row {
                 "{connection}/{}.{}({})",
                 routine.schema, routine.name, routine.arguments
             ),
+            Self::Group { title, .. } => group_key(connection, title),
             Self::Place { entry, .. } => place_key(connection, &entry.place),
         }
     }
@@ -186,6 +200,7 @@ impl Row {
                 };
                 format!("{kind} {}", routine.name).into()
             }
+            Self::Group { title, .. } => (*title).into(),
             Self::Place { entry, .. } => {
                 let place = &entry.place;
                 format!("{} {}", place.kind.name(), place.name()).into()
@@ -196,6 +211,10 @@ impl Row {
 
 fn schema_key(connection: &str, schema: &str) -> String {
     format!("{connection}//{schema}")
+}
+
+fn group_key(connection: &str, title: &str) -> String {
+    format!("{connection}//{title}")
 }
 
 fn place_key(connection: &str, place: &Place) -> String {
@@ -212,6 +231,7 @@ fn kind_mark(kind: DatabaseKind) -> &'static str {
         DatabaseKind::Store(StoreKind::MongoDb) => "Mo",
         DatabaseKind::Store(StoreKind::Redis) => "Re",
         DatabaseKind::Store(StoreKind::Neo4j) => "Neo",
+        DatabaseKind::Store(StoreKind::Search) => "ES",
     }
 }
 
@@ -225,6 +245,36 @@ pub fn place_icon(kind: PlaceKind) -> IconName {
         PlaceKind::KeySpace => IconName::KeyRound,
         PlaceKind::Label => IconName::CircleDot,
         PlaceKind::RelationshipType => IconName::MoveRight,
+        PlaceKind::Index => IconName::Braces,
+        PlaceKind::Alias => IconName::Link,
+        PlaceKind::DataStream => IconName::Layers,
+    }
+}
+
+/// Returns the title of the parts of a database with the same kind.
+pub fn place_group(kind: PlaceKind) -> &'static str {
+    match kind {
+        PlaceKind::Database | PlaceKind::KeySpace => "Databases",
+        PlaceKind::Collection | PlaceKind::TimeSeries => "Collections",
+        PlaceKind::View => "Views",
+        PlaceKind::Label => "Labels",
+        PlaceKind::RelationshipType => "Relationships",
+        PlaceKind::Index => "Indexes",
+        PlaceKind::Alias => "Aliases",
+        PlaceKind::DataStream => "Data streams",
+    }
+}
+
+/// Returns the title above a name of a search engine. The other databases have no titles.
+fn group_of(entry: &PlaceEntry) -> Option<&'static str> {
+    match entry.place.kind {
+        PlaceKind::Index | PlaceKind::Alias | PlaceKind::DataStream if entry.is_system => {
+            Some(SYSTEM_GROUP)
+        }
+        kind @ (PlaceKind::Index | PlaceKind::Alias | PlaceKind::DataStream) => {
+            Some(place_group(kind))
+        }
+        _ => None,
     }
 }
 
@@ -252,6 +302,7 @@ fn empty_text(kind: StoreKind) -> &'static str {
         StoreKind::MongoDb => "No collections yet. Create one in a console.",
         StoreKind::Redis => "The server has no database.",
         StoreKind::Neo4j => "No nodes yet. Create one in a console.",
+        StoreKind::Search => "No indexes yet. Create one in a console.",
     }
 }
 
@@ -426,6 +477,26 @@ impl Sidebar {
             let is_first = !is_group(entry) || Some(&entry.place) == first.as_ref();
             (entry.is_system, !is_first)
         });
+        for title in GROUPS {
+            let members = outermost
+                .iter()
+                .filter(|entry| group_of(entry) == Some(title));
+            let mut members = members.filter(has).peekable();
+            if members.peek().is_none() {
+                continue;
+            }
+            let is_toggled = self.toggled.contains(&group_key(id, title));
+            let is_open = !query.is_empty() || (title != SYSTEM_GROUP) != is_toggled;
+            rows.push(Row::Group {
+                connection: id.clone(),
+                title,
+                is_open,
+            });
+            if is_open {
+                rows.extend(members.map(|entry| content(entry, 2)));
+            }
+        }
+        entries.retain(|entry| group_of(entry).is_none());
         for entry in entries {
             if !is_group(entry) {
                 rows.extend(Some(entry).filter(has).map(|entry| content(entry, 1)));
@@ -457,13 +528,18 @@ impl Sidebar {
             }
             rows.extend(inner);
         }
-        if rows.is_empty() && query.is_empty() {
+        // The names of the product do not show the user how to start.
+        let has_only_system = matches!(
+            rows.as_slice(),
+            [Row::Group { title, .. }, ..] if *title == SYSTEM_GROUP
+        );
+        if (rows.is_empty() || has_only_system) && query.is_empty() {
             let text = if is_reading {
                 "Reading the names…"
             } else {
                 empty_text(open.store.kind())
             };
-            rows.push(Row::Message(id.clone(), text.into()));
+            rows.insert(0, Row::Message(id.clone(), text.into()));
         }
         rows
     }
@@ -541,7 +617,7 @@ impl Sidebar {
                 routine,
                 ..
             } => cx.emit(SidebarEvent::OpenRoutine(connection, (*routine).clone())),
-            Row::Schema { .. } | Row::Message(..) => {}
+            Row::Schema { .. } | Row::Group { .. } | Row::Message(..) => {}
         }
     }
 
@@ -563,6 +639,14 @@ impl Sidebar {
                 self.connections.update(cx, |connections, cx| {
                     connections.read_schema(&connection, &name, cx);
                 });
+            }
+            Some(Row::Group {
+                connection, title, ..
+            }) => {
+                let key = group_key(&connection, title);
+                if !self.toggled.remove(&key) {
+                    self.toggled.insert(key);
+                }
             }
             Some(Row::Place {
                 connection, entry, ..
@@ -594,7 +678,7 @@ impl Sidebar {
                 let entry = self.connections.read(cx).entry(id);
                 entry.is_some_and(Entry::is_open) && !self.closed.contains(id)
             }
-            Row::Schema { is_open, .. } => *is_open,
+            Row::Schema { is_open, .. } | Row::Group { is_open, .. } => *is_open,
             Row::Place { is_open, .. } if self.rows[position].is_group() => *is_open,
             _ if !opens => {
                 // The key selects the row that contains the table.
@@ -650,6 +734,7 @@ impl Sidebar {
                 is_reading,
                 ..
             } => group(line(1), name.clone(), *is_open, *is_reading),
+            Row::Group { title, is_open, .. } => group(line(1), (*title).into(), *is_open, false),
             Row::Place {
                 entry,
                 depth,
@@ -889,6 +974,11 @@ fn row_menu(menu: PopupMenu, sidebar: &Entity<Sidebar>, row: &Row, cx: &App) -> 
             IconName::Copy,
             "Copy name",
             SidebarEvent::CopyName(name.to_string()),
+        )),
+        Row::Group { .. } => menu.item(item(
+            IconName::SquareTerminal,
+            "New console",
+            SidebarEvent::OpenEditor(id, None),
         )),
         Row::Place { entry, .. } => {
             let place = &entry.place;

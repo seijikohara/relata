@@ -37,6 +37,7 @@ use crate::{
     format,
     model::{ConnectionId, Connections},
     ui::{
+        console::highlight,
         dialogs::{Dialog, keep_open},
         notices,
         sidebar::place_in_sentence,
@@ -336,7 +337,7 @@ fn excerpt(commands: &[String], kind: StoreKind) -> (String, Option<String>) {
 fn separator(kind: StoreKind) -> &'static str {
     match kind {
         StoreKind::Redis => "\n",
-        StoreKind::MongoDb | StoreKind::Neo4j => "\n\n",
+        StoreKind::MongoDb | StoreKind::Neo4j | StoreKind::Search => "\n\n",
     }
 }
 
@@ -371,9 +372,15 @@ fn show<S: Subject>(
             .default_value(text);
         match kind {
             StoreKind::MongoDb => editor.language("javascript"),
+            StoreKind::Search => editor.language(highlight::SEARCH),
             StoreKind::Redis | StoreKind::Neo4j => editor,
         }
     });
+    if kind == StoreKind::Search {
+        editor.update(cx, |editor, cx| {
+            editor.set_highlighter_factory(highlight::factory(), cx);
+        });
+    }
     let review = cx.new(|cx| Review {
         direction,
         report,

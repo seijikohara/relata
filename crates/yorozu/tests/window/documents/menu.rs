@@ -7,7 +7,7 @@ const PRODUCTS: &str = "products";
 impl Desk<'_> {
     /// Selects a command in the menu of a cell. The position ignores the commands that are not
     /// available.
-    fn choose(&mut self, row: usize, title: &str, position: usize) {
+    pub(super) fn choose(&mut self, row: usize, title: &str, position: usize) {
         let titles = self.document_titles();
         let column = titles.iter().position(|name| name == title).unwrap();
         // The table writes both positions into one number.
@@ -20,11 +20,11 @@ impl Desk<'_> {
         self.press("enter");
     }
 
-    fn copied(&mut self) -> String {
+    pub(super) fn copied(&mut self) -> String {
         self.cx.read_from_clipboard().unwrap().text().unwrap()
     }
 
-    fn condition(&mut self) -> String {
+    pub(super) fn condition(&mut self) -> String {
         self.of_documents(|tab, _| tab.query().0.to_owned())
     }
 }

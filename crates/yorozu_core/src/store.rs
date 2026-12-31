@@ -4,10 +4,12 @@ mod console;
 mod documents;
 mod executor;
 mod keys;
+mod mask;
 pub mod mongo;
 pub mod neo4j;
 mod place;
 pub mod redis;
+pub mod search;
 
 use std::{fmt, sync::Arc};
 
@@ -31,6 +33,8 @@ pub enum StoreKind {
     Redis,
     /// Neo4j.
     Neo4j,
+    /// Elasticsearch or OpenSearch.
+    Search,
 }
 
 impl StoreKind {
@@ -40,6 +44,7 @@ impl StoreKind {
             Self::MongoDb => "MongoDB",
             Self::Redis => "Redis",
             Self::Neo4j => "Neo4j",
+            Self::Search => "Elasticsearch",
         }
     }
 
@@ -49,6 +54,7 @@ impl StoreKind {
             Self::MongoDb => 27017,
             Self::Redis => 6379,
             Self::Neo4j => 7474,
+            Self::Search => 9200,
         }
     }
 }
@@ -166,6 +172,7 @@ impl DataStore {
             StoreKind::MongoDb => mongo::open(context, control),
             StoreKind::Redis => redis::open(context, control),
             StoreKind::Neo4j => neo4j::open(context, control),
+            StoreKind::Search => search::open(context, control),
         })
     }
 

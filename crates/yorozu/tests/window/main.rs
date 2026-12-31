@@ -121,6 +121,24 @@ impl<'a> Desk<'a> {
         self.act(|window, cx| window.click(id, cx));
     }
 
+    /// Returns the name of an element for VoiceOver.
+    fn label(&mut self, id: impl Into<ElementId>) -> Option<String> {
+        let id = id.into();
+        self.act(|window, _| {
+            let element = window.try_find(id)?;
+            element.label().map(ToString::to_string)
+        })
+    }
+
+    fn has(&mut self, id: &'static str) -> bool {
+        self.act(|window, _| window.try_find(id).is_some())
+    }
+
+    /// Clicks a choice of a bar.
+    fn select_tab(&mut self, bar: impl Into<ElementId>, index: usize) {
+        self.act(|window, cx| window.within(bar).click(index, cx));
+    }
+
     /// Clicks the control in a header that changes the order of the rows.
     fn click_sort(&mut self, column: usize) {
         self.act(|window, cx| window.click(("icon-sort", column), cx));

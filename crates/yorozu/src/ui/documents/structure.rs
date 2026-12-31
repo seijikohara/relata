@@ -22,7 +22,10 @@ use crate::{
     assets::IconName,
     format,
     theme::BODY,
-    ui::elements::{Placeholder, caption, copy, icon_button, reading},
+    ui::{
+        console::highlight,
+        elements::{Placeholder, caption, copy, icon_button, reading},
+    },
 };
 
 const ROW_HEIGHT: f32 = 28.;
@@ -94,19 +97,24 @@ impl DocumentsTab {
     ) {
         self.description.state = match result {
             Ok(structure) => {
-                let is_script = self.store.kind() == StoreKind::MongoDb;
+                let kind = self.store.kind();
                 let editor = structure.definition.clone().map(|text| {
                     cx.new(|cx| {
                         let editor = EditorState::new(window, cx)
                             .line_number(false)
                             .default_value(text);
-                        if is_script {
-                            editor.language("javascript")
-                        } else {
-                            editor
+                        match kind {
+                            StoreKind::MongoDb => editor.language("javascript"),
+                            StoreKind::Search => editor.language(highlight::SEARCH),
+                            StoreKind::Redis | StoreKind::Neo4j => editor,
                         }
                     })
                 });
+                if let (StoreKind::Search, Some(editor)) = (kind, &editor) {
+                    editor.update(cx, |editor, cx| {
+                        editor.set_highlighter_factory(highlight::factory(), cx);
+                    });
+                }
                 State::Known(Box::new(structure), editor)
             }
             Err(Error::Canceled) => State::Failed("You stopped the request.".into()),

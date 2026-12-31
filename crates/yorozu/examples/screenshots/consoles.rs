@@ -39,7 +39,7 @@ impl Scene<'_> {
         self.open_console(id, text, keys)
     }
 
-    fn open_console(
+    pub fn open_console(
         &mut self,
         id: &'static str,
         text: &'static str,

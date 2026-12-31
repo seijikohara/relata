@@ -27,7 +27,7 @@ use gpui_kit::{
     Subscription, Window,
     component::input::{InputEvent, InputState},
 };
-use yorozu_core::{Data, DataStore, Documents, Error, Place, PlaceKind, SyntaxProblem};
+use yorozu_core::{Data, DataStore, Documents, Error, Place, PlaceKind, StoreKind, SyntaxProblem};
 
 use self::{
     columns::{Words, is_graph},
@@ -125,11 +125,14 @@ impl DocumentsTab {
     ) -> Self {
         let words = Words::of(place.kind);
         let example = store.documents().map(|all| all.example(&place));
+        let example = example.unwrap_or_default();
+        // A search engine has two languages for a condition.
+        let other = match store.kind() {
+            StoreKind::Search => ", or a query in JSON",
+            _ => "",
+        };
         let condition = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(format!(
-                "Condition, such as {}",
-                example.unwrap_or_default()
-            ))
+            InputState::new(window, cx).placeholder(format!("Condition, such as {example}{other}"))
         });
         let sorting = cx
             .new(|cx| InputState::new(window, cx).placeholder("Order, such as name, created desc"));

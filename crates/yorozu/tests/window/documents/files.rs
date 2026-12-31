@@ -4,7 +4,7 @@ use super::*;
 
 impl Desk<'_> {
     /// Writes the documents into a file with a format of the sheet.
-    fn write_documents(&mut self, name: &str, format: usize) -> String {
+    pub(super) fn write_documents(&mut self, name: &str, format: usize) -> String {
         let path = self.folder.path().join(name);
         self.press("shift-cmd-e");
         self.act(|window, cx| window.within("format").click(format, cx));

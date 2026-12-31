@@ -4,6 +4,7 @@ use std::{fmt, ops::Range, sync::Arc};
 
 use serde::Deserialize;
 use serde_json::Value as Json;
+use yorozu_sql::mask_addresses;
 
 use super::value::read;
 use crate::{Data, Error, ServerError};
@@ -203,7 +204,10 @@ impl Summary {
             .notifications
             .iter()
             .filter(|item| item.severity == WARNING);
-        warnings.map(|item| format!("{}. {}", item.title.trim_end_matches('.'), item.description))
+        warnings.map(|item| {
+            let title = item.title.trim_end_matches('.');
+            mask_addresses(&format!("{title}. {}", item.description))
+        })
     }
 }
 
@@ -221,7 +225,8 @@ impl Problem {
         });
         Error::Server(ServerError {
             code: self.code.clone(),
-            message: message.to_owned(),
+            // The server repeats the address of `LOAD CSV`.
+            message: mask_addresses(message),
             detail: None,
             position: before.map(|text| text.chars().count()),
             line: before.map(|text| text.matches('\n').count()),

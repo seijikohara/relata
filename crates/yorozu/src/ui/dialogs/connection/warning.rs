@@ -14,7 +14,7 @@ impl Form {
         // The other servers get only a proof of the password.
         let sends_text = matches!(
             self.kind,
-            DatabaseKind::Store(StoreKind::Redis | StoreKind::Neo4j)
+            DatabaseKind::Store(StoreKind::Redis | StoreKind::Neo4j | StoreKind::Search)
         );
         let read = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
         let host = read(&self.host);
