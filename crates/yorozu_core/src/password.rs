@@ -299,20 +299,27 @@ mod tests {
 
     #[test]
     fn a_canceled_command_ends() {
+        let folder = tempfile::tempdir().unwrap();
+        let (started, ended) = (folder.path().join("started"), folder.path().join("ended"));
+        let command = format!(
+            "touch '{}'; sleep 60; touch '{}'",
+            started.display(),
+            ended.display()
+        );
         let token = CancellationToken::new();
         let cancel = {
             let token = token.clone();
             thread::spawn(move || {
-                thread::sleep(Duration::from_millis(100));
+                while !started.exists() {
+                    thread::sleep(POLL_INTERVAL);
+                }
                 token.cancel();
             })
         };
-        let start = Instant::now();
-        // The login shell runs before the command, and it can be slow.
-        let _ = login_search_path();
-        let result = Credentials::new(Password::command("sleep 60")).get(&token);
+        let result = Credentials::new(Password::command(command)).get(&token);
         assert_eq!(result.err(), Some(Error::Canceled));
-        assert!(start.elapsed() < Duration::from_secs(10));
+        // The command did not reach its end.
+        assert!(!ended.exists());
         cancel.join().unwrap();
     }
 }
