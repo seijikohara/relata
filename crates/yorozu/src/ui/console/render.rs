@@ -7,7 +7,6 @@ use gpui_kit::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         h_flex,
-        input::Editor,
         menu::{DropdownMenu as _, PopupMenuItem},
         resizable::{resizable_panel, v_resizable},
         v_flex,
@@ -29,7 +28,7 @@ use crate::{
     settings::{RESULT_LIMITS, Settings},
     theme::{connection_color, protected_color},
     ui::{
-        elements::{banner, bar_end, caption, top_bar},
+        elements::{banner, bar_end, caption, code_editor, top_bar},
         sidebar::place_name,
     },
 };
@@ -295,8 +294,7 @@ impl Render for ConsoleTab {
             .size_full()
             .child(
                 div().flex_1().min_h_0().child(
-                    Editor::new(&self.editor)
-                        .h_full()
+                    code_editor(&self.editor)
                         .appearance(false)
                         .aria_label("Commands"),
                 ),

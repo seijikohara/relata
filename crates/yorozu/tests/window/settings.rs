@@ -48,6 +48,19 @@ impl Desk<'_> {
         })
     }
 
+    /// Returns the height of a line in the editor with the keyboard focus.
+    fn line_height(&mut self) -> f32 {
+        // The first step draws the text with the current settings.
+        self.act(|window, _| window.refresh());
+        self.act(|window, cx| {
+            let Some(AnyInputState::Editor(state)) = window.focused_input(cx) else {
+                panic!("no editor has the keyboard focus");
+            };
+            let caret = state.read(cx).prepaint_caret_geometry().unwrap();
+            caret.line_height().as_f32()
+        })
+    }
+
     /// Returns the role of the element with the keyboard focus.
     fn focused_role(&mut self) -> Option<String> {
         let tree = self.accessibility_tree();
@@ -155,4 +168,14 @@ fn the_text_size_has_keys_and_buttons(cx: &mut TestAppContext) {
     desk.press("cmd-0");
     assert_eq!(desk.values().text_size, original);
     assert_eq!(desk.label("text-size").as_deref(), Some("16 points"));
+}
+
+#[gpui_kit::test]
+fn the_text_size_applies_to_the_editors(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_sql("staging", "SELECT 1");
+    let usual = desk.line_height();
+    desk.change_values(|values| values.text_size = 22);
+    let large = desk.line_height();
+    assert!(large > usual * 1.3, "{usual} {large}");
 }
