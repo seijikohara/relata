@@ -104,7 +104,7 @@ pub(super) fn commands(change: &KeyChange) -> Vec<Words> {
         KeyChange::RemoveEntry { name, id } => vec![words!["XDEL", name.0, id]],
         KeyChange::SetJson { name, after, .. } => vec![json(&name.0, after)],
         KeyChange::SetExpiry { name, expires_in } => vec![match expires_in {
-            Some(_) => words!["PERSIST", name.0],
+            Some(time) => expire(&name.0, *time),
             None => words!["PERSIST", name.0],
         }],
         KeyChange::Rename { name, to } => vec![words!["RENAMENX", name.0, to.0]],

@@ -86,7 +86,7 @@ fn run(hub: &Hub, wire: &Wire, draft: &Prepared, control: &Control) -> Result<Ve
         (&mut answers).await
     });
     match result {
-        Err(Error::Canceled | Error::Closed) if is_sent && commands.is_empty() => {
+        Err(Error::Canceled | Error::Closed) if is_sent => {
             let mut late = None;
             hub.finish(CANCEL_TIMEOUT, async { late = Some(answers.await) });
             late.unwrap_or_else(|| Err(Error::CancelFailed(NO_ANSWER.to_owned())))
