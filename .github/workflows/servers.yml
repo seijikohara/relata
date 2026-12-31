@@ -68,7 +68,8 @@ jobs:
           "$servers/redis-server" --version
           "$servers/valkey-server" --version
           ls -l "$servers/redis-modules" "$servers/neo4j"
-          JAVA_HOME="$JAVA_HOME_25_X64" "$servers/neo4j/bin/neo4j" --version
+          # The runner sets JAVA_HOME to Java 25.
+          "$servers/neo4j/bin/neo4j" --version
           {
             echo "YOROZU_TEST_MONGOD=$servers/mongod"
             echo "YOROZU_TEST_REDIS=$servers/redis-server"
@@ -86,5 +87,3 @@ jobs:
         run: >-
           cargo test -p yorozu_core --locked --test integration --
           --ignored --skip speed:: --skip sql_server::
-        env:
-          JAVA_HOME: ${{ env.JAVA_HOME_25_X64 }}
