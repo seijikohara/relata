@@ -6,10 +6,12 @@ mod demo;
 mod changes;
 mod compare;
 mod connections;
+mod data_tree;
 mod fields;
 mod files;
 mod quit;
 mod sql;
+mod stage;
 mod stores;
 
 use std::{sync::Arc, time::Duration};

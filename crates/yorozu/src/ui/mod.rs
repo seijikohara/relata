@@ -3,6 +3,7 @@
 mod commands;
 pub mod compare;
 pub mod console;
+pub mod data_tree;
 pub mod dialogs;
 pub mod documents;
 pub mod elements;

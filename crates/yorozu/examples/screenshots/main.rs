@@ -12,6 +12,7 @@
 //! show.
 
 mod demo;
+mod parts;
 
 use demo::stores::{CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, SESSIONS};
 
@@ -348,6 +349,7 @@ const OTHER: &[(&str, Act)] = &[
         scene.sql("staging", REPORT, "shift-cmd-enter cmd-y")
     }),
     ("other-no-tab", |scene| scene.connect()),
+    ("other-part-trees", |scene| scene.show_trees()),
     ("other-stores", |scene| scene.open_stores()),
     ("other-commands", |scene| {
         scene.connect()?;
