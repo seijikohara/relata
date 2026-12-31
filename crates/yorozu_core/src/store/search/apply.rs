@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    ChangeReport, DocumentChange, Permit, Place, SearchStore,
-    changes::{Draft, drafts, undo},
+    ChangeReport, Document, DocumentChange, Permit, Place, SearchStore,
+    changes::{self, Draft, drafts, look, undo},
     failure, json,
     mapping::missing_content,
     request::{Read, Write},
@@ -30,14 +30,14 @@ impl SearchStore {
             });
         }
         self.api.run(control, Access::Write, async |work| {
-            let is_restorable = check_content(work, changes, &drafts).await?;
+            let targets = check_content(work, changes, &drafts).await?;
             let mut undos = Vec::new();
             let mut indexes = Vec::new();
             let mut applied = 0;
             let mut failure = None;
             for (change, draft) in changes.iter().zip(&drafts) {
                 if let Some(draft) = draft {
-                    let answer = match send(work, draft, change, permit).await {
+                    let answer = match send(work, place, draft, change, permit).await {
                         Ok(answer) => answer,
                         Err(error) => {
                             failure = Some(error);
@@ -48,7 +48,12 @@ impl SearchStore {
                     if !indexes.iter().any(|known| known == index) {
                         indexes.push(index.to_owned());
                     }
-                    undos.push(undo(place, change, Some(&answer)));
+                    let routing = targets.routing(&draft.target, index);
+                    let mut undo = undo(place, change, Some(&answer), routing);
+                    if let Some(undo) = &mut undo {
+                        complete(work, place, undo).await;
+                    }
+                    undos.push(undo);
                 }
                 applied += 1;
             }
@@ -68,14 +73,30 @@ impl SearchStore {
             Ok(ChangeReport {
                 applied,
                 failure,
-                undo: undo.filter(|_| is_restorable).unwrap_or_default(),
+                undo: undo.filter(|_| targets.is_restorable).unwrap_or_default(),
             })
         })
     }
 }
 
-/// Reads whether the indexes store the complete documents. Returns whether the previous
-/// content of the changes is known.
+/// The names that receive the changes.
+#[derive(Debug)]
+struct Targets {
+    /// Whether the previous content of the changes is known.
+    is_restorable: bool,
+    /// The descriptions of the indexes of each name.
+    indexes: BTreeMap<String, Data>,
+}
+
+impl Targets {
+    /// Returns the value that an alias adds to the new documents of an index.
+    fn routing(&self, alias: &str, index: &str) -> Option<&str> {
+        let index = self.indexes.get(alias)?.get(index)?;
+        json::text_at(index, &["aliases", alias, "index_routing"])
+    }
+}
+
+/// Reads whether the indexes store the complete documents.
 ///
 /// The server creates a missing index for a new document, so the check also protects an index
 /// that another user deleted.
@@ -83,22 +104,24 @@ async fn check_content(
     work: &Work<'_>,
     changes: &[DocumentChange],
     drafts: &[Option<Draft>],
-) -> Result<bool, Error> {
+) -> Result<Targets, Error> {
     let can_miss_vectors = work.release()?.can_miss_vectors();
-    let mut problems: BTreeMap<&str, Option<&str>> = BTreeMap::new();
-    let mut is_restorable = true;
+    let mut targets = Targets {
+        is_restorable: true,
+        indexes: BTreeMap::new(),
+    };
     for (change, draft) in changes.iter().zip(drafts) {
         let Some(draft) = draft else {
             continue;
         };
-        if !problems.contains_key(draft.target.as_str()) {
+        if !targets.indexes.contains_key(&draft.target) {
             let answer = work.read(&Read::index(&draft.target)).await?;
-            let indexes = json::fields_at(&answer, &[]).iter();
-            let mut found =
-                indexes.filter_map(|(_, index)| missing_content(index, can_miss_vectors));
-            problems.insert(&draft.target, found.next());
+            targets.indexes.insert(draft.target.clone(), answer);
         }
-        let problem = problems.get(draft.target.as_str()).copied().flatten();
+        let indexes = json::fields_at(&targets.indexes[&draft.target], &[]).iter();
+        let mut problems =
+            indexes.filter_map(|(_, index)| missing_content(index, can_miss_vectors));
+        let problem = problems.next();
         match (change, problem) {
             (DocumentChange::Replace { .. }, Some(problem)) => {
                 return Err(Error::NotPossible(format!(
@@ -106,19 +129,59 @@ async fn check_content(
                      request in a console instead."
                 )));
             }
-            (DocumentChange::Delete(_), Some(_)) => is_restorable = false,
+            (DocumentChange::Delete(_), Some(_)) => targets.is_restorable = false,
             _ => {}
         }
     }
-    Ok(is_restorable)
+    Ok(targets)
 }
 
+/// Reads the current state of a document.
+async fn find(
+    work: &Work<'_>,
+    place: &Place,
+    document: &Document,
+) -> Result<Option<Document>, Error> {
+    let has_vectors = work.release()?.needs_parameter_for_vectors();
+    let found = work.find(&look(place, document, has_vectors)?).await?;
+    Ok(found.map(|mut found| changes::document(place, &mut found)))
+}
+
+/// Replaces the content that a reversal expects with the stored one. The server can change a
+/// new content, for example with an ingest pipeline.
+async fn complete(work: &Work<'_>, place: &Place, undo: &mut DocumentChange) {
+    let (DocumentChange::Replace {
+        before: expected, ..
+    }
+    | DocumentChange::Delete(expected)) = undo
+    else {
+        return;
+    };
+    match find(work, place, expected).await {
+        Ok(Some(found)) if found.version == expected.version => *expected = found,
+        // Another user changed the document. The reversal then ends with a conflict.
+        Ok(_) => {}
+        Err(error) => log::debug!("The stored content of a change is unknown: {error}"),
+    }
+}
+
+/// Sends a change of the document that the user saw.
+///
+/// The conditions of the server compare only two numbers. A new index with the same name can
+/// contain another document with the same numbers, so the content also decides.
 async fn send(
     work: &Work<'_>,
+    place: &Place,
     draft: &Draft,
     change: &DocumentChange,
     permit: Permit,
 ) -> Result<Data, Error> {
+    if let DocumentChange::Replace { before, .. } | DocumentChange::Delete(before) = change {
+        let found = find(work, place, before).await?;
+        if found.is_none_or(|found| found.value != before.value) {
+            return Err(Error::Conflict(draft.subject.clone()));
+        }
+    }
     let request = Write::new(draft.message.clone(), permit);
     work.write(&request)
         .await

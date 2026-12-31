@@ -70,6 +70,23 @@ impl Work<'_> {
         }
     }
 
+    /// Reads one document. Returns `None` if the index does not contain it.
+    pub async fn find(&self, request: &Read) -> Result<Option<Data>, Error> {
+        let answer = match self.attempt(request.message()).await {
+            Err(Error::ConnectionLost(_)) => self.attempt(request.message()).await,
+            result => result,
+        }?;
+        if answer.status.is_success() {
+            return json::read(&answer.body).map(Some);
+        }
+        let is_missing = json::read(&answer.body)
+            .is_ok_and(|description| json::is(description.get("found"), false));
+        match is_missing {
+            true => Ok(None),
+            false => Err(failure::explain(answer.status, &answer.body, Access::Read)),
+        }
+    }
+
     /// Sends a request that can change something, and returns the JSON of the answer.
     pub async fn write(&self, request: &Write) -> Result<Data, Error> {
         let answer = self.send(request.message(), Access::Write).await?;

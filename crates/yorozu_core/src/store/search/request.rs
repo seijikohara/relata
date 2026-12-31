@@ -144,6 +144,21 @@ impl Read {
         Self::get(format!("/{}/_mapping", encode(name)))
     }
 
+    /// Returns the current content of a document. With `has_vectors`, the request asks for the
+    /// vectors, as in a search.
+    pub fn document(index: &str, id: &str, routing: Option<&str>, has_vectors: bool) -> Self {
+        let vectors = has_vectors.then(|| "_source_exclude_vectors=false".to_owned());
+        let routing = routing.map(|routing| format!("routing={}", encode(routing)));
+        let parameters: Vec<String> = vectors.into_iter().chain(routing).collect();
+        let start = if parameters.is_empty() { "" } else { "?" };
+        Self::get(format!(
+            "/{}/_doc/{}{start}{}",
+            encode(index),
+            encode(id),
+            parameters.join("&")
+        ))
+    }
+
     /// Searches the documents. A search with a point in time has no name.
     pub fn search(name: Option<&str>, body: &Data) -> Result<Self, Error> {
         let mut path = match name {
@@ -227,6 +242,20 @@ mod tests {
         assert_eq!(encode("注文"), "%E6%B3%A8%E6%96%87");
         assert_eq!(encode(".."), "%2E%2E");
         assert_eq!(encode("..."), "...");
+    }
+
+    #[test]
+    fn a_document_has_a_path_with_its_options() {
+        let path = |routing, has_vectors| {
+            let request = Read::document("a", "b/c", routing, has_vectors);
+            request.message().path.clone()
+        };
+        assert_eq!(path(None, false), "/a/_doc/b%2Fc");
+        assert_eq!(path(Some("d e"), false), "/a/_doc/b%2Fc?routing=d%20e");
+        assert_eq!(
+            path(Some("d"), true),
+            "/a/_doc/b%2Fc?_source_exclude_vectors=false&routing=d"
+        );
     }
 
     #[test]

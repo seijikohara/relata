@@ -122,6 +122,12 @@ impl Release {
         !self.is_open_search() && has_option
     }
 
+    /// Returns whether the request for one document has to ask for the vectors. Versions before
+    /// 9.2 always return them, and do not know the parameter.
+    pub fn needs_parameter_for_vectors(self) -> bool {
+        self.is_elasticsearch_since(9, 2)
+    }
+
     /// Returns whether the documents can miss their vectors without a notice.
     pub fn can_miss_vectors(self) -> bool {
         !self.is_open_search() && self.version.is_none()
@@ -295,6 +301,9 @@ mod tests {
         ] {
             assert_eq!(release.can_ask_for_vectors(), expected, "{release:?}");
         }
+        assert!(!Release::elasticsearch(9, 1).needs_parameter_for_vectors());
+        assert!(Release::elasticsearch(9, 2).needs_parameter_for_vectors());
+        assert!(!Release::open_search(9, 2).needs_parameter_for_vectors());
         let (hosted, info) = describe_text(200, &elastic("8.11.0", "serverless")).unwrap();
         assert!(hosted.can_ask_for_vectors());
         assert_eq!(info.version, "8.11.0");

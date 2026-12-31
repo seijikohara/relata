@@ -58,9 +58,11 @@ impl Host {
         Self::start_with(
             "elastic",
             Password::text("pw"),
-            move |line, _, body| match line {
-                "GET /" => ok(DESCRIPTION),
-                line => answer(line, body),
+            move |line, _, body| match (line, looked_up(line)) {
+                ("GET /", _) => ok(DESCRIPTION),
+                // The content of `document`.
+                (_, Some(id)) => stored(id, "4", r#"{"n": 1}"#),
+                (line, None) => answer(line, body),
             },
         )
         .unwrap()
@@ -170,6 +172,20 @@ fn serve(
             }
         }
     }
+}
+
+/// Returns the identifier in a request for one document.
+fn looked_up(line: &str) -> Option<&str> {
+    let id = line.strip_prefix("GET /orders/_doc/")?;
+    id.strip_suffix("?_source_exclude_vectors=false")
+}
+
+/// Answers the request for one document.
+fn stored(id: &str, number: &str, content: &str) -> Answer {
+    ok(format!(
+        r#"{{"_index": "orders", "_id": "{id}", "_version": 1, "_seq_no": {number},
+            "_primary_term": 1, "found": true, "_source": {content}}}"#
+    ))
 }
 
 fn hits(ids: &[usize]) -> Answer {
@@ -476,4 +492,116 @@ fn a_store_gets_a_new_password() {
     std::fs::write(file.path(), "second").unwrap();
     let documents = host.store.documents().unwrap();
     assert_eq!(documents.count(&orders(), "", &Control::default()), Ok(1));
+}
+
+/// Starts a server whose documents have another content than the user saw. The versions are
+/// the same.
+fn host_with(content: Option<&'static str>) -> Host {
+    let answer = move |line: &str, _: &str, _: &str| match (line, looked_up(line), content) {
+        ("GET /", ..) => ok(DESCRIPTION),
+        ("GET /orders?flat_settings=true", ..) => ok(MAPPING),
+        (_, Some(id), Some(content)) => stored(id, "4", content),
+        (_, Some(_), None) => Answer::Json(
+            404,
+            r#"{"_index": "orders", "_id": "1", "found": false}"#.to_owned(),
+        ),
+        _ => ok(SAVED),
+    };
+    Host::start_with("elastic", Password::text("pw"), answer).unwrap()
+}
+
+#[test]
+fn a_document_of_a_new_index_with_the_same_name_is_a_conflict() {
+    for content in [Some(r#"{"n": 1.0}"#), Some(r#"{"n": 1, "m": 2}"#), None] {
+        let host = host_with(content);
+        for change in [replace("1"), DocumentChange::Delete(document("1"))] {
+            let error = host.apply(&[change], &Control::default()).unwrap_err();
+            let expected = Error::Conflict("the document \"1\"".to_owned());
+            assert_eq!(error, expected, "{content:?}");
+        }
+        assert!(host.requests("PUT").is_empty());
+        assert!(host.requests("DELETE").is_empty());
+    }
+}
+
+#[test]
+fn the_same_content_with_many_digits_can_change() {
+    let content = r#"{"n": 12345678901234567890.10, "_inference_fields": {}}"#;
+    let host = host_with(Some(content));
+    let before = Document {
+        value: Data::parse(r#"{"_id": "1", "n": 12345678901234567890.10}"#).unwrap(),
+        ..document("1")
+    };
+    let delete = DocumentChange::Delete(before);
+    let report = host.apply(&[delete], &Control::default()).unwrap();
+    assert_eq!(report.applied, 1);
+    let deletions = host.requests("DELETE");
+    assert_eq!(
+        deletions,
+        ["DELETE /orders/_doc/1?if_seq_no=4&if_primary_term=1 "]
+    );
+}
+
+#[test]
+fn a_reversal_expects_the_content_that_the_server_stored() {
+    // The server can add fields to a new content, and other users can change it at once.
+    for (number, expected) in [
+        ("9", r#"{"_id": "1", "n": 2, "at": 5}"#),
+        ("10", r#"{"_id": "1", "n": 2}"#),
+    ] {
+        let is_changed = AtomicBool::new(false);
+        let answer = move |line: &str, _: &str, _: &str| match (line, looked_up(line)) {
+            ("GET /", _) => ok(DESCRIPTION),
+            ("GET /orders?flat_settings=true", _) => ok(MAPPING),
+            (_, Some(id)) if is_changed.load(SeqCst) => stored(id, number, r#"{"n": 2, "at": 5}"#),
+            (_, Some(id)) => stored(id, "4", r#"{"n": 1}"#),
+            (line, None) => {
+                is_changed.fetch_or(line.starts_with("PUT"), SeqCst);
+                ok(SAVED)
+            }
+        };
+        let host = Host::start_with("elastic", Password::text("pw"), answer).unwrap();
+        let report = host.apply(&[replace("1")], &Control::default()).unwrap();
+        let [DocumentChange::Replace { before, after }] = report.undo.as_slice() else {
+            panic!("{:?}", report.undo);
+        };
+        assert_eq!(before.value.to_text(), expected);
+        assert_eq!(before.version.as_deref(), Some("9/1"));
+        assert_eq!(*after, document("1").value);
+    }
+}
+
+#[test]
+fn the_reversal_of_a_new_document_uses_the_routing_of_the_alias() {
+    let host = Host::start(|line, _| match line {
+        "GET /shop?flat_settings=true" => ok(
+            r#"{"orders": {"aliases": {"shop": {"index_routing": "r 1", "search_routing": "r 1"}},
+                "mappings": {}}, "old": {"aliases": {"shop": {"index_routing": "2"}}}}"#,
+        ),
+        line if line.starts_with("GET") => Answer::Json(403, FORBIDDEN.to_owned()),
+        _ => ok(SAVED),
+    });
+    let shop = Place::new(PlaceKind::Alias, ["shop"]);
+    let documents = host.store.documents().unwrap();
+    let apply = |change: &DocumentChange| {
+        let permit = host.store.permit().unwrap();
+        let changes = std::slice::from_ref(change);
+        documents.apply(&shop, changes, permit, &Control::default())
+    };
+    for (text, routing) in [
+        (r#"{"_id": "1", "n": 1}"#, "r 1"),
+        (r#"{"_id": "1", "_routing": "own", "n": 1}"#, "own"),
+    ] {
+        let insert = DocumentChange::Insert(Data::parse(text).unwrap());
+        let report = apply(&insert).unwrap();
+        let [DocumentChange::Delete(document)] = report.undo.as_slice() else {
+            panic!("{:?}", report.undo);
+        };
+        let expected =
+            format!(r#"{{"_index": "orders", "_id": "1", "_routing": "{routing}", "n": 1}}"#);
+        assert_eq!(document.value.to_text(), expected);
+        let plan = documents.plan(&shop, &report.undo).unwrap();
+        let end = format!("&routing={}", routing.replace(' ', "%20"));
+        assert!(plan.commands[0].ends_with(&end), "{plan:?}");
+    }
 }

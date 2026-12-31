@@ -135,7 +135,7 @@ fn the_reversal_uses_the_new_version() {
     );
     let alias = Place::new(PlaceKind::Alias, ["shop"]);
     let insert = DocumentChange::Insert(parse(r#"{_id: "1", n: 1}"#));
-    let Some(DocumentChange::Delete(document)) = undo(&alias, &insert, Some(&answer)) else {
+    let Some(DocumentChange::Delete(document)) = undo(&alias, &insert, Some(&answer), None) else {
         panic!("the reversal of a new document deletes it");
     };
     assert_eq!(document.version.as_deref(), Some("13/2"));
@@ -160,8 +160,11 @@ fn the_reversal_uses_the_new_version() {
         },
         after: before.value.clone(),
     };
-    assert_eq!(undo(&index(), &replace, Some(&answer)), Some(expected));
+    assert_eq!(
+        undo(&index(), &replace, Some(&answer), None),
+        Some(expected)
+    );
     let delete = DocumentChange::Delete(before.clone());
     let expected = DocumentChange::Insert(before.value);
-    assert_eq!(undo(&index(), &delete, Some(&answer)), Some(expected));
+    assert_eq!(undo(&index(), &delete, Some(&answer), None), Some(expected));
 }

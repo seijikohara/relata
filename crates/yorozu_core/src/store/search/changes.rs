@@ -9,8 +9,10 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hyper::Method;
 
 use super::{
-    Document, DocumentChange, Place, PlaceKind, documents::take, json, request::Message,
-    request::encode,
+    Document, DocumentChange, Place, PlaceKind,
+    documents::take,
+    json,
+    request::{Message, Read, encode},
 };
 use crate::{Data, Error, Fields};
 
@@ -307,18 +309,31 @@ fn existing(
     })
 }
 
+/// Creates the request for the current state of a document that the user saw.
+pub(super) fn look(place: &Place, document: &Document, has_vectors: bool) -> Result<Read, Error> {
+    let address = Address::of(place, document)?;
+    Ok(Read::document(
+        address.index.as_deref().unwrap_or_default(),
+        address.id.as_deref().unwrap_or_default(),
+        address.routing.as_deref(),
+        has_vectors,
+    ))
+}
+
 /// Returns the change that restores the previous content. `answer` is the answer of the
-/// server, or `None` for a change without a difference. Returns `None` if the answer does not
-/// identify the document.
+/// server, or `None` for a change without a difference. An alias can add the value `routing`
+/// to a new document. Returns `None` if the answer does not identify the document.
 pub(super) fn undo(
     place: &Place,
     change: &DocumentChange,
     answer: Option<&Data>,
+    routing: Option<&str>,
 ) -> Option<DocumentChange> {
     let current = |value: &Data| {
         let answer = answer?;
         let (mut address, content) = Address::split(value).ok()?;
         address.index = json::text_at(answer, &[INDEX]).map(str::to_owned);
+        address.routing = address.routing.or(routing.map(str::to_owned));
         Some(Document {
             id: address.key(place),
             value: address.join(place, content),
