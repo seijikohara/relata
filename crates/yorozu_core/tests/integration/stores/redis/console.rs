@@ -8,6 +8,7 @@ use std::{
 use yorozu_core::{Access, Control, Data, DataStore, Error, KeyKind, KeyName, Reply};
 
 use super::{Product, TestServer, content, for_both, place, run, try_run, value};
+use crate::servers::free_port;
 
 /// The time after which another connection can end a script, in milliseconds.
 const SCRIPT_LIMIT: &[&str] = &["--lua-time-limit", "100"];
@@ -317,7 +318,17 @@ fn the_suggestions_have_descriptions(product: Product) {
 }
 
 fn a_cluster_shows_the_keys_of_one_server(product: Product) {
-    let server = TestServer::start(product, &["--cluster-enabled", "yes"]);
+    // The default port for the other servers of the cluster can be higher than 65535.
+    let port = free_port().to_string();
+    let arguments = [
+        "--cluster-enabled",
+        "yes",
+        "--cluster-port",
+        &port,
+        "--tls-cluster",
+        "yes",
+    ];
+    let server = TestServer::start(product, &arguments);
     let store = server.open();
     assert!(store.info().product.ends_with("(one server of a cluster)"));
     run(&store, "CLUSTER ADDSLOTSRANGE 0 16383");
