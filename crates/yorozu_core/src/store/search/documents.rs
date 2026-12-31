@@ -328,6 +328,7 @@ impl Documents for SearchStore {
         Ok(ChangePlan {
             commands: write_changes(place, changes)?,
             is_atomic: false,
+            notes: Vec::new(),
         })
     }
 
