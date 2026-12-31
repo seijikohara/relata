@@ -22,6 +22,7 @@ use crate::{
 /// The time between two looks at a condition.
 const PAUSE: Duration = Duration::from_millis(5);
 const TERMINATED: &str = "Neo.ClientError.Transaction.Terminated";
+const SYNTAX: &str = "Neo.ClientError.Statement.SyntaxError";
 /// A statement that saves its changes in several transactions.
 const PARTS: &str = "MATCH (n) CALL (n) { DELETE n } IN TRANSACTIONS";
 
@@ -357,6 +358,11 @@ fn a_statement_with_several_transactions_can_leave_a_part() {
     let host = Host::start(|_, _| Answer::Problem(TERMINATED));
     let text = format!("It ended ({TERMINATED}).");
     assert_eq!(host.run(PARTS, &Control::default()), incomplete(&text));
+
+    // The server reads the complete statement before it starts.
+    let host = Host::start(|_, _| Answer::Problem(SYNTAX));
+    let error = host.run(PARTS, &Control::default()).unwrap_err();
+    assert!(matches!(error, Error::Server(_)), "{error:?}");
 
     let host = Host::start(|_, _| Answer::Close);
     let error = host.run(PARTS, &Control::default()).unwrap_err();

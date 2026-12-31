@@ -15,6 +15,8 @@ use crate::{Access, Data, Error, connection::lock, http::Authorization};
 /// The parts of the codes for bookmarks that the server does not accept, for example
 /// after an administrator restored the database.
 const BOOKMARK_CODES: [&str; 2] = ["Bookmark", "bookmark"];
+/// The code for a statement that the server cannot read.
+const SYNTAX_ERROR: &str = "Neo.ClientError.Statement.SyntaxError";
 
 /// Receives the names of the columns and the next rows. The first call can have no rows.
 pub(super) type OnRows<'a> = dyn FnMut(&Arc<[String]>, Vec<Vec<Data>>) -> ControlFlow<()> + 'a;
@@ -103,6 +105,8 @@ impl Work<'_> {
             _ if is_stop(&error) && self.token.is_cancelled() => {
                 Error::Incomplete(Error::Canceled.to_string())
             }
+            // The server reads the complete statement before it starts.
+            Error::Server(problem) if problem.code == SYNTAX_ERROR => error,
             Error::Server(problem) => {
                 let text = problem.to_string();
                 Error::Incomplete(format!("{}.", text.trim_end_matches('.')))
