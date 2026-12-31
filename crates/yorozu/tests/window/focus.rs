@@ -106,3 +106,26 @@ fn return_presses_the_button_beside_the_rows(cx: &mut TestAppContext) {
     assert_eq!(desk.field(), None);
     assert_ne!(desk.rows().1, before);
 }
+
+#[gpui_kit::test]
+fn the_keyboard_reaches_a_running_import(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "products");
+    let rows: String = (0..1_500)
+        .map(|row| format!("Item {row},1.00,{row}\n"))
+        .collect();
+    desk.import(&format!("name,price,stock\n{rows}"));
+    desk.focus_on("perform-import");
+    // The button "Stop" replaces the buttons while the server works.
+    desk.begin(|window, cx| window.press("enter", cx));
+    desk.begin(|window, cx| {
+        assert!(window.try_find("stop-import").is_some());
+        window.press("tab", cx);
+        assert!(
+            window
+                .focused(cx)
+                .is_some_and(|focus| focus.is_rendered(window))
+        );
+    });
+    desk.finish();
+}

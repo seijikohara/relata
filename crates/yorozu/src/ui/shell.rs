@@ -155,6 +155,7 @@ impl Shell {
     /// The window itself has no operation for the key Return, so a second press performs
     /// nothing.
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The library keeps the focus in an open dialog.
         if window.has_active_dialog(cx) {
             return;
         }
