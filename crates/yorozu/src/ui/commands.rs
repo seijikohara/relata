@@ -93,7 +93,10 @@ impl Shell {
         let connections = self.connections().read(cx);
         let places = connections.entries().iter().flat_map(|entry| {
             let places = entry.store().map(|open| open.contents());
-            places.unwrap_or_default().into_iter().map(move |place| (entry, &place.place))
+            places
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |place| (entry, &place.place))
         });
         places
             .map(|(entry, place)| {

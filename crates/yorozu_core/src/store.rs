@@ -144,7 +144,6 @@ pub struct Mark(pub String);
 
 /// The parts of a connection that every implementation needs.
 #[derive(Clone, Debug)]
-#[allow(dead_code, reason = "The implementations follow in the next commits.")]
 pub(crate) struct Context {
     pub connector: Arc<Connector>,
     pub executor: Arc<Executor>,

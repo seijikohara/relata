@@ -139,6 +139,10 @@ impl EventEmitter<ConnectionsEvent> for Connections {}
 
 impl Opened {
     /// Connects to a database of any kind. The function blocks until the sign-in ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the password command, the SSH tunnel, or the sign-in fails.
     pub fn open(profile: Profile, password: Password, control: &Control) -> Result<Self, Error> {
         Ok(match profile.kind() {
             DatabaseKind::Sql(_) => Self::Sql(Connection::open(profile, password, control)?),
@@ -226,7 +230,6 @@ impl Entry {
 }
 
 impl Open {
-
     /// Returns the schema that statements use without a qualification.
     pub fn default_schema(&self) -> Option<&SchemaEntry> {
         let name = default_schema_name(&self.connection);
@@ -468,9 +471,7 @@ impl Connections {
                 State::Open(open) => Some(cx.background_spawn(async move {
                     open.connection.close();
                 })),
-                State::Store(open) => {
-                    Some(cx.background_spawn(async move { open.store.close() }))
-                }
+                State::Store(open) => Some(cx.background_spawn(async move { open.store.close() })),
                 State::Connecting(control) => {
                     control.cancel();
                     None

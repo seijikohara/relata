@@ -1,10 +1,10 @@
 //! The layout of a tab with an SQL editor.
 
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::Editor,
@@ -19,10 +19,7 @@ use gpui_kit::{
     px,
 };
 
-use super::{
-    Activity, Question, Shown, SqlEvent, SqlTab,
-    answers::{Answer, LogLine, Tone},
-};
+use super::{Activity, Question, Shown, SqlEvent, SqlTab, answers::Answer, log::render_line};
 use crate::{
     actions::{
         Commit, ExplainStatement, Export, FormatSql, RollBack, RunAll, RunStatement, SQL_CONTEXT,
@@ -32,9 +29,9 @@ use crate::{
     format,
     model::State,
     settings::Settings,
-    theme::{BODY, CAPTION, connection_color, protected_color},
+    theme::{BODY, connection_color, protected_color},
     ui::{
-        elements::{Placeholder, badge, banner, caption, code, icon_button, reading},
+        elements::{Placeholder, badge, banner, caption, icon_button, reading},
         grid::tabular_figures,
     },
 };
@@ -373,77 +370,13 @@ impl SqlTab {
             .log
             .iter()
             .enumerate()
-            .map(|(index, line)| self.render_line(index, line, cx))
+            .map(|(index, line)| render_line(index, line, &self.editor, cx))
             .collect();
         v_flex()
             .id("messages")
             .size_full()
             .overflow_y_scroll()
             .children(lines)
-            .into_any_element()
-    }
-
-    fn render_line(&self, index: usize, line: &LogLine, cx: &mut Context<Self>) -> AnyElement {
-        let (icon, color) = appearance(line.tone, cx);
-        let theme = cx.theme();
-        let place = line.position.map(|position| {
-            let text = self.editor.read(cx).value();
-            let before = text.get(..position.min(text.len())).unwrap_or_default();
-            let row = before.matches('\n').count() + 1;
-            let column = before.rsplit('\n').next().unwrap_or_default();
-            let label = format!("Line {row}, column {}", column.chars().count() + 1);
-            Button::new(("position", index))
-                .outline()
-                .xsmall()
-                .label(label)
-                .tooltip("Show the position in the editor")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.go_to(position, window, cx);
-                }))
-        });
-        h_flex()
-            .items_start()
-            .gap_3()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border.opacity(0.5))
-            .child(
-                div()
-                    .flex_none()
-                    .pt_0p5()
-                    .child(Icon::new(icon).small().text_color(color)),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .text_size(BODY)
-                            .font_medium()
-                            .when(line.tone == Tone::Bad, |this| this.text_color(color))
-                            .child(line.title.clone()),
-                    )
-                    .when(!line.detail.is_empty(), |this| {
-                        this.child(
-                            code(line.detail.clone(), cx)
-                                .text_size(CAPTION)
-                                .text_color(theme.muted_foreground),
-                        )
-                    })
-                    .children(
-                        line.text
-                            .clone()
-                            .map(|text| div().pt_2().child(code(text, cx).text_size(BODY))),
-                    ),
-            )
-            .children(place)
-            .children(
-                line.elapsed
-                    .map(|elapsed| caption(format::duration(elapsed), cx).flex_none()),
-            )
             .into_any_element()
     }
 
@@ -499,16 +432,6 @@ impl SqlTab {
                     .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
             )
             .into_any_element()
-    }
-}
-
-fn appearance(tone: Tone, cx: &App) -> (IconName, Hsla) {
-    let theme = cx.theme();
-    match tone {
-        Tone::Good => (IconName::CircleCheck, theme.green),
-        Tone::Plain => (IconName::ChevronRight, theme.muted_foreground),
-        Tone::Warning => (IconName::TriangleAlert, theme.yellow),
-        Tone::Bad => (IconName::CircleAlert, theme.red),
     }
 }
 

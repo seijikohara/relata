@@ -4,10 +4,6 @@ use std::{ops::Range, sync::Arc, time::Duration};
 
 use gpui_kit::{
     AppContext as _, AsyncWindowContext, Context, Focusable as _, SharedString, WeakEntity, Window,
-    component::{
-        highlighter::{Diagnostic, DiagnosticSeverity},
-        input::RopeExt as _,
-    },
 };
 use yorozu_core::{
     Connection, Control, Cursor, Error, Outcome, ScriptStatement, Session, plan_script,
@@ -16,7 +12,8 @@ use yorozu_sql::mask_secrets;
 
 use super::{
     Activity, Question, Shown, SqlEvent, SqlTab,
-    answers::{Answer, Collected, LogLine, Tone, excerpt},
+    answers::{Answer, Collected},
+    log::{LogLine, Tone, excerpt, mark_problem},
 };
 use crate::{
     format,
@@ -119,7 +116,7 @@ impl SqlTab {
         self.answers.clear();
         self.log.clear();
         self.shown = Shown::Log;
-        self.set_problem(None, cx);
+        mark_problem(&self.editor, None, cx);
         let limit = Settings::get(cx).result_limit();
         let session = self.session.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -200,7 +197,7 @@ impl SqlTab {
                     Error::Canceled => LogLine::new(Tone::Warning, "Stopped").detail(excerpt(text)),
                     error => LogLine::of_error(&error, text, start),
                 };
-                self.set_problem(Some(&line), cx);
+                mark_problem(&self.editor, Some(&line), cx);
                 self.log.push(line);
                 self.shown = Shown::Log;
                 cx.notify();
@@ -258,42 +255,6 @@ impl SqlTab {
             Shown::Answer(0)
         };
         cx.notify();
-    }
-
-    /// Underlines the part of the text that caused an error.
-    fn set_problem(&mut self, line: Option<&LogLine>, cx: &mut Context<Self>) {
-        self.editor.update(cx, |editor, cx| {
-            let text = editor.text().clone();
-            let Some(diagnostics) = editor.diagnostics_mut() else {
-                return;
-            };
-            diagnostics.reset(&text);
-            if let Some((line, start)) = line.and_then(|line| Some((line, line.position?))) {
-                let start = start.min(text.len());
-                let word = text
-                    .slice(start..)
-                    .chars()
-                    .take_while(|character| character.is_alphanumeric() || *character == '_')
-                    .map(char::len_utf8)
-                    .sum::<usize>();
-                let end = (start + word.max(1)).min(text.len());
-                let range = text.offset_to_position(start)..text.offset_to_position(end);
-                diagnostics.push(
-                    Diagnostic::new(range, line.title.clone())
-                        .with_severity(DiagnosticSeverity::Error),
-                );
-            }
-            cx.notify();
-        });
-    }
-
-    /// Moves the cursor to an error.
-    pub(super) fn go_to(&mut self, position: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor.update(cx, |editor, cx| {
-            let position = editor.text().offset_to_position(position);
-            editor.set_cursor_position(position, window, cx);
-            editor.focus(window, cx);
-        });
     }
 
     /// Adds a statement to the history, without its passwords.
@@ -404,7 +365,7 @@ impl SqlTab {
         self.answers.clear();
         self.log.clear();
         self.shown = Shown::Log;
-        self.set_problem(None, cx);
+        mark_problem(&self.editor, None, cx);
         let control = self.start("Reading the plan…", cx);
         let session = self.session.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -427,7 +388,7 @@ impl SqlTab {
                     },
                     Err(error) => LogLine::of_error(&error, &sql, statement.range.start),
                 };
-                this.set_problem(Some(&line), cx);
+                mark_problem(&this.editor, Some(&line), cx);
                 this.log.push(line);
                 this.finish(cx);
             });

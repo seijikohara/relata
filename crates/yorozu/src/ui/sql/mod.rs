@@ -1,7 +1,8 @@
 //! A tab with an SQL editor and the results of its statements.
 
 mod answers;
-mod complete;
+pub(in crate::ui) mod complete;
+pub(in crate::ui) mod log;
 mod render;
 mod run;
 
@@ -23,8 +24,9 @@ use yorozu_core::{Control, Engine, Refusal, ScriptStatement, Session};
 use yorozu_sql::{FormatOptions, KeywordCase, format, statement_at};
 
 use self::{
-    answers::{Answer, LogLine},
+    answers::Answer,
     complete::Names,
+    log::LogLine,
 };
 use crate::{
     model::{ConnectionId, Connections, History, drafts::Draft},
@@ -33,7 +35,10 @@ use crate::{
 };
 
 /// The widest list of suggestions. A condition of a join is long.
-const SUGGESTION_WIDTH: f32 = 520.;
+pub(in crate::ui) const SUGGESTION_WIDTH: f32 = 520.;
+/// The characters after which the editor shows suggestions, together with
+/// letters and digits.
+const TRIGGERS: [&str; 5] = [".", "_", "\"", "`", "["];
 
 /// What the window has to do for the editor.
 #[derive(Clone, Debug)]
@@ -115,8 +120,15 @@ impl SqlTab {
                 .placeholder("Write SQL, and press ⌘Return to run the statement at the cursor")
                 .default_value(draft.sql)
         });
+        let tab = cx.weak_entity();
         let names = Names {
-            tab: cx.weak_entity(),
+            suggest: Box::new(move |script, offset, cx| {
+                let tab = tab.upgrade()?;
+                let tab = tab.read(cx);
+                let open = tab.connections.read(cx).open(tab.id.as_deref()?)?;
+                Some(open.catalog.suggest(script, offset))
+            }),
+            triggers: &TRIGGERS,
         };
         let mark = editor.update(cx, |editor, cx| {
             let completion = editor.lsp_mut();

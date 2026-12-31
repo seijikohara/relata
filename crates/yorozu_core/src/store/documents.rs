@@ -88,6 +88,17 @@ pub trait Documents: Send + Sync {
     /// Returns an error if the condition is not valid or if the server rejects it.
     fn count(&self, place: &Place, filter: &str, control: &Control) -> Result<u64, Error>;
 
+    /// Replaces the parts of a new content that get their value only once, for example
+    /// `ObjectId()` or the current time. The caller settles a content before it creates a
+    /// [`DocumentChange`], so the plan, the change, and its reversal contain the same value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the content is not valid for the database.
+    fn settle(&self, content: Data) -> Result<Data, Error> {
+        Ok(content)
+    }
+
     /// Writes the commands of the changes.
     ///
     /// # Errors
