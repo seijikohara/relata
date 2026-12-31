@@ -23,7 +23,7 @@ use crate::{
     actions::{AcceptCell, CELL_CONTEXT, CancelCell, EditNextCell, EditPreviousCell},
     assets::IconName,
     theme::{BODY, CAPTION, pending_color},
-    ui::grid::{RowMark, tabular_figures},
+    ui::grid::{RowMark, menu_anchor, tabular_figures},
 };
 
 /// The width that the user can give a column.
@@ -43,7 +43,7 @@ pub(super) fn cell_menu(
 }
 
 impl Delegate {
-    pub fn new(grid: WeakEntity<Grid>) -> Self {
+    pub fn new(grid: WeakEntity<Grid>, cx: &App) -> Self {
         Self {
             grid,
             headers: Vec::new(),
@@ -51,6 +51,7 @@ impl Delegate {
             has_more: false,
             menu: None,
             pointed: (0, 0),
+            menu_anchor: cx.focus_handle(),
             editing: None,
         }
     }
@@ -300,6 +301,9 @@ impl TableDelegate for Delegate {
                     .bg(pending.opacity(0.06))
             })
             .child(render_value(value.as_deref(), cx))
+            .when(self.pointed == (row, column), |this| {
+                this.child(menu_anchor(&self.menu_anchor))
+            })
             // The table does not open its own menu for a cell that the user can select.
             .context_menu(cell_menu(cx.entity(), row))
             .into_any_element()

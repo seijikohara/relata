@@ -67,7 +67,8 @@ fn the_menu_copies_the_value_and_the_document(cx: &mut TestAppContext) {
     assert_eq!(Some(desk.copied().as_str()), name.as_text());
     // The keyboard opens the same menu.
     desk.select_document(1, "color");
-    desk.press("shift-f10");
+    let color = desk.document_titles().iter().position(|name| name == "color");
+    desk.open_menu_at(1, color.unwrap());
     for key in ["down"; 5].into_iter().chain(["enter"]) {
         desk.press(key);
     }

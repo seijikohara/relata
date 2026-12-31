@@ -19,6 +19,15 @@ fn a_long_value_has_more_parts(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_keyboard_opens_the_menu_at_the_element(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    desk.open_keys();
+    desk.open_key("events");
+    desk.select_element(2, 1);
+    desk.open_menu_at(2, 1);
+}
+
+#[gpui_kit::test]
 fn the_filter_concerns_the_elements_that_the_app_read(cx: &mut TestAppContext) {
     let mut desk = Browser::new(cx);
     desk.open_keys();

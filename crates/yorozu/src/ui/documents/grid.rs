@@ -17,12 +17,14 @@ use gpui_kit::{
         menu::{ContextMenuExt as _, PopupMenu},
         table::{DataTable, TableEvent, TableState},
     },
-    div, px,
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 use yorozu_core::{Data, Direction, Document};
 
 use super::{cells::cell_menu, columns::Column, pending::Key, values};
-use crate::ui::grid::{MARK_WIDTH, RowMark, text_width};
+use crate::ui::grid::{MARK_WIDTH, RowMark, open_at_anchor, text_width};
 
 const ROW_HEIGHT: f32 = 28.;
 const HEADER_HEIGHT: f32 = 32.;
@@ -141,6 +143,8 @@ pub(super) struct Delegate {
     pub menu: Option<BuildMenu>,
     /// The cell of the last right click, or the selected cell.
     pub pointed: (usize, usize),
+    /// Identifies the anchor of the menu in the pointed cell.
+    pub menu_anchor: FocusHandle,
     pub editing: Option<Editing>,
 }
 
@@ -199,7 +203,7 @@ impl Grid {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let delegate = Delegate::new(cx.weak_entity());
+        let delegate = Delegate::new(cx.weak_entity(), cx);
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
                 .multiple(true)
@@ -347,7 +351,7 @@ impl Grid {
         let grid = cx.weak_entity();
         self.table.update(cx, |table, cx| {
             // The table reads the order of its columns only in the builder.
-            let empty = TableState::new(Delegate::new(grid), window, cx);
+            let empty = TableState::new(Delegate::new(grid, cx), window, cx);
             *table = std::mem::replace(table, empty).multi_sort(true);
             cx.notify();
         });
@@ -497,7 +501,6 @@ mod tests {
         let wide = header(&column, &[row(Data::text("b".repeat(400)))], 1.);
         assert_eq!(wide.width, px(COLUMN_WIDTHS.1));
     }
-}
 
     #[test]
     fn a_column_is_as_wide_as_its_characters() {
@@ -507,3 +510,4 @@ mod tests {
         assert!(width("8".repeat(20)) > width("b".repeat(20)));
         assert!(width("港".repeat(20)) > width("8".repeat(20)));
     }
+}

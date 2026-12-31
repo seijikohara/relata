@@ -1,16 +1,16 @@
 //! The rows of a table or of a result, with cells that the user can select and
 //! change.
 
-use std::{ops::Range, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     FontFeatures, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
-    Render, SharedString, Styled as _, Subscription, WeakEntity, Window, anchored,
+    Render, SharedString, Styled as _, Subscription, WeakEntity, Window, anchored, canvas,
     component::{
         ActiveTheme as _, FocusableExt as _, Icon, Sizable as _, Size, StyledExt as _, h_flex,
         input::{Input, InputState},
-        menu::{ContextMenuExt as _, PopupMenu},
+        menu::{ContextMenuExt as _, PopupMenu, ShowContextMenu},
         table::{
             Column, ColumnFixed, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
         },
@@ -153,6 +153,8 @@ struct Delegate {
     menu: Option<BuildMenu>,
     /// The cell of the last right click, or the selected cell.
     pointed: (usize, usize),
+    /// Identifies the anchor of the menu in the pointed cell.
+    menu_anchor: FocusHandle,
     editing: Option<Editing>,
 }
 
@@ -237,7 +239,7 @@ impl Grid {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let delegate = Delegate::new(cx.weak_entity());
+        let delegate = Delegate::new(cx.weak_entity(), cx);
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
                 .multiple(true)
@@ -394,7 +396,7 @@ impl Grid {
         let grid = cx.weak_entity();
         self.table.update(cx, |table, cx| {
             // The table reads the order of its columns only in this builder.
-            let empty = TableState::new(Delegate::new(grid), window, cx);
+            let empty = TableState::new(Delegate::new(grid, cx), window, cx);
             *table = std::mem::replace(table, empty).multi_sort(true);
             cx.notify();
         });
@@ -517,8 +519,31 @@ fn cell_menu(
     }
 }
 
+/// Returns an element that identifies its cell for [`open_at_anchor`]. The element never gets
+/// the focus.
+pub fn menu_anchor(anchor: &FocusHandle) -> impl IntoElement {
+    let anchor = anchor.clone();
+    let mark = move |_, window: &mut Window, cx: &mut App| window.set_focus_handle(&anchor, cx);
+    canvas(mark, |_, (), _, _| {}).absolute().size_0()
+}
+
+/// Returns the action that opens the menu of the cell with the anchor. The menu then starts
+/// at the cell. Without a visible anchor, the grid handles the action.
+pub fn open_at_anchor(anchor: FocusHandle) -> impl Fn(&ShowContextMenu, &mut Window, &mut App) {
+    // The action returns to the grid if the cell cannot show a menu.
+    let is_active = Cell::new(false);
+    move |action, window, cx| {
+        if anchor.is_rendered(window) && !is_active.replace(true) {
+            anchor.dispatch_action(action, window, cx);
+            is_active.set(false);
+        } else {
+            cx.propagate();
+        }
+    }
+}
+
 impl Delegate {
-    fn new(grid: WeakEntity<Grid>) -> Self {
+    fn new(grid: WeakEntity<Grid>, cx: &App) -> Self {
         Self {
             grid,
             columns: Vec::new(),
@@ -528,6 +553,7 @@ impl Delegate {
             is_sortable: false,
             menu: None,
             pointed: (0, 0),
+            menu_anchor: cx.focus_handle(),
             editing: None,
         }
     }
@@ -838,6 +864,9 @@ impl TableDelegate for Delegate {
                     }
                 })
             })
+            .when(self.pointed == (row, column), |this| {
+                this.child(menu_anchor(&self.menu_anchor))
+            })
             // The table does not open its own menu for a cell that the user can select.
             .context_menu(cell_menu(cx.entity(), row))
             .into_any_element()
@@ -945,7 +974,11 @@ impl Render for Grid {
                     .bordered(false)
                     .focus_ring(has_ring),
             )
-            // The cells have a menu for the pointer, and Shift-F10 opens the menu here.
+            .when(selected.is_some(), |this| {
+                let anchor = self.table.read(cx).delegate().menu_anchor.clone();
+                this.on_action(open_at_anchor(anchor))
+            })
+            // Shift-F10 opens the menu here if the selected cell is not visible.
             .context_menu(move |menu, window, cx| match selected {
                 Some((row, _)) if window.last_input_was_keyboard() => {
                     cell_menu(table.clone(), row)(menu, window, cx)
