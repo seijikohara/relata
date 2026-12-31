@@ -36,7 +36,8 @@ impl Scene<'_> {
         self.update(|window, cx| tab.update(cx, |tab, cx| act(tab, window, cx)))
     }
 
-    fn select_document(&mut self, row: usize, title: &str) -> Result<()> {
+    /// Selects a value, and returns the position of its column.
+    fn select_value(&mut self, row: usize, title: &str) -> Result<usize> {
         let mut column = None;
         self.documents(|tab, window, cx| {
             tab.grid().update(cx, |grid, cx| {
@@ -47,9 +48,11 @@ impl Scene<'_> {
                 }
             });
         })?;
-        column
-            .map(|_| ())
-            .with_context(|| format!("The table has no column {title}"))
+        column.with_context(|| format!("The table has no column {title}"))
+    }
+
+    fn select_document(&mut self, row: usize, title: &str) -> Result<()> {
+        self.select_value(row, title).map(|_| ())
     }
 
     fn change_document(&mut self, row: usize, title: &str, text: &'static str) -> Result<()> {
@@ -117,8 +120,9 @@ impl Scene<'_> {
 
     pub fn documents_menu(&mut self) -> Result<()> {
         self.open_graph(PlaceKind::Label, "Customer")?;
-        self.select_document(3, "name")?;
-        let cell = ("table-cell", (3_u64 << 32) | 2);
+        let row = 3;
+        let column = self.select_value(row, "name")?;
+        let cell = ("table-cell", ((row as u64) << 32) | column as u64);
         self.update(|window, cx| window.right_click(cell, cx))
     }
 
