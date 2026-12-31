@@ -1,5 +1,7 @@
 //! The settings of the connections, and the work that ends with a connection.
 
+mod search;
+
 use gpui_kit::{ClipboardItem, component::WindowExt as _, point, px};
 use yorozu::model::{ConnectionId, PasswordSource, SavedConnection, State};
 use yorozu_core::Tls;

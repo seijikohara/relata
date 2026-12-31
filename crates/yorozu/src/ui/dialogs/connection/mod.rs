@@ -52,6 +52,7 @@ const KINDS: [&[DatabaseKind]; 2] = [
         DatabaseKind::Store(StoreKind::MongoDb),
         DatabaseKind::Store(StoreKind::Redis),
         DatabaseKind::Store(StoreKind::Neo4j),
+        DatabaseKind::Store(StoreKind::Search),
     ],
 ];
 const LOCAL_HOST: &str = "127.0.0.1";
@@ -231,6 +232,7 @@ impl Form {
         let is_known = connections.read(cx).entry(&saved.id).is_some();
         let is_new = is_new(&saved, is_known);
         let password_hint = password_hint(&saved, is_known);
+        let user_hint = user_hint(saved.kind());
         let mut subscriptions = Vec::new();
         let mut field = |value: String, placeholder: &'static str, window: &mut Window| {
             let input = cx.new(|cx| {
@@ -272,7 +274,7 @@ impl Form {
             "Default",
             window,
         );
-        let user = field(text(|server| server.user.clone()), "User", window);
+        let user = field(text(|server| server.user.clone()), user_hint, window);
         let database = field(
             text(|server| server.database.clone().unwrap_or_default()),
             "The server selects one",
@@ -355,10 +357,10 @@ impl Form {
         let is_url = *input == self.url;
         match event {
             InputEvent::Change => {
+                self.forget_results(cx);
                 if is_url {
                     self.read_url(window, cx);
                 }
-                self.forget_results(cx);
             }
             InputEvent::Blur if is_url && parse_address(&input.read(cx).value()).is_some() => {
                 self.clear_url(window, cx);
@@ -399,9 +401,18 @@ impl Form {
         cx.notify();
     }
 
+    /// Changes the kind of the database, and explains the field for the user name.
+    fn select_kind(&mut self, kind: DatabaseKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.kind = kind;
+        self.user.update(cx, |input, cx| {
+            input.set_placeholder(user_hint(kind), window, cx);
+        });
+    }
+
     /// Copies the parts of a URL to the fields.
     fn fill(&mut self, address: Address, window: &mut Window, cx: &mut Context<Self>) {
-        self.kind = address.kind;
+        self.select_kind(address.kind, window, cx);
+        self.problem = address.problem.map(SharedString::from);
         self.is_seed_list = address.is_seed_list;
         let mut set = |input: &Entity<InputState>, value: String| {
             input.update(cx, |input, cx| input.set_value(value, window, cx));
@@ -565,10 +576,12 @@ impl Form {
         }
     }
 
-    /// Checks the first database. The databases of Redis have a number and no name.
+    /// Checks the first database. The databases of Redis have a number and no name. A search
+    /// engine has no databases, and its settings do not show the field.
     fn read_database(&self, name: Option<String>) -> Result<Option<String>, SharedString> {
         let has_numbers = self.kind == DatabaseKind::Store(StoreKind::Redis);
         match name {
+            _ if self.kind == DatabaseKind::Store(StoreKind::Search) => Ok(None),
             Some(name) if has_numbers && name.parse::<u32>().is_err() => {
                 Err("The database of a Redis server is a number, such as 0.".into())
             }
@@ -730,6 +743,14 @@ impl Form {
             }
         })
         .detach();
+    }
+}
+
+/// Explains an empty field for the user name.
+fn user_hint(kind: DatabaseKind) -> &'static str {
+    match kind {
+        DatabaseKind::Store(StoreKind::Search) => "Leave the field empty for an API key",
+        _ => "User",
     }
 }
 

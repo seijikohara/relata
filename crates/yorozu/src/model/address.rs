@@ -8,7 +8,14 @@ use yorozu_core::{DatabaseKind, Engine, StoreKind, Tls};
 const BOLT_PORT: u16 = 7687;
 /// The end of the names of the servers of Neo4j AuraDB, which use the standard port of HTTPS.
 const AURA_DOMAIN: &str = ".databases.neo4j.io";
+const HTTP_PORT: u16 = 80;
 const HTTPS_PORT: u16 = 443;
+/// The ports of Neo4j for its HTTP API, without and with encryption. Another port of a web
+/// address belongs to a search engine.
+const NEO4J_PORTS: [u16; 2] = [7474, 7473];
+/// The explanation for a web address with a path.
+const PATH_IGNORED: &str = "Yorozu uses only the host and the port of the URL. It does not \
+                            support a path, for example the path of a reverse proxy.";
 
 /// The parts of a URL. A URL does not need to contain all parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +33,8 @@ pub struct Address {
     pub is_seed_list: bool,
     /// The options of a MongoDB cluster that have no field.
     pub options: String,
+    /// The reason why the app does not use a part of the URL.
+    pub problem: Option<&'static str>,
 }
 
 /// Reads a URL. Returns `None` if the text is not the URL of a database that
@@ -68,16 +77,32 @@ pub fn parse_address(text: &str) -> Option<Address> {
         _ => server,
     };
     let (host, port) = split_port(server)?;
+    let web_port = match scheme.as_str() {
+        "http" => Some(HTTP_PORT),
+        "https" => Some(HTTPS_PORT),
+        _ => None,
+    };
+    let kind = match port {
+        Some(port) if web_port.is_some() && NEO4J_PORTS.contains(&port) => {
+            DatabaseKind::Store(StoreKind::Neo4j)
+        }
+        _ => kind,
+    };
     let mut address = Address {
         host,
-        port,
+        port: port.or(web_port),
         user: decode(user),
         password,
-        database: Some(decode(path)).filter(|name| !name.is_empty()),
         tls,
-        is_seed_list: scheme == "mongodb+srv",
         ..Address::empty(kind)
     };
+    if web_port.is_some() || kind == DatabaseKind::Store(StoreKind::Search) {
+        // The path and the options of a web address do not describe a connection.
+        address.problem = (!path.is_empty()).then_some(PATH_IGNORED);
+        return Some(address);
+    }
+    address.database = Some(decode(path)).filter(|name| !name.is_empty());
+    address.is_seed_list = scheme == "mongodb+srv";
     for option in options.split(['&', ';']) {
         let Some((name, value)) = option.split_once('=') else {
             continue;
@@ -117,6 +142,9 @@ fn read_scheme(scheme: &str) -> Option<(DatabaseKind, Option<Tls>)> {
         "neo4j" | "bolt" => store(StoreKind::Neo4j, Tls::Off),
         "neo4j+s" | "bolt+s" => store(StoreKind::Neo4j, verified),
         "neo4j+ssc" | "bolt+ssc" => store(StoreKind::Neo4j, Tls::Unverified),
+        // The port of a web address decides between Neo4j and a search engine.
+        "elasticsearch" | "opensearch" | "es" | "http" => store(StoreKind::Search, Tls::Off),
+        "https" => store(StoreKind::Search, verified),
         _ => return None,
     })
 }
@@ -134,6 +162,7 @@ impl Address {
             tls: None,
             is_seed_list: false,
             options: String::new(),
+            problem: None,
         }
     }
 
@@ -318,12 +347,77 @@ mod tests {
     }
 
     #[test]
+    fn the_scheme_and_the_port_select_a_search_engine() {
+        let verified = || Tls::Verified { ca_file: None };
+        let rows = [
+            ("elasticsearch://search", StoreKind::Search, None, Tls::Off),
+            (
+                "opensearch://search:9201/",
+                StoreKind::Search,
+                Some(9201),
+                Tls::Off,
+            ),
+            ("es://search", StoreKind::Search, None, Tls::Off),
+            (
+                "http://search:9200",
+                StoreKind::Search,
+                Some(9200),
+                Tls::Off,
+            ),
+            ("http://search", StoreKind::Search, Some(80), Tls::Off),
+            ("https://search", StoreKind::Search, Some(443), verified()),
+            (
+                "HTTPS://search:9243/",
+                StoreKind::Search,
+                Some(9243),
+                verified(),
+            ),
+            ("http://search:7474", StoreKind::Neo4j, Some(7474), Tls::Off),
+            (
+                "https://search:7473/",
+                StoreKind::Neo4j,
+                Some(7473),
+                verified(),
+            ),
+        ];
+        for (url, kind, port, tls) in rows {
+            let address = parse_address(url).unwrap();
+            assert_eq!(address.kind, DatabaseKind::Store(kind), "{url}");
+            assert_eq!((address.host.as_str(), address.port), ("search", port));
+            assert_eq!(address.tls, Some(tls), "{url}");
+            assert_eq!((address.database, address.problem), (None, None), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_web_address_has_a_sign_in_but_no_path() {
+        let address = parse_address("https://elastic:a%40b@search.example.com:9243").unwrap();
+        assert_eq!(address.user, "elastic");
+        assert_eq!(address.password.as_deref(), Some("a@b"));
+        // An API key needs no user name.
+        let address = parse_address("opensearch://:key@search").unwrap();
+        assert_eq!((address.user.as_str(), address.port), ("", None));
+        assert_eq!(address.password.as_deref(), Some("key"));
+        for url in [
+            "https://example.com/search/",
+            "elasticsearch://search/orders?user=mina&database=shop",
+            "http://localhost:7474/browser/",
+        ] {
+            let address = parse_address(url).unwrap();
+            assert_eq!(address.problem, Some(PATH_IGNORED), "{url}");
+            assert_eq!(address.database, None, "{url}");
+            assert_eq!(address.user, "", "{url}");
+        }
+    }
+
+    #[test]
     fn other_texts_are_not_an_address() {
         for text in [
             "",
             "shop",
-            "https://example.com",
+            "ftp://example.com",
             "mysql://host:port",
+            "https://host:port",
             "sqlite:",
             "mysql:x",
         ] {

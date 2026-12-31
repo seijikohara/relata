@@ -23,6 +23,9 @@ fn a_readable_password_has_a_warning(cx: &mut TestAppContext) {
         "redis://:secret@db.example.com:6379/0",
         "redis://leo:secret@192.0.2.7:6379",
         "neo4j://neo4j:secret@db.example.com:7474",
+        "http://elastic:secret@db.example.com:9200",
+        // An API key.
+        "opensearch://:secret@db.example.com",
     ] {
         assert_eq!(warning(&mut desk, url).as_deref(), Some(WARNING), "{url}");
     }
@@ -38,6 +41,8 @@ fn a_safe_connection_has_no_warning(cx: &mut TestAppContext) {
         "redis://:secret@127.0.0.1:6379/0",
         "redis://:secret@[::1]:6379/0",
         "redis://db.example.com:6379/0",
+        "https://elastic:secret@db.example.com:9200",
+        "elasticsearch://elastic:secret@localhost",
         // The server receives only a proof of the password.
         "mysql://leo:secret@db.example.com/shop",
     ] {

@@ -80,18 +80,6 @@ impl Browser<'_> {
         }
     }
 
-    fn label(&mut self, id: impl Into<ElementId>) -> Option<String> {
-        let id = id.into();
-        self.act(|window, _| {
-            let element = window.try_find(id)?;
-            element.label().map(ToString::to_string)
-        })
-    }
-
-    fn has(&mut self, id: &'static str) -> bool {
-        self.act(|window, _| window.try_find(id).is_some())
-    }
-
     /// Lets the time pass.
     fn wait(&mut self, seconds: u64) {
         self.cx
@@ -169,11 +157,6 @@ impl Browser<'_> {
     /// Shows the names in groups, like a click on "Tree".
     fn show_tree(&mut self) {
         self.select_tab("list-view", 1);
-    }
-
-    /// Clicks a choice of a bar.
-    fn select_tab(&mut self, bar: &'static str, index: usize) {
-        self.act(|window, cx| window.within(bar).click(index, cx));
     }
 
     /// Returns the commands for the collected changes.
