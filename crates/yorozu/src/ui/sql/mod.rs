@@ -23,11 +23,7 @@ use gpui_kit::{
 use yorozu_core::{Control, Engine, Refusal, ScriptStatement, Session};
 use yorozu_sql::{FormatOptions, KeywordCase, format, statement_at};
 
-use self::{
-    answers::Answer,
-    complete::Names,
-    log::LogLine,
-};
+use self::{answers::Answer, complete::Names, log::LogLine};
 use crate::{
     model::{ConnectionId, Connections, History, drafts::Draft},
     settings::Settings,
