@@ -62,12 +62,13 @@ impl Documents for Mongo {
         let part = match after.and_then(|mark| self.cursors.take(mark, &position)) {
             Some(open) => {
                 let channel = open.channel;
-                let (cursor, rest) = (open.cursor, open.rest);
+                let (cursor, rest, losses) = (open.cursor, open.rest, open.losses);
                 let result = self.hub.resume(channel, control, |channel| {
                     let open = Open {
                         channel,
                         cursor,
                         rest,
+                        losses,
                     };
                     fill(open, size)
                 });
@@ -213,11 +214,13 @@ async fn first(
     command: Fields,
     size: usize,
 ) -> Result<Part, Failure> {
+    let losses = channel.link.health.losses();
     let cursor = channel.read(&database, command, batch(size)).await?;
     let open = Open {
         channel,
         cursor,
         rest: VecDeque::new(),
+        losses,
     };
     fill(open, size).await
 }
@@ -254,7 +257,7 @@ fn is_lost(failure: &Failure) -> bool {
         failure.code,
         failure::CURSOR_NOT_FOUND | failure::CURSOR_KILLED
     );
-    is_closed || failure.can_repeat
+    is_closed || failure.can_repeat || matches!(failure.error, Error::Connect { .. })
 }
 
 fn read(document: &RawDocument) -> Result<Document, Error> {

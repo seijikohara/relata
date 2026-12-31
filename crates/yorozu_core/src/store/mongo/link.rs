@@ -35,7 +35,7 @@ pub(super) struct Link {
     /// The guarantees for a read and for a change, as the options of the connection say.
     pub read_concern: Option<Bson>,
     pub write_concern: Option<Bson>,
-    health: Arc<Health>,
+    pub health: Arc<Health>,
     /// The driver reads the file for each new network connection.
     _authorities: Option<NamedTempFile>,
 }
@@ -58,7 +58,9 @@ impl Link {
             move |event| health.receive(event)
         })));
         let seeds = options.hosts.clone();
-        let readers = options.selection_criteria.clone();
+        // The driver would also use the rule for the changes in a transaction, and only the
+        // primary server accepts them.
+        let readers = options.selection_criteria.take();
         let concern = |concern: Option<Bson>| concern.filter(|value| value != &Bson::from(doc! {}));
         let read_concern = options.read_concern.as_ref();
         let read_concern = read_concern.and_then(to_bson);
@@ -67,7 +69,7 @@ impl Link {
         let client = Client::with_options(options).map_err(|error| driver_error(&error))?;
         let greeting = select! {
             biased;
-            greeting = greet(&client, cluster) => greeting,
+            greeting = greet(&client, cluster, readers.as_ref()) => greeting,
             // The driver continues to search until its time limit ends.
             error = health.unreachable(&seeds) => Err(error),
         };
@@ -154,12 +156,21 @@ struct Greeting {
 }
 
 /// Asks the server for its version, and checks that the user can read something.
-async fn greet(client: &Client, cluster: &Cluster) -> Result<Greeting, Error> {
-    let admin = client.database(ADMIN);
-    let hello = match admin.run_command(doc! { "hello": 1 }).await {
+async fn greet(
+    client: &Client,
+    cluster: &Cluster,
+    readers: Option<&SelectionCriteria>,
+) -> Result<Greeting, Error> {
+    let run = async |command: Document| {
+        let mut options = RunCommandOptions::default();
+        options.selection_criteria = readers.cloned();
+        let database = client.database(ADMIN);
+        database.run_command(command).with_options(options).await
+    };
+    let hello = match run(doc! { "hello": 1 }).await {
         // The first versions of MongoDB 4.4 know only the old name.
         Err(error) if failure::from_driver(&error).code == failure::COMMAND_NOT_FOUND => {
-            admin.run_command(doc! { "isMaster": 1 }).await
+            run(doc! { "isMaster": 1 }).await
         }
         result => result,
     };
@@ -167,7 +178,7 @@ async fn greet(client: &Client, cluster: &Cluster) -> Result<Greeting, Error> {
     if cluster.server.user.is_empty() {
         // A server with a sign-in answers the first command also without a user.
         let command = doc! { "listDatabases": 1, "nameOnly": true };
-        if let Err(error) = admin.run_command(command).await {
+        if let Err(error) = run(command).await {
             let failure = failure::from_driver(&error);
             return Err(match failure.error {
                 Error::Server(error) if failure.code == failure::UNAUTHORIZED => {
@@ -180,7 +191,7 @@ async fn greet(client: &Client, cluster: &Cluster) -> Result<Greeting, Error> {
             });
         }
     }
-    let build = admin.run_command(doc! { "buildInfo": 1 }).await;
+    let build = run(doc! { "buildInfo": 1 }).await;
     let version = build
         .ok()
         .and_then(|build| build.get_str("version").map(str::to_owned).ok());

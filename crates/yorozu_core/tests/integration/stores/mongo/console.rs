@@ -489,7 +489,8 @@ fn stop_after_a_cancellation(server: &Mongo) {
         doc! { "insert": "items", "documents": [{ "_id": 1 }] },
     );
     let store = server.open();
-    let store_result = SLOW.replace("}]", "}, { $out: 'copy' }]");
+    let stages = SLOW.strip_suffix(']').unwrap();
+    let store_result = format!("{stages}, {{ $out: 'copy' }}]");
     let place = database(name);
     for text in [
         format!("db.items.aggregate({SLOW})"),
@@ -509,7 +510,8 @@ fn stop_after_a_cancellation(server: &Mongo) {
                 let console = store.console();
                 console.run(&command, Some(&place), LIMIT, permit, &control, on_reply)
             });
-            wait_until(|| open_operations(server, name) > 0);
+            wait_until(|| running.is_finished() || open_operations(server, name) > 0);
+            assert!(!running.is_finished(), "{text}: {:?}", running.join());
             let start = Instant::now();
             control.cancel();
             assert_eq!(running.join().unwrap(), Err(Error::Canceled), "{text}");

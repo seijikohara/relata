@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::scan::{Token, TokenKind, tokens};
+use super::scan::{Token, TokenKind, tokens, tokens_of_comment};
 
 /// The same placeholder as in the SQL console. A text without quotation marks prevents
 /// that a command from the history sets the placeholder as the password.
@@ -14,12 +14,11 @@ const PASSWORD_FUNCTIONS: [&str; 2] = ["auth", "changeUserPassword"];
 
 /// Replaces each password with a placeholder.
 pub(super) fn mask_secrets(text: &str) -> String {
-    mask_addresses(&mask_values(text))
+    mask_addresses(&mask_values(text, &tokens(text)))
 }
 
 /// Hides the values of the password fields, also in comments.
-fn mask_values(text: &str) -> String {
-    let all = tokens(text);
+fn mask_values(text: &str, all: &[Token]) -> String {
     let code: Vec<&Token> = all
         .iter()
         .filter(|token| token.kind != TokenKind::Comment)
@@ -28,7 +27,8 @@ fn mask_values(text: &str) -> String {
     for comment in all.iter().filter(|token| token.kind == TokenKind::Comment) {
         // The start of a comment has two characters.
         let content = comment.range.start + 2..comment.range.end;
-        let masked = mask_values(&text[content.clone()]);
+        let comment = &text[content.clone()];
+        let masked = mask_values(comment, &tokens_of_comment(comment));
         parts.push((content, masked));
     }
     for (index, token) in code.iter().enumerate() {
@@ -142,6 +142,10 @@ mod tests {
             ),
             ("db.runCommand({ pwd: 'x", "db.runCommand({ pwd: <hidden>"),
             (
+                "/* I don't / use // { pwd: 'x' } */ // db.auth('a', 'x') /",
+                "/* I don't / use // { pwd: <hidden> } */ // db.auth('a', <hidden>) /",
+            ),
+            (
                 "db.a.insertOne({ url: 'mongodb+srv://a:x@y/z@b.c:1/d', at: \"redis://:p@h\" })",
                 "db.a.insertOne({ url: 'mongodb+srv://a:<hidden>@b.c:1/d', at: \
                  \"redis://:<hidden>@h\" })",
@@ -161,5 +165,8 @@ mod tests {
         ] {
             assert_eq!(mask_secrets(text), text);
         }
+        // A long line of signs does not exhaust the memory of the thread.
+        let line = "/*".repeat(100_000);
+        assert_eq!(mask_secrets(&line), line);
     }
 }

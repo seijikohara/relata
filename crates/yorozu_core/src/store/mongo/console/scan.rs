@@ -59,6 +59,16 @@ pub(super) fn is_part_of_word(character: char) -> bool {
 
 /// Finds the tokens of a text. Spaces are between the tokens.
 pub(super) fn tokens(text: &str) -> Vec<Token> {
+    find_tokens(text, true)
+}
+
+/// Finds the tokens in the content of a comment. The content can be code or a sentence, so
+/// it has no comments and no regular expressions, and `don't` starts no text.
+pub(super) fn tokens_of_comment(text: &str) -> Vec<Token> {
+    find_tokens(text, false)
+}
+
+fn find_tokens(text: &str, is_code: bool) -> Vec<Token> {
     let mut tokens: Vec<Token> = Vec::new();
     // A slash after a value is a division, and another slash starts a pattern.
     let mut is_after_value = false;
@@ -69,13 +79,15 @@ pub(super) fn tokens(text: &str) -> Vec<Token> {
             start += first.len_utf8();
             continue;
         }
-        let (kind, length) = if rest.starts_with("//") {
+        let is_quote = matches!(first, '"' | '\'' | '`')
+            && (is_code || !text[..start].ends_with(is_part_of_word));
+        let (kind, length) = if is_code && rest.starts_with("//") {
             let length = rest.find('\n').unwrap_or(rest.len());
             (TokenKind::Comment, length)
-        } else if let Some(comment) = rest.strip_prefix("/*") {
+        } else if let Some(comment) = rest.strip_prefix("/*").filter(|_| is_code) {
             let length = comment.find("*/").map_or(rest.len(), |end| end + 4);
             (TokenKind::Comment, length)
-        } else if matches!(first, '"' | '\'' | '`') {
+        } else if is_quote {
             (
                 TokenKind::Text,
                 text_length(rest, first).unwrap_or(rest.len()),
@@ -84,7 +96,7 @@ pub(super) fn tokens(text: &str) -> Vec<Token> {
             let length = rest.find(|character| !is_part_of_word(character));
             (TokenKind::Word, length.unwrap_or(rest.len()))
         } else {
-            let pattern = match first == '/' && !is_after_value {
+            let pattern = match is_code && first == '/' && !is_after_value {
                 true => pattern_length(rest),
                 false => None,
             };

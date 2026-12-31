@@ -1,6 +1,12 @@
 //! The reports of the driver about the servers.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use mongodb::{event::sdam::SdamEvent, options::ServerAddress};
 use tokio::sync::Notify;
@@ -16,6 +22,8 @@ use crate::{Error, connection::lock};
 pub(super) struct Health {
     /// The problem of the last contact, or `None` for a server that answered.
     servers: Mutex<HashMap<ServerAddress, Option<Error>>>,
+    /// The number of servers that answered, and then stopped to answer.
+    losses: AtomicU64,
     change: Notify,
 }
 
@@ -29,7 +37,10 @@ impl Health {
             }
             SdamEvent::ServerHeartbeatFailed(event) => {
                 let problem = failure::from_driver(&event.failure).error;
-                servers.insert(event.server_address, Some(problem));
+                let previous = servers.insert(event.server_address, Some(problem));
+                if previous == Some(None) {
+                    self.losses.fetch_add(1, Ordering::Release);
+                }
             }
             SdamEvent::ServerClosed(event) => {
                 servers.remove(&event.address);
@@ -60,6 +71,12 @@ impl Health {
     /// Returns the reason why a server does not answer now.
     pub fn problem(&self) -> Option<Error> {
         lock(&self.servers).values().flatten().next().cloned()
+    }
+
+    /// Returns a number that changes after the loss of a server. A cursor from an earlier
+    /// time can belong to the lost server, and the driver would wait for this server.
+    pub fn losses(&self) -> u64 {
+        self.losses.load(Ordering::Acquire)
     }
 
     /// Returns the servers that answered the last contact.
