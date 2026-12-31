@@ -72,6 +72,8 @@ jobs:
           docker cp --follow-link "$container:/usr/lib/x86_64-linux-gnu/libcrypto.so.1.1" "$servers/old/"
           docker rm "$container" > /dev/null
           LD_LIBRARY_PATH="$servers/old" "$servers/mongod-old" --version
+          copy "mongo:4.2" /usr/bin/mongod mongod-older
+          LD_LIBRARY_PATH="$servers/old" "$servers/mongod-older" --version
           "$servers/mongod" --version
           "$servers/redis-server" --version
           "$servers/valkey-server" --version
@@ -101,3 +103,10 @@ jobs:
           LD_LIBRARY_PATH="$RUNNER_TEMP/servers/old"
           cargo test -p yorozu_core --locked --test integration --
           --ignored stores::mongo::
+      - name: Test with MongoDB 4.2
+        if: always()
+        run: >-
+          YOROZU_TEST_MONGOD="$RUNNER_TEMP/servers/mongod-older"
+          LD_LIBRARY_PATH="$RUNNER_TEMP/servers/old"
+          cargo test -p yorozu_core --locked --test integration --
+          --ignored stores::mongo::sign_in::of_mongo_checks_the_certificate
