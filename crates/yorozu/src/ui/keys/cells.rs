@@ -6,12 +6,13 @@ use gpui_kit::{
     App, Context, Focusable as _, Window,
     component::menu::{PopupMenu, PopupMenuItem},
 };
-use yorozu_core::{KeyChange, KeyKind, KeyName};
+use yorozu_core::{KeyChange, KeyKind};
 
 use super::{
     KeysTab, bytes,
     edits::{self, Edit},
     elements::{Cell, columns, main_column},
+    target::{Field, Target, changed_reason},
     viewer::{Content, NewValue, ViewerEvent},
 };
 use crate::{
@@ -74,11 +75,11 @@ impl KeysTab {
             GridEvent::Select => self.follow_cell(window, cx),
             GridEvent::Edit(row, column) => self.edit_cell(*row, *column, window, cx),
             GridEvent::Accept(step) => {
-                let field = self.field;
+                let next = self.next_cell(cx);
                 if self.accept_field(window, cx)
-                    && let (Some((row, column)), Some(step)) = (field, step)
+                    && let (Some((name, column)), Some(step)) = (next, step)
                 {
-                    self.edit_next(row, column, *step, window, cx);
+                    self.edit_next(&name, column, *step, window, cx);
                 }
             }
             GridEvent::Cancel => {
@@ -93,14 +94,18 @@ impl KeysTab {
     /// Shows the content of the selected cell below the grid.
     fn follow_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.grid.read(cx).selected_cell(cx);
-        if self.field.is_some() && self.field != selected && !self.accept_field(window, cx) {
+        let field = self.field.as_ref().map(|field| {
+            let row = self.row_of(&field.target);
+            row.map(|row| (row, field.target.column))
+        });
+        if field.is_some_and(|field| field != selected) && !self.accept_field(window, cx) {
             return;
         }
-        let row = selected.map(|(row, _)| row);
-        let viewed = self.viewed;
         if self.viewer.read(cx).is_editing() {
             // The editor belongs to the earlier cell.
-            if row == viewed.map(|(row, _)| row) {
+            let viewed = self.viewed.as_ref();
+            let viewed = viewed.and_then(|target| Some((self.row_of(target)?, target.column)));
+            if viewed.is_some() && viewed.map(|(row, _)| row) == selected.map(|(row, _)| row) {
                 return;
             }
             if !self.accept_viewer(window, cx) {
@@ -152,9 +157,11 @@ impl KeysTab {
             Cell::Bytes(content) => bytes::write_line(content),
             cell => cell.text(),
         };
-        self.field = Some((row, column));
-        self.grid
+        let target = Target::new(kind, element, column);
+        let initial = self
+            .grid
             .update(cx, |grid, cx| grid.edit(row, column, text, window, cx));
+        self.field = Some(Field { target, initial });
         cx.notify();
     }
 
@@ -167,9 +174,25 @@ impl KeysTab {
         }
     }
 
+    /// Returns the name that the element of the field gets, and the column of the field.
+    fn next_cell(&self, cx: &App) -> Option<(Cell, usize)> {
+        let target = &self.field.as_ref()?.target;
+        let name = target.element.cells.first()?.clone();
+        let text = self.grid.read(cx).field_text(cx)?;
+        let name = match name {
+            Cell::Bytes(_) if target.column == 0 && self.field_is_changed(cx) => {
+                Cell::Bytes(bytes::read(&text).ok()?)
+            }
+            name => name,
+        };
+        Some((name, target.column))
+    }
+
+    /// Shows a field in the next cell of the element with the name. A new name can move the
+    /// element to another row.
     fn edit_next(
         &mut self,
-        row: usize,
+        name: &Cell,
         column: usize,
         step: isize,
         window: &mut Window,
@@ -182,33 +205,28 @@ impl KeysTab {
                 .get(*next)
                 .is_some_and(|next| next.is_editable)
         });
-        if let Some(next) = next {
+        let row = self.elements.iter().position(|element| {
+            element.mark != RowMark::Deleted && element.cells.first() == Some(name)
+        });
+        if let (Some(row), Some(next)) = (row, next) {
             self.edit_cell(row, next, window, cx);
         }
     }
 
-    /// Returns the text of the cell with the field, in the form of the field.
-    fn field_origin(&self) -> Option<String> {
-        let (row, column) = self.field?;
-        Some(match self.elements.get(row)?.cells.get(column)? {
-            Cell::Bytes(content) => bytes::write_line(content),
-            cell => cell.text(),
-        })
-    }
-
-    fn field_is_changed(&self, cx: &App) -> bool {
+    pub(super) fn field_is_changed(&self, cx: &App) -> bool {
         let text = self.grid.read(cx).field_text(cx);
-        text.is_some_and(|text| self.field_origin().is_some_and(|origin| origin != *text))
+        let field = self.field.as_ref();
+        field.is_some_and(|field| text.is_some_and(|text| text != field.initial))
     }
 
     /// Takes the value of the field. Returns `false` if the value is not possible.
     fn accept_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((row, column)) = self.field else {
+        let Some(field) = self.field.clone() else {
             return true;
         };
         let text = self.grid.read(cx).field_text(cx);
         if let Some(text) = text.filter(|_| self.field_is_changed(cx)) {
-            let result = bytes::read(&text).and_then(|value| self.set_cell(row, column, value));
+            let result = bytes::read(&text).and_then(|value| self.set_cell(&field.target, value));
             if let Err(problem) = result {
                 self.grid
                     .update(cx, |grid, cx| grid.reject(problem, window, cx));
@@ -222,12 +240,17 @@ impl KeysTab {
         true
     }
 
-    fn set_cell(&mut self, row: usize, column: usize, value: Vec<u8>) -> Result<(), String> {
+    /// Collects the change of an element. The filter can hide another element with the same
+    /// name, so the function examines all elements that the app read.
+    fn set_cell(&mut self, target: &Target, value: Vec<u8>) -> Result<(), String> {
         let kind = self.open_kind();
         let Some(name) = self.open.as_ref().map(|open| open.name.clone()) else {
             return Ok(());
         };
-        let edit = edits::edit(&name, kind, &self.elements, row, column, value)?;
+        let elements = self.all_elements();
+        let row = target.find(kind, &elements);
+        let row = row.ok_or_else(|| changed_reason("element"))?;
+        let edit = edits::edit(&name, kind, &elements, row, target.column, value)?;
         edits::perform(vec![edit], &name, &mut self.pending);
         Ok(())
     }
@@ -242,61 +265,60 @@ impl KeysTab {
             ViewerEvent::Accept => {
                 self.accept_viewer(window, cx);
             }
+            ViewerEvent::Edit => {
+                if self.settle(window, cx) {
+                    self.viewer.update(cx, |viewer, cx| viewer.edit(window, cx));
+                }
+            }
             ViewerEvent::Save => self.save_value(window, cx),
         }
     }
 
     /// Takes the text of the editor below the grid. Returns `false` if the text is not a
-    /// value.
+    /// value, or if its element changed. The editor keeps the text in both cases.
     fn accept_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.viewer.read(cx).is_editing() {
             return true;
         }
-        let earlier = self
-            .viewer
-            .read(cx)
-            .shown()
-            .map(|shown| shown.content.clone());
-        let result = self
-            .viewer
-            .update(cx, |viewer, cx| viewer.finish(window, cx));
+        let result = self.viewer.update(cx, |viewer, cx| viewer.value(cx));
         let Ok(value) = result else {
             return false;
         };
-        let name = self.open.as_ref().map(|open| open.name.clone());
-        if let (Some(value), Some(name), Some(earlier)) = (value, name, earlier) {
-            let problem = self.set_value(name, earlier, value).err();
-            if let Some(problem) = problem {
-                self.show_problem("Cannot change the value", problem, window, cx);
+        if let Some(value) = value {
+            if self.update_loss(cx) {
+                return false;
+            }
+            if let Err(problem) = self.set_value(value, cx) {
+                self.viewer
+                    .update(cx, |viewer, cx| viewer.reject(problem, cx));
+                return false;
             }
         }
+        self.viewer
+            .update(cx, |viewer, cx| viewer.cancel(window, cx));
         self.show_changes(window, cx);
         true
     }
 
-    fn set_value(
-        &mut self,
-        name: KeyName,
-        earlier: Content,
-        value: NewValue,
-    ) -> Result<(), String> {
-        let change = match (self.open_kind(), earlier, value) {
-            (KeyKind::Text, Content::Bytes(before), NewValue::Bytes(after)) => KeyChange::SetText {
+    fn set_value(&mut self, value: NewValue, cx: &App) -> Result<(), String> {
+        let name = self.open.as_ref().map(|open| open.name.clone());
+        let shown = self.viewer.read(cx).shown();
+        let earlier = shown.map(|shown| shown.content.clone());
+        let (Some(name), Some(earlier)) = (name, earlier) else {
+            return Ok(());
+        };
+        let change = match (self.viewed.clone(), earlier, value) {
+            (Some(target), _, NewValue::Bytes(value)) => return self.set_cell(&target, value),
+            (None, Content::Bytes(before), NewValue::Bytes(after)) => KeyChange::SetText {
                 name,
                 before: before.to_vec(),
                 after,
             },
-            (KeyKind::Json, Content::Json(before), NewValue::Json(after)) => KeyChange::SetJson {
+            (None, Content::Json(before), NewValue::Json(after)) => KeyChange::SetJson {
                 name,
                 before: (*before).clone(),
                 after,
             },
-            (_, _, NewValue::Bytes(value)) => {
-                let Some((row, column)) = self.viewed else {
-                    return Ok(());
-                };
-                return self.set_cell(row, column, value);
-            }
             _ => return Ok(()),
         };
         self.pending.add(change);
@@ -310,8 +332,14 @@ impl KeysTab {
     pub(super) fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let is_settled = self.accept_field(window, cx) && self.accept_viewer(window, cx);
         if !is_settled {
-            let text = "Correct the value, or close its editor.";
-            self.show_problem("The value is not complete", text, window, cx);
+            let (title, text) = match self.viewer.read(cx).loss().cloned() {
+                Some(reason) => ("Cannot change the value", reason),
+                None => (
+                    "The value is not complete",
+                    "Correct the value, or close its editor.".into(),
+                ),
+            };
+            self.show_problem(title, text, window, cx);
         }
         is_settled
     }

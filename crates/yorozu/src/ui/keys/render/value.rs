@@ -71,7 +71,11 @@ impl KeysTab {
                 .render(cx)
                 .into_any_element();
         };
-        let content = if open.is_gone {
+        // The text of the user stays on the screen, even if its value does not exist any more.
+        let has_text = self.viewer.read(cx).is_editing();
+        let content = if open.is_gone && has_text {
+            self.viewer.clone().into_any_element()
+        } else if open.is_gone {
             Placeholder::new(IconName::KeyRound, "This key does not exist any more")
                 .explanation("The time of the key ended, or another client deleted or renamed it.")
                 .action(
@@ -292,7 +296,8 @@ impl KeysTab {
             };
         }
         let kind = self.open_kind();
-        let content = if let KeyKind::Unknown(_) | KeyKind::Hidden = kind {
+        let has_value = !matches!(kind, KeyKind::Unknown(_) | KeyKind::Hidden);
+        let content = if !has_value && !self.viewer.read(cx).is_editing() {
             render_unknown(kind, cx)
         } else if columns(kind).is_empty() {
             self.viewer.clone().into_any_element()

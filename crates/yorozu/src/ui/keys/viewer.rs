@@ -75,8 +75,10 @@ pub enum NewValue {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewerEvent {
-    /// The user finished the text. The owner calls [`Viewer::finish`].
+    /// The user finished the text. The owner reads [`Viewer::value`].
     Accept,
+    /// The user wants to change the value. The owner calls [`Viewer::edit`].
+    Edit,
     /// The user wants the whole value in a file.
     Save,
 }
@@ -114,6 +116,8 @@ pub struct Viewer {
     /// Whether the value is too large for the editor.
     is_large: bool,
     editing: Option<Editing>,
+    /// Explains why the owner cannot accept the text of the editor.
+    loss: Option<SharedString>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
 }
@@ -173,6 +177,7 @@ impl Viewer {
             note: None,
             is_large: false,
             editing: None,
+            loss: None,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
         }
@@ -194,6 +199,7 @@ impl Viewer {
         self.is_large = length.is_some_and(|length| length > EDITED_BYTES);
         self.shown = shown;
         self.editing = None;
+        self.loss = None;
         if let (View::Tree(tree), Some(document), true) =
             (&self.view, self.document(), is_same_place)
         {
@@ -313,23 +319,7 @@ impl Viewer {
                     _events: events,
                 }
             }
-            (None, Content::Bytes(content)) => {
-                let editor = text_editor(bytes::write_lines(content), window, cx);
-                let events = cx.subscribe(&editor, |this, _, event, cx| {
-                    if let (InputEvent::Change, Some(Editing::Text { problem, .. })) =
-                        (event, &mut this.editing)
-                    {
-                        *problem = None;
-                        cx.notify();
-                    }
-                });
-                Editing::Text {
-                    initial: editor.read(cx).value(),
-                    editor,
-                    problem: None,
-                    _subscription: events,
-                }
-            }
+            (None, Content::Bytes(content)) => Self::edit_text(content, window, cx),
             (None, Content::Json(_)) => return,
         };
         self.editing = Some(editing);
@@ -337,10 +327,74 @@ impl Viewer {
         cx.notify();
     }
 
+    fn edit_text(content: &[u8], window: &mut Window, cx: &mut Context<Self>) -> Editing {
+        let editor = text_editor(bytes::write_lines(content), window, cx);
+        let events = cx.subscribe(&editor, |this, _, event, cx| {
+            if let (InputEvent::Change, Some(Editing::Text { problem, .. })) =
+                (event, &mut this.editing)
+            {
+                *problem = None;
+                cx.notify();
+            }
+        });
+        Editing::Text {
+            initial: editor.read(cx).value(),
+            editor,
+            problem: None,
+            _subscription: events,
+        }
+    }
+
+    /// Shows the text of another editor that has no place any more.
+    pub fn keep_text(
+        &mut self,
+        shown: Shown,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = match &shown.content {
+            Content::Bytes(content) => content.clone(),
+            Content::Json(_) => return,
+        };
+        self.show(Some(shown), window, cx);
+        let editing = Self::edit_text(&content, window, cx);
+        if let Editing::Text { editor, .. } = &editing {
+            editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
+        }
+        self.editing = Some(editing);
+        cx.notify();
+    }
+
+    /// Explains why the owner cannot accept the text, or withdraws the explanation.
+    pub fn set_loss(&mut self, loss: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.loss != loss {
+            self.loss = loss;
+            cx.notify();
+        }
+    }
+
+    pub fn loss(&self) -> Option<&SharedString> {
+        self.loss.as_ref()
+    }
+
+    /// Explains why the text is not a possible value. The editor stays open.
+    pub fn reject(&mut self, reason: impl Into<SharedString>, cx: &mut Context<Self>) {
+        match &mut self.editing {
+            Some(Editing::Text { problem, .. }) => *problem = Some(reason.into()),
+            Some(Editing::Json { editor, .. }) => {
+                editor.update(cx, |editor, cx| editor.reject(reason, cx));
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
     /// Closes the editor without a change.
     pub fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let had_focus = self.focus_handle(cx).is_focused(window);
         self.editing = None;
+        self.loss = None;
         if had_focus {
             self.focus.focus(window, cx);
         }
@@ -362,16 +416,12 @@ impl Viewer {
         }
     }
 
-    /// Closes the editor, and returns the new value. The result is `None` without a change.
+    /// Returns the new value of the editor. The result is `None` without a change.
     ///
     /// # Errors
     ///
-    /// Returns an explanation if the text is not a value. The editor stays open.
-    pub fn finish(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<Option<NewValue>, SharedString> {
+    /// Returns an explanation if the text is not a value. The editor shows it too.
+    pub fn value(&mut self, cx: &mut Context<Self>) -> Result<Option<NewValue>, SharedString> {
         let is_changed = self.is_changed(cx);
         let value = match &mut self.editing {
             Some(Editing::Text {
@@ -404,7 +454,6 @@ impl Viewer {
             }
             _ => None,
         };
-        self.cancel(window, cx);
         Ok(value)
     }
 

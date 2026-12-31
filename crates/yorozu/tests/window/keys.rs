@@ -3,6 +3,7 @@
 mod changes;
 mod lifetime;
 mod password;
+mod targets;
 mod values;
 
 use std::{

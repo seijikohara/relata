@@ -93,6 +93,7 @@ impl KeysTab {
 
     /// Removes the first changes of the list, because the server received them.
     fn forget_changes(&mut self, count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_selection(cx);
         self.pending.applied(count);
         self.read_again(window, cx);
     }
@@ -160,6 +161,9 @@ impl KeysTab {
         let is_open = |name: &KeyName| self.open.as_ref().is_some_and(|open| open.name == *name);
         if names.iter().any(is_open) {
             self.close_editors(window, cx);
+        } else if !self.settle(window, cx) {
+            // The step can move the changes that the open editor belongs to.
+            return;
         }
         if names.iter().all(|name| self.pending.is_deleted(name)) {
             self.pending
