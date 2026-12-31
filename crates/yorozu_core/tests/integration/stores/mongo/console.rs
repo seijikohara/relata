@@ -15,10 +15,11 @@ use crate::servers::wait_until;
 
 /// The limit of a result in the tests.
 const LIMIT: usize = 1_500;
-/// An aggregation that needs some minutes, and that no index makes shorter.
-const SLOW: &str = "[{ $limit: 1 }, { $project: { a: { $range: [0, 5000000] } } }, \
-     { $unwind: '$a' }, { $project: { b: { $range: [0, 1000000] } } }, { $unwind: '$b' }, \
-     { $match: { b: -1 } }]";
+/// An aggregation that needs some minutes, and that no index makes shorter. It depends on
+/// a field, so the server cannot calculate the lists before it runs the command.
+const SLOW: &str = "[{ $limit: 1 }, { $project: { a: { $range: [0, { $add: ['$_id', 1000000] }] } } }, \
+     { $unwind: '$a' }, { $project: { b: { $range: [0, { $add: ['$_id', 1000000] }] } } }, \
+     { $unwind: '$b' }, { $match: { b: -1 } }]";
 
 fn database(name: &str) -> Place {
     Place::new(PlaceKind::Database, [name])
@@ -170,9 +171,10 @@ fn of_mongo_reads() {
     let Some(Reply::Rows { rows, .. }) = read("show dbs").pop() else {
         panic!("a list of the databases is missing");
     };
-    assert!(
-        rows.iter()
-            .any(|row| row[0] == Data::text(name) && row[1].as_integer() > Some(0))
+    let row = rows.iter().find(|row| row[0] == Data::text(name)).unwrap();
+    assert_eq!(
+        (row[1].type_name(), &row[2]),
+        ("NumberLong", &Data::Bool(false))
     );
 
     // A command without a database.

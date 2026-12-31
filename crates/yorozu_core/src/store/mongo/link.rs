@@ -61,9 +61,9 @@ impl Link {
         let readers = options.selection_criteria.clone();
         let concern = |concern: Option<Bson>| concern.filter(|value| value != &Bson::from(doc! {}));
         let read_concern = options.read_concern.as_ref();
-        let read_concern = read_concern.and_then(|value| to_bson(value));
+        let read_concern = read_concern.and_then(to_bson);
         let write_concern = options.write_concern.as_ref();
-        let write_concern = write_concern.and_then(|value| to_bson(value));
+        let write_concern = write_concern.and_then(to_bson);
         let client = Client::with_options(options).map_err(|error| driver_error(&error))?;
         let greeting = select! {
             biased;
