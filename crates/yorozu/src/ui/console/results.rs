@@ -6,7 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
-        empty::{Empty, EmptyContent, EmptyHeader},
+        empty::{EmptyContent, EmptyHeader},
         h_flex,
         tab::{Tab, TabBar},
         tooltip::Tooltip,
@@ -29,7 +29,9 @@ use crate::{
     model::State,
     theme::BODY,
     ui::{
-        elements::{caption, code, copy, empty, empty_title, icon_button, reading, status_bar},
+        elements::{
+            EmptyPage, caption, code, copy, empty, empty_title, icon_button, reading, status_bar,
+        },
         sql::log::render_line,
     },
 };
@@ -198,7 +200,7 @@ impl ConsoleTab {
                             .xsmall()
                             .text_color(cx.theme().yellow),
                     )
-                    .child(caption(note, cx).truncate())
+                    .child(caption(note, cx).min_w_0())
             }));
         let end = h_flex()
             .when(!is_plan, |this| {
@@ -306,19 +308,12 @@ fn render_examples(examples: [Example; 3], cx: &mut Context<ConsoleTab>) -> AnyE
                     .update(cx, |editor, cx| editor.focus(window, cx));
             }))
     });
-    let page = Empty::new()
-        .header(EmptyHeader::new().title(empty_title("Start with an example")))
+    EmptyPage::new(EmptyHeader::new().title(empty_title("Start with an example")))
         .content(
             EmptyContent::new()
                 .max_w(EXAMPLES_WIDTH)
                 .gap_1()
                 .children(buttons),
-        );
-    // The examples are higher than a small area for the results.
-    div()
-        .id("examples")
-        .size_full()
-        .overflow_y_scroll()
-        .child(v_flex().min_h_full().child(page))
+        )
         .into_any_element()
 }

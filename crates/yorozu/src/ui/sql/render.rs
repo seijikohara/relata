@@ -31,7 +31,9 @@ use crate::{
     model::State,
     settings::Settings,
     theme::{connection_color, protected_color},
-    ui::elements::{banner, caption, empty, icon_button, reading, status_bar, tag},
+    ui::elements::{
+        banner, bar_end, caption, empty, icon_button, reading, status_bar, tag, top_bar,
+    },
 };
 
 const HEADER_HEIGHT: f32 = 44.;
@@ -119,13 +121,8 @@ impl SqlTab {
                 .label(label)
                 .disabled(!is_ready)
         };
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_1()
-            .px_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        top_bar(HEADER_HEIGHT, cx)
+            .gap_x_1()
             .child(self.render_connection(cx))
             .child(div().w_2())
             .child(self.render_run(is_ready, cx))
@@ -153,7 +150,6 @@ impl SqlTab {
                     )
                     .on_click(cx.listener(|this, _, window, cx| this.format(window, cx))),
             )
-            .child(div().flex_1())
             .when(self.is_in_transaction(), |this| {
                 this.child(self.render_transaction(cx))
             })
@@ -170,9 +166,8 @@ impl SqlTab {
                 .label(label)
                 .disabled(is_running)
         };
-        h_flex()
-            .flex_none()
-            .gap_2()
+        bar_end()
+            .gap_x_2()
             .child(tag("Transaction open", cx.theme().blue))
             .child(
                 command("commit", "Commit")
@@ -412,7 +407,7 @@ impl SqlTab {
                 answer
                     .problem
                     .clone()
-                    .map(|problem| caption(problem, cx).truncate().text_color(cx.theme().red)),
+                    .map(|problem| caption(problem, cx).min_w_0().text_color(cx.theme().red)),
             );
         let end = h_flex()
             .child(caption(format::duration(answer.elapsed), cx))

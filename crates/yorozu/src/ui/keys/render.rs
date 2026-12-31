@@ -4,7 +4,7 @@ mod value;
 
 use gpui_kit::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window,
+    Rems, Render, SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -19,7 +19,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 use yorozu_core::KeyKind;
 
@@ -38,13 +38,15 @@ use crate::{
     theme::BODY,
     ui::elements::{
         NARROW_BAR_PADDING, announced, banner, caption, changes_bar, command_bar, empty,
-        icon_button, quiet_icon, reading, status_bar,
+        icon_button, quiet_icon, reading, status_bar, top_bar,
     },
 };
 
 const LIST_WIDTH: f32 = 420.;
 const LIST_WIDTHS: (f32, f32) = (300., 720.);
 const HEADER_HEIGHT: f32 = 44.;
+/// The smallest width of the condition for the names.
+const PATTERN_WIDTH: Rems = rems(8.);
 const TOOLBAR_HEIGHT: f32 = 36.;
 /// The types for the condition. An unknown type has no command for the condition.
 const KINDS: [KeyKind; 7] = KeyKind::CREATABLE;
@@ -82,15 +84,10 @@ impl KeysTab {
                     ))
                 })
             });
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_2()
+        top_bar(HEADER_HEIGHT, cx)
             .px_3()
-            .border_b_1()
-            .border_color(cx.theme().border)
             .child(
-                div().flex_1().min_w_0().child(
+                div().flex_1().min_w(PATTERN_WIDTH).child(
                     Input::new(&self.pattern)
                         .small()
                         .prefix(quiet_icon(IconName::Search, cx))
@@ -104,8 +101,11 @@ impl KeysTab {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .flex_none()
-            .h(px(TOOLBAR_HEIGHT))
-            .gap_0p5()
+            .flex_wrap()
+            .min_h(px(TOOLBAR_HEIGHT))
+            .py_1()
+            .gap_x_0p5()
+            .gap_y_1()
             .px_3()
             .child(
                 TabBar::new("list-view")
@@ -123,9 +123,9 @@ impl KeysTab {
                     .child(Tab::new().label("List"))
                     .child(Tab::new().label("Tree")),
             )
-            .child(div().flex_1())
             .child(
                 Button::new("new-key")
+                    .ml_auto()
                     .ghost()
                     .small()
                     .icon(IconName::Plus)
@@ -252,7 +252,7 @@ impl KeysTab {
         } else {
             self.scan.summary(self.total(cx))
         });
-        let state = h_flex().child(caption(summary.clone(), cx).min_w_0().truncate());
+        let state = h_flex().child(caption(summary.clone(), cx).min_w_0());
         let end = h_flex()
             .when(is_running, |this| {
                 this.child(Spinner::new().xsmall()).child(

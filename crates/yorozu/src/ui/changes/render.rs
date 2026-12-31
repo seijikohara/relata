@@ -26,7 +26,7 @@ use crate::{
     format,
     theme::{BODY, CAPTION, pending_color},
     ui::{
-        dialogs::protection,
+        dialogs::{protection, review_height},
         elements::{alert, banner, caption, copy, icon_button, tag},
     },
 };
@@ -469,13 +469,13 @@ impl<S: Subject> Review<S> {
 }
 
 impl<S: Subject> Render for Review<S> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_protected = !self.request.store.allows_changes() && self.can_send();
         v_flex()
             .gap_4()
             .child(
                 v_flex()
-                    .h(px(HEIGHT))
+                    .h(review_height(HEIGHT, window))
                     .border_1()
                     .border_color(cx.theme().border)
                     .rounded(cx.theme().radius)

@@ -30,7 +30,7 @@ use crate::{
     assets::IconName,
     format,
     theme::{BODY, CAPTION, connection_color},
-    ui::elements::{alert, caption, empty, reading, tag},
+    ui::elements::{alert, bar_end, caption, empty, reading, tag, top_bar},
 };
 
 const EDITOR_HEIGHT: f32 = 96.;
@@ -61,11 +61,12 @@ impl CompareTab {
             .gap_2()
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(self.render_connection(side, cx))
-                    .child(div().flex_1())
                     .child(
                         TabBar::new(("source", side))
+                            .ml_auto()
                             .segmented()
                             .small()
                             .selected_index(usize::from(is_sql))
@@ -187,51 +188,48 @@ impl CompareTab {
             .content
             .as_ref()
             .is_some_and(|content| content.rows.is_ok());
-        h_flex()
-            .flex_none()
-            .h(px(BAR_HEIGHT))
-            .gap_2()
-            .px_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        top_bar(BAR_HEIGHT, cx)
             .child(run)
             .children(
                 self.content
                     .as_ref()
                     .map(|content| self.render_key(content, cx)),
             )
-            .child(div().flex_1())
-            .when(has_structure, |this| {
-                this.child(
-                    TabBar::new("compare-view")
-                        .segmented()
-                        .small()
-                        .selected_index(usize::from(self.view == View::Structure))
-                        .on_click(cx.listener(|this, index: &usize, _, cx| {
-                            this.view = if *index == 0 {
-                                View::Rows
-                            } else {
-                                View::Structure
-                            };
-                            cx.notify();
-                        }))
-                        .child(Tab::new().label("Rows"))
-                        .child(Tab::new().label("Structure")),
-                )
-            })
             .child(
-                Button::new("export-differences")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Download)
-                    .label("Export…")
-                    .disabled(!has_rows)
-                    .tooltip_with_action(
-                        "Write the differences to a file",
-                        &Export,
-                        Some(WINDOW_CONTEXT),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                bar_end()
+                    .gap_x_2()
+                    .when(has_structure, |this| {
+                        this.child(
+                            TabBar::new("compare-view")
+                                .segmented()
+                                .small()
+                                .selected_index(usize::from(self.view == View::Structure))
+                                .on_click(cx.listener(|this, index: &usize, _, cx| {
+                                    this.view = if *index == 0 {
+                                        View::Rows
+                                    } else {
+                                        View::Structure
+                                    };
+                                    cx.notify();
+                                }))
+                                .child(Tab::new().label("Rows"))
+                                .child(Tab::new().label("Structure")),
+                        )
+                    })
+                    .child(
+                        Button::new("export-differences")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Download)
+                            .label("Export…")
+                            .disabled(!has_rows)
+                            .tooltip_with_action(
+                                "Write the differences to a file",
+                                &Export,
+                                Some(WINDOW_CONTEXT),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                    ),
             )
             .into_any_element()
     }
@@ -421,7 +419,7 @@ fn render_line(line: &StructureLine, names: &[String; 2], cx: &App) -> impl Into
                 .flex_1()
                 .min_w_0()
                 .gap_0p5()
-                .child(div().font_medium().truncate().child(line.name.clone()))
+                .child(div().font_medium().child(line.name.clone()))
                 .children(values),
         )
         .child(tag(label, color))

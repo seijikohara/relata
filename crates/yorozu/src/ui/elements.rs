@@ -2,19 +2,25 @@
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Rems, Role, SharedString, Stateful,
+    IntoElement, ParentElement as _, Pixels, Rems, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::{Alert, AlertVariant},
         button::{Button, ButtonVariants as _},
-        empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
+        empty::{
+            Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant,
+            EmptyTitle,
+        },
         h_flex,
         notification::{Notification, NotificationType},
+        scroll::ScrollableElement as _,
         spinner::Spinner,
         status_bar::StatusBar,
         table::{Table, TableBody, TableCell, TableHeader, TableRow},
         tag::Tag,
+        tooltip::Tooltip,
+        v_flex,
     },
     div, px, relative, rems,
 };
@@ -74,7 +80,7 @@ pub fn empty(
     icon: IconName,
     title: impl Into<SharedString>,
     explanation: Option<SharedString>,
-) -> Empty {
+) -> EmptyPage {
     let header = EmptyHeader::new()
         .max_w(EXPLANATION_WIDTH)
         .media(
@@ -83,28 +89,53 @@ pub fn empty(
                 .child(Icon::new(icon)),
         )
         .title(empty_title(title));
-    // The content must not cover the neighbors of a small area.
-    Empty::new()
-        .size_full()
-        .p_4()
-        .overflow_hidden()
-        .header(match explanation {
-            Some(text) => header.description(empty_description(text)),
-            None => header,
-        })
+    EmptyPage::new(match explanation {
+        Some(text) => header.description(empty_description(text)),
+        None => header,
+    })
+}
+
+/// A page without content. The user can scroll it if the area is low.
+#[derive(IntoElement)]
+pub struct EmptyPage(Empty);
+
+impl EmptyPage {
+    pub fn new(header: EmptyHeader) -> Self {
+        Self(Empty::new().p_4().header(header))
+    }
+
+    /// Adds the commands below the explanation.
+    pub fn content(self, content: EmptyContent) -> Self {
+        Self(self.0.content(content))
+    }
+}
+
+impl RenderOnce for EmptyPage {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // The component `Empty` has a flexible height, which must not be less than its content.
+        v_flex()
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(self.0.flex_shrink_0())
+    }
 }
 
 /// Returns the title of an area without content. The component `EmptyTitle` has no role for
 /// VoiceOver.
 pub fn empty_title(title: impl Into<SharedString>) -> EmptyTitle {
     let title = title.into();
-    let heading = div().id(title.clone()).role(Role::Heading).child(title);
+    let heading = div()
+        .id(title.clone())
+        .role(Role::Heading)
+        .test_support()
+        .child(title);
     EmptyTitle::new().text_size(TITLE).child(heading)
 }
 
 /// Returns the explanation of an area without content.
 pub fn empty_description(text: impl Into<SharedString>) -> EmptyDescription {
-    EmptyDescription::new().text_size(BODY).child(text.into())
+    let text = div().id("explanation").test_support().child(text.into());
+    EmptyDescription::new().text_size(BODY).child(text)
 }
 
 /// Explains below the column titles of a table why the table has no rows.
@@ -228,19 +259,68 @@ pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) 
         .child(div().flex_1().min_w_0().child(content))
 }
 
+/// Returns a bar for the names and the commands of a page or of a part of it. The parts that do
+/// not fit continue on the next line.
+pub fn top_bar(height: f32, cx: &App) -> Div {
+    h_flex()
+        .flex_none()
+        .flex_wrap()
+        .min_h(px(height))
+        .py_1()
+        .gap_x_2()
+        .gap_y_1()
+        .px_4()
+        .border_b_1()
+        .border_color(cx.theme().border)
+}
+
+/// Returns the group of commands at the end of a [`top_bar`].
+pub fn bar_end() -> Div {
+    h_flex()
+        .ml_auto()
+        .max_w_full()
+        .flex_wrap()
+        .justify_end()
+        .gap_y_1()
+}
+
+/// Shows the name of a place below its `root`. The tooltip has the end of a long name.
+pub fn place_name(root: Option<&str>, name: &str, cx: &App) -> impl IntoElement + use<> {
+    let root = root.map(|root| format!("{root}."));
+    let whole = format!("{}{name}", root.as_deref().unwrap_or_default());
+    let muted = cx.theme().muted_foreground;
+    h_flex()
+        .id("place-name")
+        .role(Role::Heading)
+        .aria_label(whole.clone())
+        .test_support()
+        .min_w_0()
+        .max_w_full()
+        .text_size(TITLE)
+        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+        .children(root.map(|root| div().flex_none().text_color(muted).child(root)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_semibold()
+                .child(SharedString::from(name.to_owned())),
+        )
+}
+
 /// Shows the state of a page, with small buttons. `state` fills the line, and `end` stays at
-/// the end of the line.
+/// the end of the line. The parts of `state` that do not fit continue on the next line.
 pub fn status_bar(state: Div, end: Div) -> StatusBar {
     let part = |part: Div| part.gap_3().p(FOCUS_RING);
     StatusBar::new()
         .flex_none()
         // The bar keeps its height when a button appears.
-        .h_7()
+        .min_h_7()
         .py_0()
         .px(BAR_PADDING)
         .text_size(CAPTION)
         .font_features(tabular_figures())
-        .child(part(state).w_full().min_w_0())
+        .child(part(state).w_full().min_w_0().flex_wrap().gap_y_0())
         .right(part(end))
 }
 

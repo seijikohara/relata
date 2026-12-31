@@ -2,9 +2,9 @@
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window,
+    ParentElement as _, Render, Styled as _, Window,
     component::{
-        ActiveTheme as _, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         empty::EmptyContent,
         h_flex,
@@ -28,9 +28,9 @@ use crate::{
     assets::IconName,
     format,
     settings::Settings,
-    theme::TITLE,
     ui::elements::{
-        banner, caption, changes_bar, empty, empty_rows, note, reading, status_bar, tag,
+        banner, bar_end, caption, changes_bar, empty, empty_rows, note, place_name, reading,
+        status_bar, tag, top_bar,
     },
 };
 
@@ -62,32 +62,10 @@ impl DocumentsTab {
         );
         let words = self.words;
         // An index of a search engine belongs to no database.
-        let root = (self.place.path.len() > 1).then(|| format!("{}.", self.place.root()));
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .text_size(TITLE)
-                    .children(root.map(|root| {
-                        div()
-                            .flex_none()
-                            .text_color(theme.muted_foreground)
-                            .child(SharedString::from(root))
-                    }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_semibold()
-                            .child(SharedString::from(self.place.name().to_owned())),
-                    ),
-            )
+        let root = (self.place.path.len() > 1).then(|| self.place.root());
+        top_bar(HEADER_HEIGHT, cx)
+            .gap_x_3()
+            .child(place_name(root, self.place.name(), cx))
             .when(is_special, |this| {
                 this.child(tag(self.place.kind.name(), theme.muted_foreground))
             })
@@ -95,78 +73,87 @@ impl DocumentsTab {
                 let text = format!("about {} {}s", format::rough(count), words.one);
                 caption(text, cx).flex_none()
             }))
-            .child(div().flex_1())
             .child(
-                TabBar::new("view")
-                    .segmented()
-                    .small()
-                    .selected_index(match self.view {
-                        View::Documents => 0,
-                        View::Structure => 1,
-                    })
-                    .on_click(cx.listener(|this, index: &usize, window, cx| {
-                        let view = if *index == 0 {
-                            View::Documents
-                        } else {
-                            View::Structure
-                        };
-                        this.show(view, window, cx);
-                    }))
-                    .child(Tab::new().label(words.title))
-                    .child(Tab::new().label("Structure")),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_0p5()
+                bar_end()
+                    .gap_x_3()
                     .child(
-                        icon_command("refresh", IconName::RefreshCw, "Refresh")
-                            .loading(self.is_reading())
-                            .tooltip_with_action(
-                                format!("Read the {}s again", words.one),
-                                &Refresh,
-                                Some(WINDOW_CONTEXT),
-                            )
-                            .on_click(dispatch(Refresh)),
-                    )
-                    .when(self.refusals.insert.is_none(), |this| {
-                        this.child(
-                            Button::new("add-document")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Plus)
-                                .label(words.new)
-                                .tooltip_with_action(
-                                    format!("Write a new {}", words.one),
-                                    &InsertRow,
-                                    Some(ROWS_CONTEXT),
-                                )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.insert(window, cx);
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new("export")
-                            .ghost()
+                        TabBar::new("view")
+                            .segmented()
                             .small()
-                            .icon(IconName::Download)
-                            .label("Export…")
-                            .tooltip_with_action(
-                                format!("Write the {}s to a file", words.one),
-                                &Export,
-                                Some(WINDOW_CONTEXT),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                            .selected_index(match self.view {
+                                View::Documents => 0,
+                                View::Structure => 1,
+                            })
+                            .on_click(cx.listener(|this, index: &usize, window, cx| {
+                                let view = if *index == 0 {
+                                    View::Documents
+                                } else {
+                                    View::Structure
+                                };
+                                this.show(view, window, cx);
+                            }))
+                            .child(Tab::new().label(words.title))
+                            .child(Tab::new().label("Structure")),
                     )
                     .child(
-                        icon_command("inspector", IconName::PanelRight, "Show or hide the panel")
-                            .tooltip_with_action(
-                                "Show or hide the panel",
-                                &ToggleInspector,
-                                Some(WINDOW_CONTEXT),
+                        h_flex()
+                            .flex_none()
+                            .gap_0p5()
+                            .child(
+                                icon_command("refresh", IconName::RefreshCw, "Refresh")
+                                    .loading(self.is_reading())
+                                    .tooltip_with_action(
+                                        format!("Read the {}s again", words.one),
+                                        &Refresh,
+                                        Some(WINDOW_CONTEXT),
+                                    )
+                                    .on_click(dispatch(Refresh)),
                             )
-                            .on_click(dispatch(ToggleInspector)),
+                            .when(self.refusals.insert.is_none(), |this| {
+                                this.child(
+                                    Button::new("add-document")
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::Plus)
+                                        .label(words.new)
+                                        .tooltip_with_action(
+                                            format!("Write a new {}", words.one),
+                                            &InsertRow,
+                                            Some(ROWS_CONTEXT),
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.insert(window, cx);
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new("export")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Download)
+                                    .label("Export…")
+                                    .tooltip_with_action(
+                                        format!("Write the {}s to a file", words.one),
+                                        &Export,
+                                        Some(WINDOW_CONTEXT),
+                                    )
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.export(window, cx)),
+                                    ),
+                            )
+                            .child(
+                                icon_command(
+                                    "inspector",
+                                    IconName::PanelRight,
+                                    "Show or hide the panel",
+                                )
+                                .tooltip_with_action(
+                                    "Show or hide the panel",
+                                    &ToggleInspector,
+                                    Some(WINDOW_CONTEXT),
+                                )
+                                .on_click(dispatch(ToggleInspector)),
+                            ),
                     ),
             )
             .into_any_element()

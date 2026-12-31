@@ -2,9 +2,9 @@
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window,
+    ParentElement as _, Render, Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _,
         alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         empty::EmptyContent,
@@ -29,8 +29,10 @@ use crate::{
     assets::IconName,
     format,
     settings::Settings,
-    theme::TITLE,
-    ui::elements::{alert, caption, changes_bar, empty, empty_rows, note, reading, status_bar},
+    ui::elements::{
+        alert, bar_end, caption, changes_bar, empty, empty_rows, note, place_name, reading,
+        status_bar, top_bar,
+    },
 };
 
 const INSPECTOR_WIDTH: f32 = 300.;
@@ -64,7 +66,6 @@ impl TableTab {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let table = self.table();
         let icon_command = |id: &'static str, icon: IconName, label: &'static str| -> Button {
             Button::new(id)
@@ -73,94 +74,83 @@ impl TableTab {
                 .icon(icon)
                 .accessibility_label(label)
         };
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .text_size(TITLE)
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(theme.muted_foreground)
-                            .child(SharedString::from(format!("{}.", table.schema))),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_semibold()
-                            .child(SharedString::from(table.name.clone())),
-                    ),
-            )
+        top_bar(HEADER_HEIGHT, cx)
+            .gap_x_3()
+            .child(place_name(Some(&table.schema), &table.name, cx))
             .children(
                 self.estimated_rows(cx).map(|rows| {
                     caption(format!("about {} rows", format::rough(rows)), cx).flex_none()
                 }),
             )
-            .child(div().flex_1())
             .child(
-                TabBar::new("view")
-                    .segmented()
-                    .small()
-                    .selected_index(match self.view {
-                        View::Rows => 0,
-                        View::Structure => 1,
-                    })
-                    .on_click(cx.listener(|this, index: &usize, _, cx| {
-                        this.show(
-                            if *index == 0 {
-                                View::Rows
-                            } else {
-                                View::Structure
-                            },
-                            cx,
-                        );
-                    }))
-                    .child(Tab::new().label("Rows"))
-                    .child(Tab::new().label("Structure")),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_0p5()
+                bar_end()
+                    .gap_x_3()
                     .child(
-                        icon_command("refresh", IconName::RefreshCw, "Refresh")
-                            .loading(self.is_reading())
-                            .tooltip_with_action(
-                                "Read the rows again",
-                                &Refresh,
-                                Some(WINDOW_CONTEXT),
-                            )
-                            .on_click(dispatch(Refresh)),
+                        TabBar::new("view")
+                            .segmented()
+                            .small()
+                            .selected_index(match self.view {
+                                View::Rows => 0,
+                                View::Structure => 1,
+                            })
+                            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                                this.show(
+                                    if *index == 0 {
+                                        View::Rows
+                                    } else {
+                                        View::Structure
+                                    },
+                                    cx,
+                                );
+                            }))
+                            .child(Tab::new().label("Rows"))
+                            .child(Tab::new().label("Structure")),
                     )
-                    .when(self.can_edit() && self.view == View::Rows, |this| {
-                        this.child(
-                            Button::new("add-row")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Plus)
-                                .label("Add row")
-                                .tooltip_with_action("Add a row", &InsertRow, Some(ROWS_CONTEXT))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.insert_row(window, cx);
-                                })),
-                        )
-                    })
-                    .child(self.render_exchange(cx))
                     .child(
-                        icon_command("inspector", IconName::PanelRight, "Show or hide the row")
-                            .tooltip_with_action(
-                                "Show or hide the row",
-                                &ToggleInspector,
-                                Some(WINDOW_CONTEXT),
+                        h_flex()
+                            .flex_none()
+                            .gap_0p5()
+                            .child(
+                                icon_command("refresh", IconName::RefreshCw, "Refresh")
+                                    .loading(self.is_reading())
+                                    .tooltip_with_action(
+                                        "Read the rows again",
+                                        &Refresh,
+                                        Some(WINDOW_CONTEXT),
+                                    )
+                                    .on_click(dispatch(Refresh)),
                             )
-                            .on_click(dispatch(ToggleInspector)),
+                            .when(self.can_edit() && self.view == View::Rows, |this| {
+                                this.child(
+                                    Button::new("add-row")
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::Plus)
+                                        .label("Add row")
+                                        .tooltip_with_action(
+                                            "Add a row",
+                                            &InsertRow,
+                                            Some(ROWS_CONTEXT),
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.insert_row(window, cx);
+                                        })),
+                                )
+                            })
+                            .child(self.render_exchange(cx))
+                            .child(
+                                icon_command(
+                                    "inspector",
+                                    IconName::PanelRight,
+                                    "Show or hide the row",
+                                )
+                                .tooltip_with_action(
+                                    "Show or hide the row",
+                                    &ToggleInspector,
+                                    Some(WINDOW_CONTEXT),
+                                )
+                                .on_click(dispatch(ToggleInspector)),
+                            ),
                     ),
             )
             .into_any_element()

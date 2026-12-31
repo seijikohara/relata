@@ -19,6 +19,7 @@ mod held_keys;
 mod keys;
 mod menu;
 mod menu_keys;
+mod narrow;
 mod quit;
 mod review;
 mod settings;

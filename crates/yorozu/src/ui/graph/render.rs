@@ -359,9 +359,8 @@ impl GraphView {
         let theme = cx.theme();
         let legend = v_flex()
             .id("legend")
-            .absolute()
-            .left_3()
-            .bottom_3()
+            .test_support()
+            .min_h_0()
             .max_w(px(LEGEND_WIDTH))
             .max_h(px(LEGEND_HEIGHT))
             .overflow_y_scroll()
@@ -375,7 +374,15 @@ impl GraphView {
             .bg(theme.background)
             .text_size(CAPTION)
             .children(entries);
-        Some(legend.into_any_element())
+        // The legend must not cover the summary at the top of a low picture.
+        let place = v_flex()
+            .absolute()
+            .top_10()
+            .bottom_3()
+            .left_3()
+            .justify_end()
+            .child(legend);
+        Some(place.into_any_element())
     }
 
     fn render_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -475,6 +482,8 @@ impl GraphView {
             .child(self.render_buttons(cx))
             .child(
                 caption(self.summary(), cx)
+                    .id("graph-summary")
+                    .test_support()
                     .absolute()
                     .top_3()
                     .left_3()

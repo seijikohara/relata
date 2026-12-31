@@ -33,7 +33,7 @@ use crate::{
     model::{ConnectionId, Connections},
     theme::{BODY, CAPTION, pending_color},
     ui::{
-        dialogs::{keep_open, protection},
+        dialogs::{keep_open, protection, review_height},
         elements::{alert, caption, tag},
         grid::cell_text,
         notices,
@@ -697,13 +697,13 @@ fn render_cell(
 }
 
 impl Render for Review {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_protected = !self.connection.allows_changes();
         v_flex()
             .gap_4()
             .child(
                 v_flex()
-                    .h(px(HEIGHT))
+                    .h(review_height(HEIGHT, window))
                     .border_1()
                     .border_color(cx.theme().border)
                     .rounded(cx.theme().radius)

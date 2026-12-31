@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use gpui_kit::{
     App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement,
-    Styled as _, Window,
+    ParentElement as _, Pixels, Rems, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled as _, Window,
     component::{
         Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -20,12 +20,14 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px, relative, rems,
 };
 
 use crate::theme::BODY;
 
 const WIDTH: f32 = 480.;
+/// The space for the title, the buttons, and the edges of a dialog with changes.
+const HEIGHT_AROUND_CHANGES: Rems = rems(8.5);
 
 /// The words and the behavior of a dialog.
 #[derive(Clone)]
@@ -209,6 +211,12 @@ pub fn keep_open<T: 'static>(
     dialog
         .close_button(is_closable)
         .on_cancel(move |_, _, cx| !is_running(sheet.read(cx)))
+}
+
+/// Returns the height of the changes in a review. The buttons below them stay in a low window.
+pub fn review_height(height: f32, window: &Window) -> Pixels {
+    let around = HEIGHT_AROUND_CHANGES.to_pixels(window.rem_size());
+    px(height).min(window.viewport_size().height - around)
 }
 
 /// A paragraph in a dialog.
