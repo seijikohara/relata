@@ -8,6 +8,8 @@ use super::*;
 /// The positions of the connections before the first one opens.
 const STAGING: usize = 0;
 const PRODUCTION: usize = 1;
+/// The number of the connections to a SQLite file. They are the first ones.
+const SQLITE_COUNT: usize = 2;
 /// The position of the first table of an open connection.
 const FIRST_TABLE: usize = 1;
 /// More rows than the sidebar of a test has.
@@ -247,5 +249,25 @@ fn the_menu_of_a_connection_connects_and_disconnects(cx: &mut TestAppContext) {
         desk.press("down");
         desk.press("enter");
         assert_eq!(desk.state("staging"), expected);
+    }
+}
+
+#[gpui_kit::test]
+fn the_names_of_the_connections_start_at_the_same_place(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    for is_narrow in [false, true] {
+        if is_narrow {
+            desk.narrow();
+        }
+        let names = desk.act(|window, _| window.within("connections").find_all("connection-name"));
+        // All characters of a test are wide, so the mark "Lite" of SQLite needs more space
+        // than on a screen.
+        let starts = names[SQLITE_COUNT..].iter();
+        let starts: Vec<_> = starts.map(|name| name.bounds().left()).collect();
+        assert!(starts.len() > 2, "{starts:?}");
+        assert!(
+            starts.windows(2).all(|pair| pair[0] == pair[1]),
+            "{starts:?}"
+        );
     }
 }

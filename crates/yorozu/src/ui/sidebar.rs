@@ -4,8 +4,9 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollStrategy,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, Rems, Render, Role, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex,
         input::{Input, InputEvent, InputState},
@@ -17,7 +18,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 use yorozu_core::{
     DatabaseKind, Engine, Opens, Place, PlaceEntry, PlaceKind, Relation, RelationKind, Routine,
@@ -36,6 +37,9 @@ use crate::{
 const ROW_HEIGHT: f32 = 28.;
 /// The distance between the levels of the tree.
 const INDENT: f32 = 14.;
+/// The smallest width of the mark of a connection. The widest mark, "Neo", fits into it, so the
+/// names of all connections start at the same place.
+const MARK_WIDTH: Rems = rems(2.375);
 
 /// The titles for the names of a search engine, in the order of the tree. The last one has the
 /// names that belong to the product, and it is closed at first.
@@ -850,9 +854,15 @@ fn render_connection(entry: &Entry, is_open: bool, line: Div, cx: &App) -> Div {
     let color = connection_color(entry.saved.color, cx);
     let is_connected = entry.is_open();
     line.child(chevron(is_open, cx))
-        .child(tag(kind_mark(entry.saved.kind()), color))
+        .child(
+            tag(kind_mark(entry.saved.kind()), color)
+                .min_w(MARK_WIDTH)
+                .justify_center(),
+        )
         .child(
             div()
+                .id("connection-name")
+                .test_support()
                 .flex_1()
                 .min_w_0()
                 .truncate()
