@@ -1,0 +1,221 @@
+//! The field that changes a value in its cell.
+
+use gpui_kit::{Context, SharedString, Window};
+use yorozu_core::{Data, Document, DocumentChange};
+
+use super::{
+    DocumentsTab,
+    columns::Column,
+    documents,
+    grid::Row,
+    pending::{Key, with_value},
+    values,
+};
+use crate::ui::{grid::RowMark, notices};
+
+/// The number of rows that decide the type of a field without a value.
+const EXAMINED_ROWS: usize = 1_000;
+
+/// The open field. It belongs to a document, and not to a position in the table.
+pub(super) struct Field {
+    pub key: Key,
+    pub column: Column,
+    /// The text without a change of the user.
+    pub initial: SharedString,
+}
+
+impl DocumentsTab {
+    /// Opens the editor for the selected value.
+    pub(super) fn edit_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((row, column)) = self.grid.read(cx).selected_cell(cx) {
+            self.edit_cell(row, column, window, cx);
+        }
+    }
+
+    /// Opens a field in a cell. A value with several lines or with parts opens the text of the
+    /// document.
+    pub(super) fn edit_cell(
+        &mut self,
+        row: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settle(window, cx) {
+            return;
+        }
+        let grid = self.grid.read(cx);
+        let (Some(content), Some(column_of)) =
+            (grid.rows(cx).get(row).cloned(), grid.column(column, cx))
+        else {
+            return;
+        };
+        if let Some(reason) = self.refusal(&content, Some(&column_of)) {
+            notices::inform("Cannot change the value", reason, window, cx);
+            return;
+        }
+        let value = column_of.value(&content.value);
+        let Some(text) = values::field_text(value.as_deref()) else {
+            self.edit_document(&content.key, window, cx);
+            return;
+        };
+        let initial = self
+            .grid
+            .update(cx, |grid, cx| grid.edit(row, column, text, window, cx));
+        self.field = Some(Field {
+            key: content.key,
+            column: column_of,
+            initial,
+        });
+    }
+
+    /// Explains why the user cannot change a document, or one of its values.
+    pub(super) fn refusal(&self, row: &Row, column: Option<&Column>) -> Option<SharedString> {
+        let one = self.words.one;
+        if row.mark == RowMark::Deleted {
+            return Some(format!("The {one} is in the list of deletions. Keep it first.").into());
+        }
+        let is_stored = matches!(row.key, Key::Stored(_));
+        if is_stored && let Some(reason) = &self.refusals.change {
+            return Some(reason.clone());
+        }
+        match column? {
+            Column::Id => Some("Neo4j assigns the identifier, so it cannot change.".into()),
+            Column::Labels => Some(
+                "The labels are not properties. Change them with SET and REMOVE in a console."
+                    .into(),
+            ),
+            Column::From | Column::To => Some(
+                "A relationship keeps its two nodes. Add a new relationship, and delete the old \
+                 one."
+                    .into(),
+            ),
+            column if is_stored && column.is_key() && !self.is_graph() => {
+                let stored = self.stored(&row.key)?;
+                self.identifier_refusal(&stored)
+            }
+            Column::Field(_) => None,
+        }
+    }
+
+    /// Asks the store why the identifier of a document cannot change.
+    fn identifier_refusal(&self, document: &Document) -> Option<SharedString> {
+        let change = DocumentChange::Replace {
+            before: document.clone(),
+            after: with_value(&document.value, super::columns::ID, None),
+        };
+        let plan = documents(&self.store).ok()?.plan(&self.place, &[change]);
+        plan.err().map(|error| error.to_string().into())
+    }
+
+    /// Returns a value of a column that shows the type of the field.
+    fn model(&self, key: &Key, column: &Column, cx: &gpui_kit::App) -> Option<Data> {
+        let rows = self.grid.read(cx).rows(cx);
+        let present = rows.iter().filter(|row| row.key == *key);
+        let others = rows.iter().take(EXAMINED_ROWS);
+        present.chain(others).find_map(|row| {
+            let value = column.value(&row.value)?;
+            let is_model = *value != Data::Null && values::field_text(Some(&value)).is_some();
+            is_model.then(|| value.into_owned())
+        })
+    }
+
+    /// Accepts the text of the field, and closes the field. The function returns `false` and
+    /// explains the reason if the text has no value.
+    pub(super) fn settle_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(field) = &self.field else {
+            return true;
+        };
+        let text = self.grid.read(cx).field_text(cx).unwrap_or_default();
+        if text == field.initial {
+            self.close_field(window, cx);
+            return true;
+        }
+        let (key, column) = (field.key.clone(), field.column.clone());
+        let model = self.model(&key, &column, cx);
+        let result = values::read_field(&text, model.as_ref()).and_then(|value| {
+            let name = column.sort_name().unwrap_or_default();
+            self.set_value(&key, name, Some(value), cx)
+        });
+        match result {
+            Ok(()) => {
+                self.close_field(window, cx);
+                true
+            }
+            Err(problem) => {
+                self.grid
+                    .update(cx, |grid, cx| grid.reject(problem, window, cx));
+                false
+            }
+        }
+    }
+
+    fn close_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.field = None;
+        self.grid
+            .update(cx, |grid, cx| grid.stop_editing(window, cx));
+    }
+
+    /// Accepts the field, and moves to another column.
+    pub(super) fn accept_field(
+        &mut self,
+        step: Option<isize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let position = self.field_position(cx);
+        if !self.settle_field(window, cx) {
+            return;
+        }
+        let Some(((row, column), step)) = position.zip(step) else {
+            return;
+        };
+        let Some(next) = column.checked_add_signed(step) else {
+            return;
+        };
+        let grid = self.grid.read(cx);
+        let (Some(content), Some(next_column)) = (grid.rows(cx).get(row), grid.column(next, cx))
+        else {
+            return;
+        };
+        let value = next_column.value(&content.value);
+        let has_field = values::field_text(value.as_deref()).is_some()
+            && self.refusal(content, Some(&next_column)).is_none();
+        if has_field {
+            self.edit_cell(row, next, window, cx);
+        } else {
+            self.grid.update(cx, |grid, cx| grid.select(row, next, cx));
+        }
+    }
+
+    pub(super) fn cancel_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_field(window, cx);
+        cx.notify();
+    }
+
+    /// Returns the cell of the field.
+    pub(super) fn field_position(&self, cx: &gpui_kit::App) -> Option<(usize, usize)> {
+        let field = self.field.as_ref()?;
+        let row = self.position(&field.key, cx)?;
+        let columns = self.content.columns.list();
+        let column = columns.iter().position(|column| *column == field.column)?;
+        Some((row, column))
+    }
+
+    /// Moves the field to its document after the rows changed.
+    pub(super) fn place_field(&mut self, cx: &mut Context<Self>) {
+        if self.field.is_none() {
+            return;
+        }
+        match self.field_position(cx) {
+            Some((row, _)) => self.grid.update(cx, |grid, cx| grid.move_field(row, cx)),
+            // The document is not in the table any more.
+            None => {
+                self.field = None;
+                self.grid.update(cx, |grid, cx| {
+                    grid.remove_field(cx);
+                });
+            }
+        }
+    }
+}
