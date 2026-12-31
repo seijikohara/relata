@@ -71,7 +71,9 @@ fn a_store_lists_the_places() {
 fn an_index_with_nested_documents_has_no_count() {
     let server = TestServer::shared();
     let store = server.open();
-    let mappings = r#""mappings": {"properties": {"items": {"type": "nested"}}}"#;
+    // The server does not name a nested field without inner fields.
+    let mappings = r#""mappings": {"properties": {"items": {"type": "nested",
+        "properties": {"a": {"type": "integer"}}}}}"#;
     server.send("PUT", "/nested", &format!("{{{mappings}}}"));
     let content = r#"{"items": [{"a": 1}, {"a": 2}]}"#;
     server.fill("nested", [("1".to_owned(), content.to_owned())]);

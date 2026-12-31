@@ -420,8 +420,9 @@ fn a_canceled_statement_ends_on_the_server() {
             })
         });
         assert!(is_confirmed, "{text}");
-        let tasks = server.send("GET", "/_tasks?actions=*sql*,*ppl*", "");
-        assert!(!tasks.to_text().contains("yorozu-"), "{tasks:?}");
+        // The other tests also run statements on the server.
+        let tasks = server.send("GET", "/_tasks?detailed", "");
+        assert!(!tasks.to_text().contains("halted"), "{tasks:?}");
         // The connection continues.
         assert!(!run(&store, text).is_empty());
     }
