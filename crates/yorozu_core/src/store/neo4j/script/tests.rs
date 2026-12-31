@@ -137,10 +137,17 @@ fn a_statement_can_save_its_changes_in_parts() {
 fn a_danger_has_a_sentence() {
     let danger = |text: &str| rate(text).danger;
     for (text, part) in [
-        ("DROP DATABASE shop", "database with all its data"),
-        ("DROP INDEX names IF EXISTS", "the index"),
-        ("DROP CONSTRAINT c", "the constraint"),
-        ("CREATE OR REPLACE DATABASE shop", "existing object"),
+        ("DROP DATABASE shop", "the database shop with all its data"),
+        (
+            "DROP COMPOSITE DATABASE a.`b c`",
+            "the database a.`b c` with",
+        ),
+        ("DROP DATABASE $name", "the database with all its data"),
+        ("DROP INDEX names IF EXISTS", "the index names."),
+        ("DROP CONSTRAINT c", "the constraint c."),
+        ("DROP ALIAS a FOR DATABASE", "the alias a."),
+        ("CREATE OR REPLACE DATABASE shop", "the database shop with"),
+        ("CREATE OR REPLACE USER leo", "the user leo, if it exists"),
         ("MATCH (n) DELETE n", "no WHERE"),
         ("MATCH (n) DETACH DELETE n", "It has no WHERE"),
         (

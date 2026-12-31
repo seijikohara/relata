@@ -76,7 +76,9 @@ impl Request {
 
     /// Describes what the commands can destroy.
     pub fn danger(&self) -> Option<String> {
-        self.commands.iter().find_map(access::danger)
+        let database = self.database.as_deref();
+        let mut commands = self.commands.iter();
+        commands.find_map(|command| access::danger(command, database))
     }
 
     /// Returns the request that explains the command without its execution, or `None` if

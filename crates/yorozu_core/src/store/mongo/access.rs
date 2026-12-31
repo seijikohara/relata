@@ -194,10 +194,15 @@ fn last_stage(command: &Document) -> Option<&Document> {
     command.get_array("pipeline").ok()?.last()?.as_document()
 }
 
-/// Describes what a command can destroy, as a sentence for the user.
-pub(super) fn danger(command: &Document) -> Option<String> {
+/// Describes what a command can destroy, as a sentence for the user. `database` is the
+/// database that the command names. Without a name, the command uses the selected database.
+pub(super) fn danger(command: &Document, database: Option<&str>) -> Option<String> {
     let (name, target) = command.iter().next()?;
-    let target = target.as_str().unwrap_or_default();
+    let in_database = |database: Option<&str>, collection: &str| match database {
+        Some(database) => format!("{database}.{collection}"),
+        None => collection.to_owned(),
+    };
+    let target = in_database(database, target.as_str().unwrap_or_default());
     match name.as_str() {
         "delete" => is_unlimited(command, "deletes", |change| {
             change.get("limit").and_then(as_number) != Some(1)
@@ -211,7 +216,13 @@ pub(super) fn danger(command: &Document) -> Option<String> {
             "The command removes {target} with all its documents and indexes."
         )),
         "dropDatabase" => {
-            Some("The command removes the database with all its collections.".to_owned())
+            let database = match database {
+                Some(database) => format!("the database {database}"),
+                None => "the selected database".to_owned(),
+            };
+            Some(format!(
+                "The command removes {database} with all its collections."
+            ))
         }
         "dropIndexes" | "deleteIndexes" => Some(match command.get("index") {
             Some(Bson::String(index)) if index != "*" => {
@@ -226,8 +237,12 @@ pub(super) fn danger(command: &Document) -> Option<String> {
         }
         "aggregate" => {
             let target = match last_stage(command)?.get("$out")? {
-                Bson::String(target) => target,
-                target => target.as_document()?.get_str("coll").ok()?,
+                Bson::String(target) => in_database(database, target),
+                target => {
+                    let target = target.as_document()?;
+                    let other = target.get_str("db").ok();
+                    in_database(other.or(database), target.get_str("coll").ok()?)
+                }
             };
             Some(format!("The command replaces all documents of {target}."))
         }
@@ -321,7 +336,10 @@ mod tests {
                 "changes all documents of orders",
             ),
             (doc! { "drop": "orders" }, "removes orders"),
-            (doc! { "dropDatabase": 1 }, "removes the database"),
+            (
+                doc! { "dropDatabase": 1 },
+                "removes the selected database with",
+            ),
             (
                 doc! { "dropIndexes": "orders", "index": "a_1" },
                 "the index a_1 of orders",
@@ -340,12 +358,23 @@ mod tests {
             ),
             (
                 doc! { "aggregate": "a", "pipeline": [{ "$out": { "db": "b", "coll": "c" } }] },
-                "replaces all documents of c",
+                "replaces all documents of b.c",
             ),
             (doc! { "shutdown": 1 }, "stops the server"),
             (doc! { "killOp": 1, "op": 5 }, "ends an operation"),
         ] {
-            let danger = danger(&command).unwrap_or_default();
+            let danger = danger(&command, None).unwrap_or_default();
+            assert!(danger.contains(expected), "{command}: {danger}");
+        }
+        for (command, expected) in [
+            (doc! { "dropDatabase": 1 }, "removes the database crm with"),
+            (doc! { "drop": "users" }, "removes crm.users with"),
+            (
+                doc! { "aggregate": "users", "pipeline": [{ "$out": "x" }] },
+                "replaces all documents of crm.x",
+            ),
+        ] {
+            let danger = danger(&command, Some("crm")).unwrap_or_default();
             assert!(danger.contains(expected), "{command}: {danger}");
         }
         for command in [
@@ -356,7 +385,7 @@ mod tests {
             doc! { "find": "orders" },
             doc! { "aggregate": "orders", "pipeline": [{ "$merge": "x" }] },
         ] {
-            assert_eq!(danger(&command), None, "{command}");
+            assert_eq!(danger(&command, None), None, "{command}");
         }
     }
 

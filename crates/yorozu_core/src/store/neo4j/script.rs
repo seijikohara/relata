@@ -300,42 +300,64 @@ fn calls_reading(text: &str, tokens: &[Token]) -> bool {
     READING.binary_search(&name.as_str()).is_ok()
 }
 
+/// Returns the name at the start of the tokens. A name can have several parts with points
+/// between them. A parameter is no name.
+fn name_at<'a>(text: &'a str, tokens: &[Token]) -> Option<&'a str> {
+    let is_part = |token: &Token| matches!(token.kind, Kind::Word | Kind::Name | Kind::Text);
+    let first = tokens.first().filter(|token| is_part(token))?;
+    let mut end = first.range.end;
+    for [point, part] in tokens[1..].as_chunks::<2>().0 {
+        if !point.is_sign('.') || !is_part(part) {
+            break;
+        }
+        end = part.range.end;
+    }
+    text.get(first.range.start..end)
+}
+
 /// Returns what a statement can destroy.
 fn danger(text: &str, tokens: &[Token]) -> Option<String> {
     let positions = |word: &'static str| {
         (0..tokens.len())
             .filter(move |index| tokens[*index].is(text, word) && is_keyword(tokens, *index))
     };
-    let kind_after = |index: usize| {
-        let kinds = [
-            ("database", "database with all its data"),
-            ("constraint", "constraint"),
-            ("index", "index"),
-            ("user", "user"),
-            ("role", "role"),
-            ("alias", "alias"),
-            ("server", "server from the cluster"),
+    // The kind of the object after a position, with its name and with what it contains.
+    let object_after = |index: usize| {
+        const KINDS: [(&str, &str); 7] = [
+            ("database", " with all its data"),
+            ("constraint", ""),
+            ("index", ""),
+            ("user", ""),
+            ("role", ""),
+            ("alias", ""),
+            ("server", " from the cluster"),
         ];
-        let next = tokens.get(index + 1..).unwrap_or_default().iter().take(4);
-        next.flat_map(|token| kinds.iter().filter(|(word, _)| token.is(text, word)))
-            .map(|(_, name)| *name)
-            .next()
+        let next = (index + 1..tokens.len()).take(4);
+        next.flat_map(|index| KINDS.map(|(word, content)| (index, word, content)))
+            .find(|(index, word, _)| tokens[*index].is(text, word))
+            .map(
+                |(index, word, content)| match name_at(text, &tokens[index + 1..]) {
+                    Some(name) => format!("{word} {name}{content}"),
+                    None => format!("{word}{content}"),
+                },
+            )
     };
     if let Some(index) = positions("drop").next() {
-        let kind = kind_after(index).unwrap_or("object");
-        return Some(format!("The statement deletes the {kind}."));
+        let object = object_after(index).unwrap_or_else(|| "object".to_owned());
+        return Some(format!("The statement deletes the {object}."));
     }
-    let is_replacement = positions("create").any(|index| {
+    let replacement = positions("create").find(|index| {
         let next = |distance: usize, word| {
             let token = tokens.get(index + distance);
             token.is_some_and(|token| token.is(text, word))
         };
         next(1, "or") && next(2, "replace")
     });
-    if is_replacement {
-        let text = "The statement deletes the existing object with the same name, for example a \
-                    database with all its data.";
-        return Some(text.to_owned());
+    if let Some(index) = replacement {
+        let object = object_after(index + 2).unwrap_or_else(|| "object with the name".to_owned());
+        return Some(format!(
+            "The statement deletes the {object}, if it exists, before it creates the new one."
+        ));
     }
     let has_condition = positions("where").next().is_some();
     if positions("detach").next().is_some() {

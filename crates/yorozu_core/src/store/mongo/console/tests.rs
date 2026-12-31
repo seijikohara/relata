@@ -205,7 +205,12 @@ fn a_list_of_operations_becomes_few_commands() {
     ];
     assert_eq!(request.commands, expected);
     assert_eq!(request.answer, Answer::Changes { is_ordered: false });
-    assert!(request.danger().unwrap().contains("all documents of a"));
+    assert!(
+        request
+            .danger()
+            .unwrap()
+            .contains("all documents of shop.a")
+    );
 }
 
 #[test]
