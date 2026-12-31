@@ -234,3 +234,21 @@ fn an_unclear_end_changes_the_explanation(cx: &mut TestAppContext) {
     desk.edit_text("third");
     assert_eq!(desk.unfinished_keys().as_deref(), Some(absent));
 }
+
+#[gpui_kit::test]
+fn held_keys_delete_a_key_once(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_key("page:home");
+    // A second operation would keep the key.
+    desk.hold("cmd-backspace");
+    assert_eq!(desk.pending().len(), 1);
+    assert!(server.items("page:home").is_some());
+
+    // The button for the changes has the first focus.
+    desk.press("cmd-s");
+    desk.hold("enter");
+    assert!(!desk.has_dialog());
+    assert_eq!(server.items("page:home"), None);
+    assert!(desk.pending().is_empty());
+}

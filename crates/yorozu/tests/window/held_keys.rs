@@ -1,6 +1,8 @@
 //! The keys that the user holds.
 
-use super::*;
+use yorozu_core::{Place, PlaceKind};
+
+use super::{demo::stores::CATALOG, *};
 
 const CITY: usize = 3;
 const COUNT: &str = "SELECT COUNT(*) FROM search_terms";
@@ -163,4 +165,58 @@ fn a_held_command_changes_the_rows_once(cx: &mut TestAppContext) {
     desk.edit(3, CITY, "Osaka");
     desk.hold("cmd-z");
     assert_eq!(desk.unfinished_work(), None);
+}
+
+#[gpui_kit::test]
+fn a_held_command_runs_a_command_of_a_console_once(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let place = Place::new(PlaceKind::Collection, ["shop", "products"]);
+    let before = server.documents_of(&place).len();
+    desk.open_console(CATALOG, "db.products.insertOne({ name: 'tea' })");
+    // The server answers before the first repetition.
+    for (index, keys) in ["cmd-enter", "shift-cmd-enter"].into_iter().enumerate() {
+        desk.hold(keys);
+        assert_eq!(server.documents_of(&place).len(), before + index + 1);
+    }
+}
+
+#[gpui_kit::test]
+fn a_held_return_imports_and_applies_once(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "products");
+    let before = desk.rows().1.len();
+    desk.import("name,price,stock\nTea,1.00,1\n");
+    desk.focus_on("perform-import");
+    desk.hold("enter");
+    assert!(!desk.has_dialog());
+    let work = desk.unfinished_work().unwrap_or_default();
+    assert!(work.contains("1 added"), "{work}");
+    assert_eq!(desk.field(), None);
+
+    // The button for the changes has the first focus.
+    desk.press("cmd-s");
+    desk.hold("enter");
+    assert!(!desk.has_dialog());
+    assert_eq!(desk.unfinished_work(), None);
+    assert_eq!(desk.field(), None);
+    let after = i128::try_from(before + 1).unwrap();
+    let count = desk.stored("staging", "SELECT COUNT(*) FROM products");
+    assert_eq!(count, Value::Integer(after));
+}
+
+#[gpui_kit::test]
+fn a_held_return_exports_once(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "customers");
+    desk.press("shift-cmd-e");
+    desk.focus_on("export-file");
+    desk.hold("enter");
+    let path = desk.folder.path().join("customers.csv");
+    desk.cx.simulate_new_path_selection(|_| Some(path.clone()));
+    desk.act(|_, _| {});
+    assert!(path.exists());
+    // The panel of macOS does not open again.
+    assert!(!desk.cx.did_prompt_for_new_path());
+    assert!(!desk.has_dialog());
 }
