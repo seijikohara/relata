@@ -376,15 +376,18 @@ impl<S: Subject> Review<S> {
                     .outline()
                     .label("Stop")
                     .on_click(move |_, _, _| control.cancel());
-                (stop, apply.loading(true))
+                (stop, Some(apply.loading(true)))
             }
             State::Idle | State::Failed(_) => {
+                let is_incomplete = self.is_incomplete();
                 let close = Button::new("close-changes")
                     .outline()
                     .label("Close")
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-                let perform = if is_protected {
-                    Button::new("allow-changes")
+                let perform = if is_incomplete {
+                    None
+                } else if is_protected {
+                    let button = Button::new("allow-changes")
                         .primary()
                         .icon(IconName::LockOpen)
                         .label("Allow changes…")
@@ -392,14 +395,17 @@ impl<S: Subject> Review<S> {
                             let Self { request, .. } = this;
                             let (connections, id) = (&request.connections, &request.id);
                             protection::allow_changes(connections, id, window, cx);
-                        }))
+                        }));
+                    Some(button)
                 } else {
-                    apply.on_click(cx.listener(|this, _, window, cx| this.perform(window, cx)))
+                    let perform = cx.listener(|this, _, window, cx| this.perform(window, cx));
+                    Some(apply.on_click(perform))
                 };
                 (close, perform)
             }
         };
-        let can_discard = self.direction == Direction::Apply && !self.is_running();
+        let can_discard =
+            self.direction == Direction::Apply && !self.is_running() && !self.is_incomplete();
         h_flex()
             .gap_2()
             .when(can_discard, |this| {
@@ -411,14 +417,14 @@ impl<S: Subject> Review<S> {
             })
             .child(div().flex_1())
             .child(take_focus(close, &self.focus[0]))
-            .child(take_focus(perform, &self.focus[1]))
+            .children(perform.map(|perform| take_focus(perform, &self.focus[1])))
             .into_any_element()
     }
 }
 
 impl<S: Subject> Render for Review<S> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_protected = !self.request.store.allows_changes();
+        let is_protected = !self.request.store.allows_changes() && !self.is_incomplete();
         v_flex()
             .gap_4()
             .child(

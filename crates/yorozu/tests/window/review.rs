@@ -2,10 +2,12 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use yorozu::ui::changes::{self, DocumentChanges, KeyChanges, ReviewEvent, Subject};
+use yorozu::ui::changes::{
+    self, Current, Description, DocumentChanges, KeyChanges, ReviewEvent, Subject,
+};
 use yorozu_core::{
-    Data, Document, DocumentChange, DocumentQuery, Documents as _, Error, KeyChange, KeyItems,
-    KeyName, Node, Place, PlaceKind,
+    ChangePlan, ChangeReport, Data, DataStore, Document, DocumentChange, DocumentQuery,
+    Documents as _, Error, KeyChange, KeyItems, KeyName, Node, Permit, Place, PlaceKind,
 };
 
 use super::{
@@ -56,6 +58,62 @@ impl Desk<'_> {
     fn commands(&mut self) -> String {
         self.click("copy-commands");
         self.cx.read_from_clipboard().unwrap().text().unwrap()
+    }
+}
+
+/// Performs only the first changes, and then reports an error.
+#[derive(Clone)]
+struct Interrupted {
+    changes: DocumentChanges,
+    applied: usize,
+    is_atomic: bool,
+    error: Error,
+}
+
+impl Subject for Interrupted {
+    type Change = DocumentChange;
+
+    fn place(&self) -> &Place {
+        self.changes.place()
+    }
+
+    fn describe(&self, change: &DocumentChange) -> Description {
+        self.changes.describe(change)
+    }
+
+    fn targets(&self, change: &DocumentChange) -> Vec<String> {
+        self.changes.targets(change)
+    }
+
+    fn plan(&self, store: &DataStore, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
+        Ok(ChangePlan {
+            is_atomic: self.is_atomic,
+            ..self.changes.plan(store, changes)?
+        })
+    }
+
+    fn apply(
+        &self,
+        store: &DataStore,
+        changes: &[DocumentChange],
+        permit: Permit,
+        control: &Control,
+    ) -> Result<ChangeReport<DocumentChange>, Error> {
+        let first = &changes[..self.applied.min(changes.len())];
+        let report = self.changes.apply(store, first, permit, control)?;
+        Ok(ChangeReport {
+            failure: Some(self.error.clone()),
+            ..report
+        })
+    }
+
+    fn current(
+        &self,
+        store: &DataStore,
+        change: &DocumentChange,
+        control: &Control,
+    ) -> Result<Option<Current>, Error> {
+        self.changes.current(store, change, control)
     }
 }
 
@@ -503,4 +561,69 @@ fn a_place_that_refuses_the_changes_opens_no_sheet(cx: &mut TestAppContext) {
     ];
     assert!(!desk.shows("apply-changes"));
     assert!(events.iter().all(|events| events.borrow().is_empty()));
+}
+
+#[gpui_kit::test]
+fn a_warning_after_all_changes_is_not_a_failure(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let before = numbers(&server);
+    let products = read(&server);
+    let subject = Interrupted {
+        changes: DocumentChanges(self::products()),
+        applied: 2,
+        is_atomic: true,
+        error: Error::ConnectionLost("Only one server has the changes.".to_owned()),
+    };
+    let changes = vec![stock(&products[0], 900), stock(&products[1], 901)];
+    let events = desk.review(CATALOG, subject, changes);
+    desk.click("apply-changes");
+    assert_eq!(results(&events), [ReviewEvent::Applied(2)]);
+    assert_eq!(numbers(&server)[..2], [900, 901]);
+    assert!(!desk.shows("close-changes"));
+    // The user can still undo the changes.
+    desk.click("continue");
+    desk.click("apply-changes");
+    assert_eq!(results(&events), [ReviewEvent::Reverted]);
+    assert_eq!(numbers(&server), before);
+}
+
+#[gpui_kit::test]
+fn incomplete_changes_do_not_reach_the_server_again(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let mut attempt = |applied, is_atomic| {
+        let products = read(&server);
+        let subject = Interrupted {
+            changes: DocumentChanges(self::products()),
+            applied,
+            is_atomic,
+            error: Error::Incomplete("The server did not answer.".to_owned()),
+        };
+        let number = |position: usize| numbers(&server)[position] + 1;
+        let changes = (0..3).map(|index| stock(&products[index], number(index)));
+        let events = desk.review(CATALOG, subject, changes.collect());
+        desk.click("apply-changes");
+        for id in ["apply-changes", "discard-changes", "allow-changes"] {
+            assert!(!desk.shows(id), "{id}");
+        }
+        assert_eq!(desk.shows("progress"), applied > 0);
+        let results = results(&events);
+        desk.click("close-changes");
+        assert_eq!(desk.shows("continue"), applied > 0);
+        (results, events)
+    };
+    assert_eq!(attempt(0, true).0, [ReviewEvent::Incomplete(3)]);
+    let (result, events) = attempt(1, false);
+    assert_eq!(result, [ReviewEvent::Incomplete(2)]);
+    // The reversal of the first change is incomplete too.
+    desk.click("continue");
+    server.fail_next(
+        Request::Apply,
+        Error::Incomplete("The server did not answer.".to_owned()),
+    );
+    desk.click("apply-changes");
+    assert_eq!(results(&events), [ReviewEvent::Reverted]);
+    assert!(!desk.shows("apply-changes"));
+    assert!(desk.shows("close-changes"));
 }

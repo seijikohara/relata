@@ -145,7 +145,13 @@ pub enum ReviewEvent {
     /// The server performed the first changes of the list. The owner removes the same
     /// number of changes from the start of its list, and reads the content again.
     Applied(usize),
-    /// The server has earlier content again. The owner reads the content again.
+    /// The server possibly performed a part of the changes, and nobody knows which part. The
+    /// owner removes this number of changes from the start of its list, and reads the content
+    /// again. The event replaces [`Self::Applied`] for the same attempt. The changes after
+    /// the removed ones did not reach the server.
+    Incomplete(usize),
+    /// The server has earlier content again, or possibly a part of it. The owner reads the
+    /// content again.
     Reverted,
     /// The owner removes all remaining changes.
     Discarded,
@@ -239,6 +245,9 @@ struct Failure {
     position: Option<usize>,
     /// The present content for the changes that can have a conflict.
     conflicts: Vec<Conflict>,
+    /// Whether the server possibly performed a part of the changes. The user cannot send
+    /// them again.
+    is_incomplete: bool,
 }
 
 struct Review<S: Subject> {
@@ -257,6 +266,8 @@ struct Review<S: Subject> {
     /// The changes that restore the earlier content, or `None` if Yorozu does not know it
     /// completely.
     undo: Option<Vec<S::Change>>,
+    /// What the server reported although it performed all changes.
+    warning: Option<SharedString>,
     /// The focus of the button that closes the sheet, and of the button that sends the
     /// changes.
     focus: [FocusHandle; 2],
@@ -341,6 +352,7 @@ fn show<S: Subject>(
         note,
         applied: 0,
         undo: Some(Vec::new()),
+        warning: None,
         focus: [cx.focus_handle(), cx.focus_handle()],
         state: State::Idle,
         // The protection of the connection can end or start while the sheet is open.
@@ -391,6 +403,11 @@ impl<S: Subject> Review<S> {
         matches!(self.state, State::Running(_))
     }
 
+    /// Returns whether the sheet can only close.
+    fn is_incomplete(&self) -> bool {
+        matches!(&self.state, State::Failed(failure) if failure.is_incomplete)
+    }
+
     /// Explains what happens if the app quits while the server receives the changes.
     fn describe_work(&self) -> String {
         let count = format::count(self.request.changes.len(), "change");
@@ -408,7 +425,7 @@ impl<S: Subject> Review<S> {
     }
 
     fn perform(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_running() || self.request.changes.is_empty() {
+        if self.is_running() || self.is_incomplete() || self.request.changes.is_empty() {
             return;
         }
         let control = Control::default();
@@ -433,9 +450,21 @@ impl<S: Subject> Review<S> {
     /// Shows the result of an attempt, or closes the sheet after the last change.
     fn finish(&mut self, outcome: Outcome<S::Change>, window: &mut Window, cx: &mut Context<Self>) {
         let Outcome { report, conflicts } = outcome;
-        let applied = report.applied.min(self.request.changes.len());
+        let count = self.request.changes.len();
+        let applied = report.applied.min(count);
+        let is_incomplete = applied < count && matches!(report.failure, Some(Error::Incomplete(_)));
         self.state = State::Idle;
         (self.report)(ReviewEvent::Working(None), window, cx);
+        let event = match self.direction {
+            Direction::Apply if is_incomplete && self.plan.is_atomic => {
+                Some(ReviewEvent::Incomplete(count))
+            }
+            // The server stopped during the change after the last complete one.
+            Direction::Apply if is_incomplete => Some(ReviewEvent::Incomplete(applied + 1)),
+            Direction::Apply if applied > 0 => Some(ReviewEvent::Applied(applied)),
+            Direction::Undo if applied > 0 || is_incomplete => Some(ReviewEvent::Reverted),
+            _ => None,
+        };
         if applied > 0 {
             self.applied += applied;
             self.undo = match self.undo.take() {
@@ -446,24 +475,32 @@ impl<S: Subject> Review<S> {
                 _ => None,
             };
             self.request.changes.drain(..applied);
-            let event = match self.direction {
-                Direction::Apply => ReviewEvent::Applied(applied),
-                Direction::Undo => ReviewEvent::Reverted,
-            };
+        }
+        if let Some(event) = event {
             (self.report)(event, window, cx);
         }
-        let Some(error) = report.failure else {
-            self.close(window, cx);
-            return;
+        let error = match report.failure {
+            Some(error) if applied < count => error,
+            // The server has all changes, so the error is only a warning.
+            warning => {
+                self.warning = warning.map(|error| error.to_string().into());
+                self.close(window, cx);
+                return;
+            }
         };
         let is_refused = !self.plan.is_atomic && error != Error::Canceled;
         self.state = State::Failed(Failure {
             message: error.to_string().into(),
             position: is_refused.then_some(0),
             conflicts,
+            is_incomplete,
         });
         if applied > 0 {
             self.show_remaining(window, cx);
+        }
+        if is_incomplete {
+            // The button that sends the changes disappears.
+            self.focus[0].focus(window, cx);
         }
         cx.notify();
     }
@@ -499,8 +536,13 @@ impl<S: Subject> Review<S> {
             return;
         }
         let count = format::count(applied, "change");
+        let warning = self.warning.take();
         if self.direction == Direction::Undo {
-            notices::inform(format!("Reverted {count}"), "", window, cx);
+            let title = format!("Reverted {count}");
+            match warning {
+                Some(warning) => notices::warn(title, warning, None, window, cx),
+                None => notices::inform(title, "", window, cx),
+            }
             return;
         }
         let title = format!("Applied {count}");
@@ -509,10 +551,21 @@ impl<S: Subject> Review<S> {
             let open = move |window: &mut Window, cx: &mut App| {
                 show(undo.clone(), Direction::Undo, report.clone(), window, cx);
             };
-            notices::offer(title, "Undo…", open, window, cx);
+            match warning {
+                Some(warning) => {
+                    notices::warn(title, warning, Some(("Undo…", Rc::new(open))), window, cx);
+                }
+                None => notices::offer(title, "Undo…", open, window, cx),
+            }
         } else {
             let reason = "Yorozu cannot undo them, because it does not know the earlier content.";
-            notices::inform(title, reason, window, cx);
+            match warning {
+                Some(warning) => {
+                    let message = format!("{warning}\n{reason}");
+                    notices::warn(title, message, None, window, cx);
+                }
+                None => notices::inform(title, reason, window, cx),
+            }
         }
     }
 
