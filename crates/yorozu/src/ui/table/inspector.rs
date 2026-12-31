@@ -4,15 +4,20 @@ use std::time::Duration;
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    ParentElement as _, Rems, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, button::Button,
-        button::ButtonVariants as _, h_flex, scroll::ScrollableElement as _, spinner::Spinner,
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        button::Button,
+        button::ButtonVariants as _,
+        description_list::{DescriptionItem, DescriptionList},
+        h_flex,
+        scroll::ScrollableElement as _,
+        spinner::Spinner,
         v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 use yorozu_core::{Control, Filter, Value};
 
@@ -35,6 +40,8 @@ const VALUE_LIMIT: usize = 20_000;
 /// The number of bytes in a line of hexadecimal digits.
 const BYTES_PER_LINE: usize = 8;
 const VALUE_HEIGHT: f32 = 220.;
+/// The width of the names of the columns.
+const LABEL_WIDTH: Rems = rems(6.);
 
 /// Rows of another table that refer to the selected row.
 #[derive(Clone, Debug)]
@@ -173,15 +180,17 @@ impl TableTab {
         else {
             return panel.into_any_element();
         };
-        let values = columns
-            .iter()
-            .zip(&content.values)
-            .enumerate()
-            .map(|(index, (column, value))| {
-                let is_changed = content.mark == RowMark::Added || content.changed.contains(&index);
-                self.render_pair(index, &column.name, value, is_changed, cx)
-            })
-            .collect::<Vec<_>>();
+        let values = columns.iter().zip(&content.values).enumerate();
+        let values = values.map(|(index, (column, value))| {
+            let is_changed = content.mark == RowMark::Added || content.changed.contains(&index);
+            pair(&column.name, value, is_changed, cx)
+        });
+        let values = DescriptionList::horizontal()
+            .columns(1)
+            .bordered(false)
+            .small()
+            .label_width(LABEL_WIDTH)
+            .children(values.collect::<Vec<_>>());
         let value = self
             .render_lines(&description.name, cx)
             .unwrap_or_else(|| self.render_value(&description.name, value, cx));
@@ -194,7 +203,7 @@ impl TableTab {
                     .overflow_y_scrollbar()
                     .child(value)
                     .child(section("Row", cx))
-                    .child(v_flex().px_4().pb_3().children(values))
+                    .child(div().px_4().pb_3().child(values))
                     .child(self.render_referrers(row, cx)),
             )
             .into_any_element()
@@ -262,43 +271,6 @@ impl TableTab {
             .into_any_element()
     }
 
-    fn render_pair(
-        &self,
-        index: usize,
-        name: &SharedString,
-        value: &Value,
-        is_changed: bool,
-        cx: &App,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        h_flex()
-            .id(("pair", index))
-            .min_h(px(24.))
-            .gap_2()
-            .text_size(BODY)
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(96.))
-                    .truncate()
-                    .text_color(theme.muted_foreground)
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_features(tabular_figures())
-                    .when(is_changed, |this| this.text_color(pending_color(cx)))
-                    .when(value.is_null(), |this| {
-                        this.italic().text_color(theme.muted_foreground)
-                    })
-                    .child(cell_text(value)),
-            )
-            .into_any_element()
-    }
-
     fn render_referrers(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
         if self.referrers.is_empty() {
             return div().into_any_element();
@@ -357,6 +329,21 @@ impl TableTab {
             .child(v_flex().px_2().pb_3().children(rows))
             .into_any_element()
     }
+}
+
+/// Returns the name of a column and its value in one line.
+fn pair(name: &SharedString, value: &Value, is_changed: bool, cx: &App) -> DescriptionItem {
+    let name = div().truncate().text_size(BODY).child(name.clone());
+    let value = div()
+        .truncate()
+        .text_size(BODY)
+        .font_features(tabular_figures())
+        .when(is_changed, |this| this.text_color(pending_color(cx)))
+        .when(value.is_null(), |this| {
+            this.italic().text_color(cx.theme().muted_foreground)
+        })
+        .child(cell_text(value));
+    DescriptionItem::new(name.into_any_element()).value(value.into_any_element())
 }
 
 /// Shows the title of a part of the panel.

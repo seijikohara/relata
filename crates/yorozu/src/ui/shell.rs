@@ -767,7 +767,7 @@ impl Render for Shell {
                     .absolute()
                     .inset_2()
                     .invisible()
-                    .rounded_lg()
+                    .rounded(cx.theme().radius_lg)
                     .border_2()
                     .border_color(accent)
                     .bg(accent.opacity(0.12))
