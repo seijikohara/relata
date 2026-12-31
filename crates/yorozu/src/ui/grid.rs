@@ -847,7 +847,7 @@ impl TableDelegate for Delegate {
                         .invisible()
                         .group_hover("cell", |style| style.visible())
                         .cursor_pointer()
-                        .rounded_sm()
+                        .rounded(theme.radius)
                         .hover(|style| style.bg(theme.secondary))
                         .child(
                             Icon::new(IconName::ArrowRight)
