@@ -2,6 +2,7 @@
 
 mod changes;
 mod lifetime;
+mod menu;
 mod password;
 mod targets;
 mod values;

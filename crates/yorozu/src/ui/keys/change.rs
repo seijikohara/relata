@@ -197,33 +197,35 @@ impl KeysTab {
         None
     }
 
-    /// Changes the name of the open key.
-    pub(super) fn rename(&mut self, to: KeyName, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = &mut self.open else {
-            return;
-        };
-        let name = open.name.clone();
-        if self.pending.created(&name).is_some() {
-            open.name = to.clone();
+    /// Changes the name of a key.
+    pub(super) fn rename(
+        &mut self,
+        name: KeyName,
+        to: KeyName,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The list shows a new key under its last name.
+        let is_created = self.pending.created(&name).is_some();
+        let shown = if is_created { to.clone() } else { name.clone() };
+        if let Some(open) = self.open.as_mut().filter(|open| open.name == name) {
+            open.name = shown.clone();
         }
         self.pending.add(KeyChange::Rename { name, to });
-        let shown = open.name.clone();
         self.show_changes(window, cx);
         self.select_name(&shown);
     }
 
-    /// Changes the time until the server deletes the open key.
+    /// Changes the time until the server deletes a key.
     pub(super) fn set_expiry(
         &mut self,
+        name: KeyName,
         expires_in: Option<Duration>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(open) = &self.open else {
-            return;
-        };
-        let name = open.name.clone();
-        let stays = open.remaining(now(cx)).is_none() && self.pending.created(&name).is_none();
+        let is_created = self.pending.created(&name).is_some();
+        let stays = !is_created && self.remaining(&name, now(cx)).is_none();
         if expires_in.is_none() && stays {
             self.pending.keep_expiry(&name);
         } else {

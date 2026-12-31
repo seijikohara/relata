@@ -35,7 +35,8 @@ enum Place {
 /// The fields. A new element needs neither a name nor a type.
 pub struct Form {
     tab: WeakEntity<KeysTab>,
-    is_new_key: bool,
+    /// The key that gets an element, or `None` for a new key.
+    key: Option<KeyName>,
     kind: KeyKind,
     name: Entity<InputState>,
     /// The name of a field, or the value of an element.
@@ -53,7 +54,7 @@ pub struct Form {
 impl Form {
     pub fn new(
         tab: WeakEntity<KeysTab>,
-        element: Option<KeyKind>,
+        element: Option<(KeyName, KeyKind)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -71,10 +72,11 @@ impl Form {
             subscriptions.push(cx.observe(input, |_, _, cx| cx.notify()));
         }
         let [name, first, second, expiry] = inputs;
+        let (key, kind) = element.map_or((None, KeyKind::Text), |(name, kind)| (Some(name), kind));
         Self {
             tab,
-            is_new_key: element.is_none(),
-            kind: element.unwrap_or(KeyKind::Text),
+            key,
+            kind,
             name,
             first,
             second,
@@ -86,7 +88,7 @@ impl Form {
     }
 
     pub fn first_focus(&self, cx: &App) -> FocusHandle {
-        if self.is_new_key {
+        if self.key.is_none() {
             self.name.focus_handle(cx)
         } else {
             self.first.focus_handle(cx)
@@ -100,8 +102,8 @@ impl Form {
 
     fn check(&self, cx: &App) -> Result<KeyChange, (Place, SharedString)> {
         let at = |place| move |problem: String| (place, SharedString::from(problem));
-        if !self.is_new_key {
-            return self.element(cx);
+        if let Some(name) = &self.key {
+            return self.element(name.clone(), cx);
         }
         let name = bytes::read(&self.name.read(cx).value()).map_err(at(Place::Name))?;
         let name = KeyName(name);
@@ -156,14 +158,9 @@ impl Form {
         })
     }
 
-    /// Returns the change that adds the element to the open key.
-    fn element(&self, cx: &App) -> Result<KeyChange, (Place, SharedString)> {
+    /// Returns the change that adds the element to the key.
+    fn element(&self, name: KeyName, cx: &App) -> Result<KeyChange, (Place, SharedString)> {
         let items = self.items(cx)?;
-        let tab = self.tab.upgrade().map(|tab| tab.read(cx));
-        let name = tab
-            .and_then(|tab| tab.open.as_ref())
-            .map(|open| open.name.clone());
-        let name = name.unwrap_or(KeyName(Vec::new()));
         let (change, first) = match items {
             KeyItems::List(mut items) => {
                 let item = items.remove(0);
@@ -212,7 +209,8 @@ impl Form {
                 return Err((Place::First, "The key has no elements.".into()));
             }
         };
-        if tab.is_some_and(|tab| tab.has_element(&first)) {
+        let has_element = self.tab.read_with(cx, |tab, _| tab.has_element(&first));
+        if has_element.unwrap_or_default() {
             return Err((Place::First, "The key has the element already.".into()));
         }
         Ok(change)
@@ -319,19 +317,20 @@ impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let problem = self.check(cx).err();
         let problem = problem.as_ref();
+        let is_new_key = self.key.is_none();
         let value = self.render_value(problem, cx);
         v_flex()
             .gap_4()
-            .when(self.is_new_key, |this| {
+            .when(is_new_key, |this| {
                 let name =
                     self.render_input("Name", &self.name, Place::Name, bytes::HINT, problem, cx);
                 this.child(name).child(self.render_kinds(cx))
             })
             .children(value)
-            .when(!self.is_new_key && self.kind == KeyKind::List, |this| {
+            .when(!is_new_key && self.kind == KeyKind::List, |this| {
                 this.child(self.render_position(cx))
             })
-            .when(self.is_new_key, |this| {
+            .when(is_new_key, |this| {
                 this.child(self.render_input(
                     "Expires in",
                     &self.expiry,

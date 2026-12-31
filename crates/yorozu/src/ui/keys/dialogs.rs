@@ -2,11 +2,12 @@
 
 mod form;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window,
+    App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Sizable as _,
         input::{Input, InputState},
@@ -19,9 +20,15 @@ use gpui_kit::{
 use yorozu_core::{KeyChange, KeyKind, KeyName};
 
 use self::form::Form;
-use super::{KeysTab, bytes, period, scan::now};
+use super::{
+    KeysTab, bytes,
+    list::shorten,
+    period,
+    scan::{Key, now},
+    value::OpenKey,
+};
 use crate::{
-    theme::CAPTION,
+    theme::{BODY, CAPTION},
     ui::dialogs::{Dialog, field, hint},
 };
 
@@ -37,6 +44,22 @@ fn note(problem: Option<&str>, explanation: &'static str, cx: &App) -> gpui_kit:
             .child(problem.to_owned()),
         None => hint(explanation, cx),
     }
+}
+
+/// Shows the key that the dialog changes. The list can select another key than the open one.
+fn target(name: &KeyName) -> gpui_kit::Div {
+    let name = shorten(&name.0);
+    field(
+        "Key",
+        div()
+            .id("changed-key")
+            .role(Role::Label)
+            .aria_label(name.clone())
+            .test_support()
+            .truncate()
+            .text_size(BODY)
+            .child(name),
+    )
 }
 
 /// The field for a new name.
@@ -65,12 +88,17 @@ impl NameForm {
 impl Render for NameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let problem = self.read(cx).err();
-        field("Name", Input::new(&self.name)).child(note(problem.as_deref(), bytes::HINT, cx))
+        let name = field("New name", Input::new(&self.name));
+        v_flex()
+            .gap_4()
+            .child(target(&self.before))
+            .child(name.child(note(problem.as_deref(), bytes::HINT, cx)))
     }
 }
 
 /// The choice between a time and no time.
 struct ExpiryForm {
+    name: KeyName,
     has_end: bool,
     time: Entity<InputState>,
     /// The text for the time that the key has now, or `None` for a key that stays.
@@ -97,6 +125,7 @@ impl Render for ExpiryForm {
         v_flex()
             .gap_4()
             .items_start()
+            .child(target(&self.name).w_full())
             .child(
                 TabBar::new("expiry-choice")
                     .segmented()
@@ -128,18 +157,29 @@ impl Render for ExpiryForm {
 impl KeysTab {
     /// Asks for a new name for the open key.
     pub fn ask_for_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_change_key() || !self.settle(window, cx) {
+        if let Some(before) = self.open.as_ref().map(|open| open.name.clone()) {
+            self.ask_for_name_of(before, window, cx);
+        }
+    }
+
+    /// Asks for a new name. The key appears on the right side, so the user sees which key
+    /// changes.
+    pub(super) fn ask_for_name_of(
+        &mut self,
+        before: KeyName,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_ready = self.can_change_key(&before) && self.settle(window, cx);
+        if !is_ready || !self.open_key(before.clone(), window, cx) {
             return;
         }
-        let Some(open) = &self.open else {
-            return;
-        };
-        let name = self.pending.new_name(&open.name).unwrap_or(&open.name);
+        let name = self.pending.new_name(&before).unwrap_or(&before);
         let text = bytes::write_line(&name.0);
         let name = cx.new(|cx| InputState::new(window, cx).default_value(text));
         name.update(cx, |name, cx| name.select_all(window, cx));
         let focus = name.focus_handle(cx);
-        let (tab, before) = (cx.weak_entity(), open.name.clone());
+        let tab = cx.weak_entity();
         let form = cx.new(|cx| NameForm {
             tab: tab.clone(),
             before,
@@ -160,8 +200,8 @@ impl KeysTab {
                     let Ok(name) = read.read(cx).read(cx) else {
                         return false;
                     };
-                    let name = name.unwrap_or(before);
-                    let _ = tab.update(cx, |tab, cx| tab.rename(name, window, cx));
+                    let name = name.unwrap_or_else(|| before.clone());
+                    let _ = tab.update(cx, |tab, cx| tab.rename(before, name, window, cx));
                     true
                 },
                 window,
@@ -171,15 +211,25 @@ impl KeysTab {
 
     /// Asks how long the server keeps the open key.
     pub fn ask_for_expiry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_change_key() || !self.settle(window, cx) {
+        if let Some(name) = self.open.as_ref().map(|open| open.name.clone()) {
+            self.ask_for_expiry_of(name, window, cx);
+        }
+    }
+
+    /// Asks how long the server keeps a key. The key appears on the right side.
+    pub(super) fn ask_for_expiry_of(
+        &mut self,
+        name: KeyName,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_ready = self.can_change_key(&name) && self.settle(window, cx);
+        if !is_ready || !self.open_key(name.clone(), window, cx) {
             return;
         }
-        let Some(open) = &self.open else {
-            return;
-        };
-        let created = self.pending.created(&open.name).map(|(_, time)| time);
-        let changed = created.or_else(|| self.pending.expiry(&open.name));
-        let time = changed.unwrap_or_else(|| open.remaining(now(cx)));
+        let created = self.pending.created(&name).map(|(_, time)| time);
+        let changed = created.or_else(|| self.pending.expiry(&name));
+        let time = changed.unwrap_or_else(|| self.remaining(&name, now(cx)));
         let before = time.map(period::write);
         let text = before.clone().unwrap_or_default();
         let input = cx.new(|cx| {
@@ -191,6 +241,7 @@ impl KeysTab {
         // The field is visible only for a key with a time.
         let focus = time.map(|_| input.focus_handle(cx));
         let form = cx.new(|cx| ExpiryForm {
+            name: name.clone(),
             has_end: time.is_some(),
             before,
             _subscription: cx.observe(&input, |_, _, cx| cx.notify()),
@@ -210,7 +261,9 @@ impl KeysTab {
                         return false;
                     };
                     if let Some(time) = time {
-                        let _ = tab.update(cx, |tab, cx| tab.set_expiry(time, window, cx));
+                        let _ = tab.update(cx, |tab, cx| {
+                            tab.set_expiry(name.clone(), time, window, cx);
+                        });
                     }
                     true
                 },
@@ -230,15 +283,18 @@ impl KeysTab {
     pub fn ask_for_element(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let kind = self.open_kind();
         let has_elements = !super::elements::columns(kind).is_empty();
+        let Some(name) = self.open.as_ref().map(|open| open.name.clone()) else {
+            return;
+        };
         if has_elements && self.can_edit() && self.settle(window, cx) {
-            self.open_form(add_label(kind), Some(kind), window, cx);
+            self.open_form(add_label(kind), Some((name, kind)), window, cx);
         }
     }
 
     fn open_form(
         &mut self,
         title: &'static str,
-        element: Option<KeyKind>,
+        element: Option<(KeyName, KeyKind)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -269,12 +325,24 @@ impl KeysTab {
             );
     }
 
-    /// Returns whether the open key can get another name and another time.
-    pub(super) fn can_change_key(&self) -> bool {
-        self.open.as_ref().is_some_and(|open| {
-            let is_known = open.key.is_some() || self.pending.created(&open.name).is_some();
-            is_known && !open.is_gone && !self.pending.is_deleted(&open.name)
-        })
+    /// Returns the key in the form that the app read last.
+    fn known_key(&self, name: &KeyName) -> Option<&Key> {
+        let open = self.open.as_ref().filter(|open| open.name == *name);
+        open.and_then(|open| open.key.as_ref())
+            .or_else(|| self.scan.key(name))
+    }
+
+    /// Returns the time until the server deletes a key.
+    pub(super) fn remaining(&self, name: &KeyName, now: Instant) -> Option<Duration> {
+        self.known_key(name)?.remaining(now)
+    }
+
+    /// Returns whether a key can get another name and another time.
+    pub(super) fn can_change_key(&self, name: &KeyName) -> bool {
+        let is_gone = |open: &OpenKey| open.name == *name && open.is_gone;
+        let is_read = self.known_key(name).is_some_and(|key| !key.is_gone)
+            && !self.open.as_ref().is_some_and(is_gone);
+        (is_read || self.pending.created(name).is_some()) && !self.pending.is_deleted(name)
     }
 }
 
