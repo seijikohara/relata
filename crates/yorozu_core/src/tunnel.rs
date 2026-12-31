@@ -48,13 +48,23 @@ kill "$watch" 2>/dev/null
 exit "$status"
 "#;
 
+/// What the local port of a tunnel leads to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Forward<'a> {
+    /// The server.
+    Server(&'a Server),
+    /// Every address that the SSH server can reach. The port is a SOCKS5 proxy, for a
+    /// group of servers with more than one address.
+    Any,
+}
+
 /// A running tunnel. It ends together with this value.
 #[derive(Debug)]
 pub(crate) struct RunningTunnel {
     process: Child,
     /// Keeps `ssh` alive. See [`SUPERVISOR`].
     input: Option<ChildStdin>,
-    /// The local port that leads to the server.
+    /// The local port, see [`Forward`].
     port: u16,
     messages: Messages,
 }
@@ -63,14 +73,14 @@ impl RunningTunnel {
     /// Starts `ssh`, and waits until the local port is open.
     pub fn start(
         tunnel: &Tunnel,
-        server: &Server,
+        forward: Forward<'_>,
         timeout: Duration,
         token: &CancellationToken,
     ) -> Result<Self, Error> {
         let mut attempts = 1;
         loop {
             let port = free_port().map_err(|error| Error::Tunnel(error.to_string()))?;
-            match Self::start_at(port, tunnel, server, timeout, token) {
+            match Self::start_at(port, tunnel, forward, timeout, token) {
                 Err(Error::Tunnel(message))
                     if message.contains(PORT_IN_USE) && attempts < PORT_ATTEMPTS =>
                 {
@@ -84,14 +94,14 @@ impl RunningTunnel {
     fn start_at(
         port: u16,
         tunnel: &Tunnel,
-        server: &Server,
+        forward: Forward<'_>,
         timeout: Duration,
         token: &CancellationToken,
     ) -> Result<Self, Error> {
         log::info!("Starting an SSH tunnel to {}", tunnel.destination);
         let mut process = Command::new("/bin/sh")
             .args(["-c", SUPERVISOR, "yorozu-tunnel", SSH])
-            .args(arguments(port, tunnel, server, timeout))
+            .args(arguments(port, tunnel, forward, timeout))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -214,11 +224,20 @@ fn free_port() -> io::Result<u16> {
 
 /// Returns the arguments of `ssh`. The first value of an option wins, so the
 /// configuration of the user cannot change these options.
-fn arguments(port: u16, tunnel: &Tunnel, server: &Server, timeout: Duration) -> Vec<String> {
-    let host = if server.host.contains(':') {
-        format!("[{}]", server.host)
-    } else {
-        server.host.clone()
+fn arguments(port: u16, tunnel: &Tunnel, forward: Forward<'_>, timeout: Duration) -> Vec<String> {
+    let forward = match forward {
+        Forward::Server(server) => {
+            let host = if server.host.contains(':') {
+                format!("[{}]", server.host)
+            } else {
+                server.host.clone()
+            };
+            [
+                "-L".to_owned(),
+                format!("127.0.0.1:{port}:{host}:{}", server.port),
+            ]
+        }
+        Forward::Any => ["-D".to_owned(), format!("127.0.0.1:{port}")],
     };
     let options = [
         // The app has no terminal for a question.
@@ -238,8 +257,7 @@ fn arguments(port: u16, tunnel: &Tunnel, server: &Server, timeout: Duration) -> 
     for option in options {
         arguments.extend(["-o".to_owned(), option]);
     }
-    arguments.push("-L".to_owned());
-    arguments.push(format!("127.0.0.1:{port}:{host}:{}", server.port));
+    arguments.extend(forward);
     arguments.extend(tunnel.arguments.iter().cloned());
     // A destination that starts with a hyphen is not an option.
     arguments.extend(["--".to_owned(), tunnel.destination.clone()]);
@@ -269,11 +287,16 @@ mod tests {
             destination: "-oProxyCommand=touch /tmp/x".to_owned(),
             arguments: vec!["-p".to_owned(), "2222".to_owned()],
         };
-        let arguments = arguments(4000, &tunnel, &server("::1"), Duration::from_secs(5));
-        let end = &arguments[arguments.len() - 5..];
+        let server = server("::1");
+        let timeout = Duration::from_secs(5);
+        let any = arguments(4000, &tunnel, Forward::Any, timeout);
+        assert_eq!(any[any.len() - 6..][..2], ["-D", "127.0.0.1:4000"]);
+        let arguments = arguments(4000, &tunnel, Forward::Server(&server), timeout);
+        let end = &arguments[arguments.len() - 6..];
         assert_eq!(
             end,
             [
+                "-L",
                 "127.0.0.1:4000:[::1]:5432",
                 "-p",
                 "2222",
@@ -292,7 +315,7 @@ mod tests {
         };
         let result = RunningTunnel::start(
             &tunnel,
-            &server("localhost"),
+            Forward::Server(&server("localhost")),
             Duration::from_secs(10),
             &CancellationToken::new(),
         );

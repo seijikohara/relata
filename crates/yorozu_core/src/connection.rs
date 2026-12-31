@@ -18,7 +18,7 @@ use crate::{
     Control, DatabaseKind, Engine, Error, Password, Profile, Server, Session, Target,
     link::Link,
     password::{Credentials, Supplied},
-    tunnel::RunningTunnel,
+    tunnel::{Forward, RunningTunnel},
 };
 
 /// The idle time before the system checks whether the server still exists.
@@ -265,7 +265,7 @@ impl Connector {
     }
 
     /// Returns the host and the port for TCP. Starts the SSH tunnel if it does
-    /// not run.
+    /// not run. The address of a tunnel for MongoDB is a SOCKS5 proxy.
     pub fn address(
         &self,
         server: &Server,
@@ -280,9 +280,13 @@ impl Connector {
             if self.shutdown.is_cancelled() {
                 return Err(Error::Closed);
             }
+            let forward = match self.profile.target {
+                Target::MongoDb(_) => Forward::Any,
+                _ => Forward::Server(server),
+            };
             *running = Some(RunningTunnel::start(
                 tunnel,
-                server,
+                forward,
                 self.profile.connect_timeout,
                 token,
             )?);
