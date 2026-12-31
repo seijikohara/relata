@@ -5,7 +5,7 @@ use gpui_kit::{
     component::{WindowExt as _, h_flex},
     div, px,
 };
-use yorozu::ui::data_tree::DataTree;
+use yorozu::ui::{data_editor::DataEditor, data_tree::DataTree};
 use yorozu_core::{Data, Node, Relationship};
 
 use super::*;
@@ -71,5 +71,27 @@ impl Scene<'_> {
         })?;
         // The keys open the customer, the addresses, and the first address.
         self.press("down down down right right down right right right down down")
+    }
+
+    /// Shows the text of a document, and a text with a problem.
+    pub fn show_editors(&mut self) -> Result<()> {
+        self.update(|window, cx| {
+            let order = Data::parse(ORDER).expect("the text is a value");
+            let first = cx.new(|cx| DataEditor::new(&order, window, cx));
+            let second = cx.new(|cx| DataEditor::new(&order, window, cx));
+            let editors = [first, second.clone()];
+            window.open_dialog(cx, move |dialog, _, _| {
+                let editors = editors
+                    .clone()
+                    .map(|editor| div().flex_1().min_w_0().h_full().child(editor));
+                dialog
+                    .title("Text")
+                    .w(px(WIDTH))
+                    .child(h_flex().gap_4().h(px(HEIGHT)).children(editors))
+            });
+            second.focus_handle(cx).focus(window, cx);
+        })?;
+        self.press("cmd-up down down down cmd-right")?;
+        self.write(" open")
     }
 }
