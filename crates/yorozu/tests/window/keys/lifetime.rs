@@ -80,3 +80,57 @@ fn a_name_without_a_text_has_an_unambiguous_form(cx: &mut TestAppContext) {
     desk.press("cmd-backspace");
     assert_eq!(desk.pending(), [r#"UNLINK "cache:\xff\x00\x9c""#]);
 }
+
+impl Browser<'_> {
+    /// Opens a key, and sets its time.
+    fn open_ending_key(&mut self, name: &str, time: &str) {
+        self.open_key(name);
+        self.click("change-expiry");
+        self.select_tab("expiry-choice", 1);
+        self.write(time);
+        self.click("perform");
+        self.apply();
+    }
+}
+
+#[gpui_kit::test]
+fn a_failure_at_the_end_of_a_key_stays(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_ending_key("page:home", "5 s");
+    server.fail_next(Request::Read, Error::ConnectionLost("the end".to_owned()));
+    desk.wait(6);
+    for _ in 0..5 {
+        assert!(desk.has("retry-value"));
+        desk.wait(1);
+    }
+    server.delete("page:home");
+    desk.click("retry-value");
+    assert!(desk.has("read-list"));
+}
+
+#[gpui_kit::test]
+fn a_stop_at_the_end_of_a_key_stays(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_ending_key("page:home", "5 s");
+    server.fail_next(Request::Read, Error::Canceled);
+    desk.wait(6);
+    for _ in 0..5 {
+        assert!(desk.has("retry-value"));
+        desk.wait(1);
+    }
+}
+
+#[gpui_kit::test]
+fn another_time_has_its_own_end(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    // The sample server returns the complete time again, like after another client changed it.
+    desk.open_ending_key("page:home", "5 s");
+    desk.wait(6);
+    assert!(!desk.has("read-list"));
+    server.delete("page:home");
+    desk.wait(6);
+    assert!(desk.has("read-list"));
+}

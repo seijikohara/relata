@@ -32,6 +32,9 @@ pub struct OpenKey {
     pub reading: Reading,
     /// Whether the server does not have the key any more.
     pub is_gone: bool,
+    /// Whether the app read the value at the end of its time. The clock of the server can
+    /// differ, and a stop or a failure stays on the screen until the user reads again.
+    is_end_read: bool,
     /// The number of the last request. An answer to an earlier one is too old.
     request: u64,
 }
@@ -68,6 +71,7 @@ impl KeysTab {
             next: None,
             reading: Reading::Done,
             is_gone: false,
+            is_end_read: false,
             request,
         });
         self.read_value(true, window, cx);
@@ -193,6 +197,8 @@ impl KeysTab {
                 }
                 open.next = content.next;
                 open.is_gone = false;
+                // Another time has its own end.
+                open.is_end_read &= key.remaining(now).is_some_and(|time| time.is_zero());
                 open.reading = Reading::Done;
                 if let Some(old) = self.scan.key_mut(&open.name) {
                     *old = key.clone();
@@ -361,12 +367,13 @@ impl KeysTab {
     /// Reads the open key again if its time ended.
     pub(super) fn check_expiry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = now(cx);
-        let has_ended = self.open.as_ref().is_some_and(|open| {
-            !open.is_gone
-                && !open.reading.is_running()
-                && open.remaining(now).is_some_and(|time| time.is_zero())
-        });
-        if has_ended {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let has_ended = open.remaining(now).is_some_and(|time| time.is_zero());
+        let is_ready = !open.is_gone && matches!(open.reading, Reading::Done);
+        if has_ended && is_ready && !open.is_end_read {
+            open.is_end_read = true;
             self.read_value(true, window, cx);
         }
     }
