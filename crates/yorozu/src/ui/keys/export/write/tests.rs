@@ -24,23 +24,6 @@ fn value(items: KeyItems) -> String {
 }
 
 #[test]
-fn base64_has_the_form_of_the_standard() {
-    // The examples come from RFC 4648, section 10.
-    for (bytes, expected) in [
-        ("", ""),
-        ("f", "Zg=="),
-        ("fo", "Zm8="),
-        ("foo", "Zm9v"),
-        ("foob", "Zm9vYg=="),
-        ("fooba", "Zm9vYmE="),
-        ("foobar", "Zm9vYmFy"),
-    ] {
-        assert_eq!(base64(bytes.as_bytes()), expected);
-    }
-    assert_eq!(base64(b"\xfb\xff\xfe"), "+//+");
-}
-
-#[test]
 fn a_key_has_its_name_its_type_and_its_time() {
     let key = text(
         KeyItems::Text(b"x\"\n".to_vec()),
@@ -59,8 +42,8 @@ fn a_key_has_its_name_its_type_and_its_time() {
 fn every_type_has_a_form() {
     let pair = |name: &[u8], value: &[u8]| (name.to_vec(), value.to_vec());
     assert_eq!(
-        value(KeyItems::Set(vec![b"a".to_vec(), b"\xff".to_vec()])),
-        r#"["a",{"base64":"/w=="}]"#
+        value(KeyItems::Set(vec![b"a".to_vec(), b"\xfb\xff\xfe".to_vec()])),
+        r#"["a",{"base64":"+//+"}]"#
     );
     let scores = vec![
         (b"a".to_vec(), "1.5".to_owned()),

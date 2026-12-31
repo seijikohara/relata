@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use tempfile::NamedTempFile;
 use yorozu_core::{Control, DataStore, Error, KeyContent, KeyItems, KeyName, Keys, Place};
 
@@ -14,7 +15,6 @@ use crate::ui::keys::{elements::append, scan::keys};
 
 /// The number of attempts to read a value that another client changes at the same time.
 const ATTEMPTS: usize = 3;
-const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// The names and the values of a hash or of an entry of a stream.
 type Pairs = [(Vec<u8>, Vec<u8>)];
@@ -253,24 +253,8 @@ fn write_pairs(file: &mut dyn Write, pairs: &Pairs) -> io::Result<()> {
 fn write_value(file: &mut dyn Write, bytes: &[u8]) -> io::Result<()> {
     match std::str::from_utf8(bytes) {
         Ok(text) => file.write_all(serde_json::to_string(text)?.as_bytes()),
-        Err(_) => write!(file, "{{\"base64\": \"{}\"}}", base64(bytes)),
+        Err(_) => write!(file, "{{\"base64\": \"{}\"}}", BASE64.encode(bytes)),
     }
-}
-
-/// Writes bytes with the alphabet of RFC 4648, section 4.
-fn base64(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for part in bytes.chunks(3) {
-        let byte = |index: usize| u32::from(part.get(index).copied().unwrap_or_default());
-        let number = byte(0) << 16 | byte(1) << 8 | byte(2);
-        for position in 0..4 {
-            let digit = DIGITS[(number >> (18 - 6 * position) & 63) as usize];
-            // The padding shows how many bytes the last part has.
-            let is_padding = position > part.len();
-            text.push(if is_padding { '=' } else { char::from(digit) });
-        }
-    }
-    text
 }
 
 #[cfg(test)]

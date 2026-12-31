@@ -9891,6 +9891,7 @@ name = "yorozu"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "env_logger",
  "futures-channel",
  "futures-util",
