@@ -32,7 +32,7 @@ impl Desk<'_> {
     }
 
     /// Returns the texts and the names of the elements with a role, as VoiceOver reads them.
-    fn names(&mut self, role: &str) -> Vec<String> {
+    pub(super) fn names(&mut self, role: &str) -> Vec<String> {
         let tree = self.accessibility_tree();
         let nodes = tree["nodes"].as_object().unwrap().values();
         let nodes = nodes.map(|node| &node["aria"]);

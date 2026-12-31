@@ -1,8 +1,8 @@
 //! The layout of the sheet for the import.
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, Overflow, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::AlertVariant,
@@ -11,6 +11,8 @@ use gpui_kit::{
         menu::{DropdownMenu as _, PopupMenuItem},
         spinner::Spinner,
         switch::Switch,
+        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
+        tooltip::Tooltip,
         v_flex,
     },
     div,
@@ -27,14 +29,12 @@ use crate::{
     theme::{BODY, CAPTION},
     ui::{
         dialogs::protection,
-        elements::{boxed_alert, caption},
+        elements::{boxed_alert, caption, fact, readable},
     },
 };
 
 const COLUMNS_HEIGHT: f32 = 280.;
 const PROBLEMS_HEIGHT: f32 = 120.;
-const FILE_COLUMN_WIDTH: f32 = 200.;
-const TABLE_COLUMN_WIDTH: f32 = 240.;
 const MENU_HEIGHT: f32 = 320.;
 
 fn delimiter_name(delimiter: Delimiter) -> &'static str {
@@ -122,59 +122,47 @@ impl Sheet {
 
     /// Shows where each column of the file goes.
     fn render_columns(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let border = cx.theme().border;
         let rows: Vec<_> = (0..self.plan.import.columns().len())
             .map(|column| {
                 let target = self.render_target(column, cx);
-                h_flex()
-                    .gap_3()
-                    .px_3()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(border)
-                    .text_size(BODY)
+                let examples = self.plan.examples[column].clone();
+                let example = readable(examples.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .tooltip(move |window, cx| Tooltip::new(examples.clone()).build(window, cx));
+                TableRow::new()
+                    .child(fact(self.plan.import.columns()[column].clone(), 1.).font_medium())
                     .child(
-                        div()
-                            .flex_none()
-                            .w(px(FILE_COLUMN_WIDTH))
-                            .truncate()
-                            .font_medium()
-                            .child(self.plan.import.columns()[column].clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
+                        TableCell::new()
                             .min_w_0()
-                            .child(caption(self.plan.examples[column].clone(), cx).truncate()),
+                            .text_size(CAPTION)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(example),
                     )
-                    .child(div().flex_none().w(px(TABLE_COLUMN_WIDTH)).child(target))
+                    .child(
+                        TableCell::new()
+                            .min_w_0()
+                            .child(div().flex_1().min_w_0().child(target)),
+                    )
             })
             .collect();
-        let theme = cx.theme();
-        let title = |text: &'static str| caption(text, cx).font_medium();
-        v_flex()
-            .rounded(theme.radius)
+        let titles = ["In the file", "First values", "In the table"];
+        let header = TableRow::new().children(titles.map(|title| {
+            let title = readable(title).font_medium();
+            TableHead::new().min_w_0().text_size(CAPTION).child(title)
+        }));
+        let mut body = TableBody::new().max_h(px(COLUMNS_HEIGHT)).children(rows);
+        body.style().overflow.y = Some(Overflow::Scroll);
+        Table::new()
+            .id("import-columns")
+            .accessibility_label("Columns")
+            .rounded(cx.theme().radius)
             .border_1()
-            .border_color(border)
-            .overflow_hidden()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_3()
-                    .px_3()
-                    .py_1p5()
-                    .bg(theme.sidebar)
-                    .child(title("In the file").w(px(FILE_COLUMN_WIDTH)))
-                    .child(title("First values").flex_1())
-                    .child(title("In the table").w(px(TABLE_COLUMN_WIDTH))),
-            )
-            .child(
-                div()
-                    .id("import-columns")
-                    .max_h(px(COLUMNS_HEIGHT))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
+            .border_color(cx.theme().border)
+            .text_size(BODY)
+            .child(TableHeader::new().child(header))
+            .child(body)
     }
 
     fn render_target(&self, column: usize, cx: &mut Context<Self>) -> AnyElement {

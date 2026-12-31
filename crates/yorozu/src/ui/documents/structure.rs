@@ -10,6 +10,7 @@ use gpui_kit::{
         h_flex,
         input::{Editor, EditorState},
         scroll::ScrollableElement as _,
+        table::{TableHead, TableHeader, TableRow},
         v_flex,
     },
     div,
@@ -25,11 +26,10 @@ use crate::{
     theme::BODY,
     ui::{
         console::highlight,
-        elements::{caption, copy, empty, icon_button, reading},
+        elements::{caption, copy, empty, fact, facts, icon_button, readable, reading},
     },
 };
 
-const ROW_HEIGHT: f32 = 28.;
 /// The number of rows of a table. A collection can have thousands of fields.
 const SHOWN_ROWS: usize = 500;
 /// The height of a line of the definition, as a multiple of the text size.
@@ -183,42 +183,18 @@ fn heading(text: &str) -> impl IntoElement + use<> {
 }
 
 fn render_listing(index: usize, listing: &Listing, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let row = || {
-        h_flex()
-            .min_h(px(ROW_HEIGHT))
-            .gap_3()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_size(BODY)
-    };
-    let cell = |position: usize, text: &str| {
-        div()
-            .id(position)
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .child(SharedString::from(text.to_owned()))
-    };
     let hidden = listing.rows.len().saturating_sub(SHOWN_ROWS);
-    let titles = listing.columns.iter().enumerate();
-    let header = row()
-        .text_color(theme.muted_foreground)
-        .children(titles.map(|(position, title)| cell(position, title)));
+    let titles = listing.columns.iter().map(|title| {
+        let title = readable(title.clone()).flex_1().min_w_0();
+        TableHead::new().min_w_0().child(title)
+    });
+    let header = TableHeader::new().child(TableRow::new().children(titles));
     let rows = listing.rows.iter().take(SHOWN_ROWS).enumerate();
     let rows = rows.map(|(number, texts)| {
         let cells = texts.iter().enumerate().map(|(position, text)| {
-            let tooltip = SharedString::from(text.clone());
-            cell(position, text)
-                .when(position == 0, |this| this.font_medium())
-                .when(!text.is_empty(), |this| {
-                    this.tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(tooltip.clone())
-                            .build(window, cx)
-                    })
-                })
+            fact(text.clone(), 1.).when(position == 0, |this| this.font_medium())
         });
-        row().id(("listing-row", number)).children(cells)
+        TableRow::new().id(("listing-row", number)).children(cells)
     });
     v_flex()
         .id(("listing", index))
@@ -233,7 +209,7 @@ fn render_listing(index: usize, listing: &Listing, cx: &App) -> AnyElement {
         .child(if listing.rows.is_empty() {
             caption("None", cx).into_any_element()
         } else {
-            v_flex().child(header).children(rows).into_any_element()
+            facts("rows", listing.title.clone(), Some(header), rows, cx).into_any_element()
         })
         .when(hidden > 0, |this| {
             this.child(caption(

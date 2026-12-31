@@ -26,6 +26,7 @@ mod sidebar;
 mod sql;
 mod stage;
 mod stores;
+mod structure;
 
 use std::{sync::Arc, time::Duration};
 

@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Rems, Role, SharedString,
+    IntoElement, ParentElement as _, Pixels, Rems, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
@@ -13,6 +13,7 @@ use gpui_kit::{
         notification::{Notification, NotificationType},
         spinner::Spinner,
         status_bar::StatusBar,
+        table::{Table, TableBody, TableCell, TableHeader, TableRow},
         tag::Tag,
     },
     div, px, relative, rems,
@@ -116,6 +117,41 @@ pub fn empty_rows(text: impl Into<SharedString>) -> Div {
         .px_4()
         .text_center()
         .child(empty_description(text))
+}
+
+/// Shows the parts of a structure below their title. The rows have no cells to select.
+pub fn facts(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    header: Option<TableHeader>,
+    rows: impl IntoIterator<Item = TableRow>,
+    cx: &App,
+) -> Table {
+    Table::new()
+        .id(id)
+        .accessibility_label(name)
+        .small()
+        .border_y_1()
+        .border_color(cx.theme().table_row_border)
+        .text_size(BODY)
+        .children(header)
+        .child(TableBody::new().children(rows))
+}
+
+/// Returns a cell with a text. A long text continues on the next line. `weight` is the part of
+/// the row, compared with the other cells.
+pub fn fact(text: impl Into<SharedString>, weight: f32) -> TableCell {
+    TableCell::new()
+        .min_w_0()
+        .flex_basis(relative(weight))
+        .child(readable(text).flex_1().min_w_0())
+}
+
+/// Shows a text that VoiceOver reads. GPUI does not tell VoiceOver about other texts.
+pub fn readable(text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    let element = div().id("text").role(Role::Label);
+    element.aria_value(text.clone()).child(text)
 }
 
 /// Shows that a page reads its content. The component `Spinner` has no text.
