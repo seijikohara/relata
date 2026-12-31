@@ -139,6 +139,10 @@ fn a_statement_has_rows() {
         "POST /_plugins/_sql\n{\"query\": \"\"\"\nselect n, name\nfrom stated where n > 1\n\
          order by n\n\"\"\"}",
         "POST /_plugins/_ppl\n{\"query\": \"source=stated | where n > 1 | sort n | fields n, name\"}",
+        "POST /_plugins/_ppl\n{\"query\": \"search source=stated | where n in [ source=stated \
+         | where n > 1 | fields n ] and name != 'a | b' | sort n | fields n, name\"}",
+        "POST /_plugins/_ppl\n{\"query\": \"source=stated | where n = 2 | append [ source=stated \
+         | where n = 3 ] | sort n | fields n, name /* | rest */\"}",
     ] {
         assert_eq!(table(&store, text), expected, "{text}");
     }
@@ -227,6 +231,15 @@ fn a_protected_connection_changes_nothing() {
         "POST /_plugins/_sql\n{\"query\": \"/* a */ DELETE FROM guarded\"}",
         "POST /_plugins/_sql\n{\"query\": \"SELECT 1\", \"query\": \"DELETE FROM guarded\"}",
         "GET /_plugins/_sql?sql=DELETE%20FROM%20guarded",
+        "POST /_plugins/_ppl\n{\"query\": \"source=guarded | fields n | ml action='train' \
+         algorithm='kmeans'\"}",
+        "POST /_plugins/_ppl\n{\"query\": \"source=guarded | fields n | kmeans\"}",
+        "POST /_plugins/_ppl\n{\"query\": \"source=guarded | outputlookup guarded-new\"}",
+        "POST /_plugins/_ppl\n{\"query\": \"source=guarded\", \
+         \"wait_for_completion_timeout\": \"0s\"}",
+        "GET /_plugins/_knn/warmup/guarded",
+        "POST /guarded/_pit?keep_alive=1m",
+        "POST /_aliases\n{\"actions\": [{\"remove_index\": {\"index\": \"guarded\"}}]}",
     ] {
         let command = &store.console().plan(text, 0..text.len())[0];
         assert_eq!(command.access, Access::Write, "{text}");
@@ -356,6 +369,62 @@ fn a_canceled_change_ends_on_the_server() {
     );
     thread::sleep(Duration::from_millis(500));
     assert_eq!(changed(), count);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_change_of_the_aliases_can_delete_an_index() {
+    let server = TestServer::shared();
+    fill(&server, "replaced-1");
+    fill(&server, "replaced-2");
+    let store = server.open();
+    let text = "POST /_aliases\n{\"actions\": [\n\
+                {\"add\": {\"index\": \"replaced-2\", \"alias\": \"replaced\"}},\n\
+                {\"remove_index\": {\"index\": \"replaced-1\"}}]}";
+    let command = &store.console().plan(text, 0..text.len())[0];
+    assert_eq!(
+        command.danger.as_deref(),
+        Some("The request deletes the index replaced-1 with all documents.")
+    );
+    run(&store, text);
+    assert_eq!(server.try_send("HEAD", "/replaced-1", "").0, 404);
+    assert_eq!(server.try_send("HEAD", "/replaced-2", "").0, 200);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_canceled_statement_ends_on_the_server() {
+    /// The time for the confirmations. A shorter time shows that the server never received
+    /// the statement.
+    const CONFIRMATION: Duration = Duration::from_millis(600);
+    let server = TestServer::shared();
+    fill(&server, "halted");
+    let store = protected(&server);
+    for text in [
+        "POST /_plugins/_sql\n{\"query\": \"SELECT name, COUNT(*) FROM halted GROUP BY name\"}",
+        "POST /_plugins/_ppl\n{\"query\": \"source=halted | stats count() by name\"}",
+    ] {
+        // The statement can end before the cancellation, so the test needs several attempts.
+        let is_confirmed = (1..200).any(|pause| {
+            let control = Control::default();
+            thread::scope(|scope| {
+                let statement = scope.spawn(|| try_run(&store, text, &control));
+                thread::sleep(Duration::from_millis(pause % 20));
+                let start = Instant::now();
+                control.cancel();
+                match statement.join().unwrap() {
+                    Err(Error::Canceled) => start.elapsed() >= CONFIRMATION,
+                    Err(error) => panic!("{text}: {error:?}"),
+                    Ok(_) => false,
+                }
+            })
+        });
+        assert!(is_confirmed, "{text}");
+        let tasks = server.send("GET", "/_tasks?actions=*sql*,*ppl*", "");
+        assert!(!tasks.to_text().contains("yorozu-"), "{tasks:?}");
+        // The connection continues.
+        assert!(!run(&store, text).is_empty());
+    }
 }
 
 #[test]

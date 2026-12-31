@@ -141,6 +141,87 @@ fn a_change_of_another_user_is_a_conflict() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
+fn a_new_index_with_the_same_name_is_a_conflict() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let place = index("renewed");
+    let create = |n: i64| {
+        server.send(
+            "PUT",
+            "/renewed",
+            r#"{"settings": {"number_of_shards": 1}}"#,
+        );
+        server.fill("renewed", [("1".to_owned(), format!("{{\"n\": {n}}}"))]);
+    };
+    create(1);
+    let old = find(&store, &place, "1").unwrap();
+    server.send("DELETE", "/renewed", "");
+    create(100);
+    let new = find(&store, &place, "1").unwrap();
+    // The conditions of the server cannot see the difference.
+    assert_eq!(old.version, new.version);
+    for change in [set(&old, 5), DocumentChange::Delete(old)] {
+        let error = apply(&store, &place, &[change]).unwrap_err();
+        assert_eq!(error, Error::Conflict("the document \"1\"".to_owned()));
+    }
+    assert_eq!(contents(&store, &place), [r#"{"_id": "1", "n": 100}"#]);
+    let report = apply(&store, &place, &[set(&new, 5)]).unwrap();
+    assert_eq!((report.applied, report.failure), (1, None));
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_content_that_the_server_changes_has_a_reversal() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let place = index("processed");
+    let pipeline = r#"{"processors": [{"set": {"field": "copy", "value": "{{n}}"}}]}"#;
+    server.send("PUT", "/_ingest/pipeline/processed", pipeline);
+    let settings = r#"{"settings": {"index.default_pipeline": "processed"}}"#;
+    server.send("PUT", "/processed", settings);
+    server.fill("processed", [("1".to_owned(), r#"{"n": 1}"#.to_owned())]);
+    let start = contents(&store, &place);
+    let one = find(&store, &place, "1").unwrap();
+    let changes = [set(&one, 2), insert(&store, r#"{_id: "2", n: 3}"#)];
+    let report = apply(&store, &place, &changes).unwrap();
+    assert_eq!((report.applied, &report.failure), (2, &None));
+    assert!(contents(&store, &place)[0].contains(r#""copy": "2""#));
+    let undone = apply(&store, &place, &report.undo).unwrap();
+    assert_eq!((undone.applied, &undone.failure), (2, &None));
+    assert_eq!(contents(&store, &place), start);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn an_alias_with_a_routing_has_a_reversal() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let body = r#"{"settings": {"number_of_shards": 5},
+        "aliases": {"routed": {"routing": "north 1"}}}"#;
+    server.send("PUT", "/routed-1", body);
+    let place = Place::new(PlaceKind::Alias, ["routed"]);
+    // Without the routing, most of the documents belong to another shard.
+    let changes: Vec<DocumentChange> = (0..8)
+        .map(|n| insert(&store, &format!("{{_id: \"{n}\", n: {n}}}")))
+        .collect();
+    let report = apply(&store, &place, &changes).unwrap();
+    assert_eq!((report.applied, &report.failure), (8, &None));
+    let changed = contents(&store, &place);
+    assert_eq!(changed.len(), 8);
+    assert!(
+        changed[0].contains(r#""_routing": "north 1""#),
+        "{changed:?}"
+    );
+    let undone = apply(&store, &place, &report.undo).unwrap();
+    assert_eq!((undone.applied, &undone.failure), (8, &None));
+    assert!(contents(&store, &place).is_empty());
+    let repeated = apply(&store, &place, &undone.undo).unwrap();
+    assert_eq!((repeated.applied, &repeated.failure), (8, &None));
+    assert_eq!(contents(&store, &place), changed);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
 fn a_document_of_an_alias_and_of_a_data_stream_can_change() {
     let server = TestServer::shared();
     let store = server.open();

@@ -1,6 +1,6 @@
 //! Lists and describes the places.
 
-use yorozu_core::{Control, DataStore, Listing, Place, PlaceKind, Structure};
+use yorozu_core::{Control, Data, DataStore, Listing, Place, PlaceKind, Structure};
 
 use super::{TestServer, index};
 
@@ -64,6 +64,48 @@ fn a_store_lists_the_places() {
 
     let closed = describe(&store, &index("listed-closed"));
     assert_eq!(setting(&closed, "State"), "close");
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn an_index_with_nested_documents_has_no_count() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let mappings = r#""mappings": {"properties": {"items": {"type": "nested"}}}"#;
+    server.send("PUT", "/nested", &format!("{{{mappings}}}"));
+    let content = r#"{"items": [{"a": 1}, {"a": 2}]}"#;
+    server.fill("nested", [("1".to_owned(), content.to_owned())]);
+    server.send("PUT", "/nested-not", "{}");
+    server.fill("nested-not", [("1".to_owned(), "{}".to_owned())]);
+    let template = format!(
+        r#"{{"index_patterns": ["nested-stream"], "data_stream": {{}}, "template": {{{mappings}}}}}"#
+    );
+    server.send("PUT", "/_index_template/nested", &template);
+    server.send("PUT", "/_data_stream/nested-stream", "");
+
+    let places = store.places(None, &Control::default()).unwrap();
+    let count = |name: &str| {
+        let mut entries = places.iter();
+        let entry = entries.find(|entry| entry.place.name() == name);
+        entry.unwrap().count
+    };
+    assert_eq!(count("nested"), None);
+    assert_eq!(count("nested-stream"), None);
+    assert_eq!(count("nested-not"), Some(1));
+
+    // The server names the indexes only if one of them does not have the field.
+    let ask = |indexes: &str| {
+        let path = format!(
+            "/{indexes}/_field_caps?fields=*&include_unmapped=true&filter_path=fields.*.nested"
+        );
+        let answer = server.send("GET", &path, "");
+        let field = answer.get("fields").and_then(|fields| fields.get("items"));
+        let field = field.and_then(|kinds| kinds.get("nested")).cloned();
+        field.unwrap_or_else(|| panic!("{answer:?}"))
+    };
+    let names = Data::Array(vec![Data::text("nested")]);
+    assert_eq!(ask("nested,nested-not").get("indices"), Some(&names));
+    assert_eq!(ask("nested").get("indices"), None);
 }
 
 #[test]
