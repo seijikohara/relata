@@ -15,6 +15,9 @@ use super::{
     *,
 };
 
+/// The distance of one movement in the list of the changes.
+const SCROLL_STEP: f32 = 200.;
+
 type Events = Rc<RefCell<Vec<ReviewEvent>>>;
 
 impl Desk<'_> {
@@ -49,6 +52,16 @@ impl Desk<'_> {
             let row = window.try_find(("change", index))?;
             row.label().map(ToString::to_string)
         })
+    }
+
+    /// Moves the list of the changes like a trackpad, with many short distances.
+    fn scroll_changes(&mut self, steps: usize) {
+        for _ in 0..steps {
+            self.act(|window, cx| {
+                let distance = gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-SCROLL_STEP));
+                window.scroll("changes", gpui_kit::ScrollDelta::Pixels(distance), cx);
+            });
+        }
     }
 
     fn shows(&mut self, id: &'static str) -> bool {
@@ -249,6 +262,7 @@ fn the_documents_change_after_the_review_and_go_back(cx: &mut TestAppContext) {
 
     desk.click("continue");
     assert_eq!(numbers(&server)[0], 1_001);
+    desk.scroll_changes(5);
     assert!(desk.change(2).is_some());
     assert!(!desk.shows("discard-changes"));
     desk.click("apply-changes");
@@ -756,4 +770,36 @@ fn an_unclear_reversal_stays_possible(cx: &mut TestAppContext) {
     // Only the sheet has the changes that restore the earlier content.
     desk.click("apply-changes");
     assert_eq!(numbers(&server), before);
+}
+
+#[gpui_kit::test]
+fn only_the_visible_changes_have_elements(cx: &mut TestAppContext) {
+    const COUNT: usize = 300;
+    let mut desk = Desk::new(cx);
+    desk.open_catalog();
+    let insert = |number: usize| {
+        let id = ("_id".to_owned(), Data::text(format!("new {number}")));
+        let fields = (1..50).map(|field| (format!("field {field}"), Data::integer(field)));
+        DocumentChange::Insert(Data::Object([id].into_iter().chain(fields).collect()))
+    };
+    let changes = (0..COUNT).map(insert).collect();
+    desk.review(CATALOG, DocumentChanges(products()), changes);
+    let shown = |desk: &mut Desk<'_>| {
+        desk.act(|window, _| {
+            let mut shown = Vec::new();
+            for index in 0..COUNT {
+                if window.try_find(("change", index)).is_some() {
+                    shown.push(index);
+                }
+            }
+            shown
+        })
+    };
+    // Each change is higher than the list.
+    let first = shown(&mut desk);
+    assert!(first.contains(&0) && first.len() <= 3, "{first:?}");
+    desk.scroll_changes(20);
+    let later = shown(&mut desk);
+    assert!(!later.contains(&0) && !later.is_empty(), "{later:?}");
+    assert!(later.len() <= 4, "{later:?}");
 }

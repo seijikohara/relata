@@ -10,7 +10,7 @@ use gpui_kit::{
         input::Editor,
         v_flex,
     },
-    div,
+    div, list,
     prelude::FluentBuilder as _,
     px,
 };
@@ -195,7 +195,10 @@ impl<S: Subject> Review<S> {
             .id(("change", index))
             .role(Role::ListItem)
             .aria_label(label(description, &lines, problem.as_deref()))
+            .aria_position_in_set(index + 1)
+            .aria_size_of_set(self.request.changes.len())
             .test_support()
+            .w_full()
             .gap_1()
             .px_3()
             .py_2()
@@ -231,24 +234,29 @@ impl<S: Subject> Review<S> {
             .into_any_element()
     }
 
-    fn render_list(&self, cx: &App) -> AnyElement {
+    /// Draws a row of the list. The row after the last shown change counts the others.
+    fn render_row(&self, index: usize, cx: &App) -> AnyElement {
+        if let Some(description) = self.descriptions.get(index) {
+            return self.render_change(index, description, cx);
+        }
         let hidden = self.request.changes.len().saturating_sub(SHOWN_CHANGES);
-        let rows = self.descriptions.iter().enumerate();
+        let count = format::count(hidden, "more change");
+        caption(format!("and {count}"), cx).p_3().into_any_element()
+    }
+
+    fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let rows = cx.processor(|this, index, _: &mut Window, cx| this.render_row(index, cx));
         div()
             .id("changes")
             .role(Role::List)
             .aria_label("Changes")
+            .test_support()
             .flex_none()
             .w(px(LIST_WIDTH))
             .h_full()
-            .overflow_y_scroll()
             .border_r_1()
             .border_color(cx.theme().border)
-            .children(rows.map(|(index, change)| self.render_change(index, change, cx)))
-            .when(hidden > 0, |this| {
-                let count = format::count(hidden, "more change");
-                this.child(caption(format!("and {count}"), cx).p_3())
-            })
+            .child(list(self.rows.clone(), rows).size_full())
             .into_any_element()
     }
 

@@ -14,8 +14,8 @@ mod send;
 use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, ParentElement as _, SharedString,
-    Subscription, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, ListAlignment, ListState,
+    ParentElement as _, SharedString, Subscription, Window,
     component::{
         WindowExt as _,
         dialog::{DialogEntrance, DialogId},
@@ -48,6 +48,8 @@ const WIDTH: f32 = 880.;
 const SHOWN_CHANGES: usize = 300;
 /// The number of characters of a command on the sheet.
 const SHOWN_CHARACTERS: usize = 20_000;
+/// The height above and below the visible part where the list draws changes in advance.
+const LIST_OVERDRAW: f32 = 460.;
 
 /// The kind of the changes, and the place that they concern.
 pub trait Subject: Clone + Send + Sync + 'static {
@@ -282,6 +284,9 @@ struct Review<S: Subject> {
     report: Report,
     dialog: Option<DialogId>,
     descriptions: Vec<Description>,
+    /// The scroll position and the heights of the list. The list draws only the visible
+    /// changes, because a change can have many parts.
+    rows: ListState,
     plan: ChangePlan,
     editor: Entity<EditorState>,
     /// Explains that the text of the commands is not complete.
@@ -372,6 +377,11 @@ fn show<S: Subject>(
         report,
         dialog: None,
         descriptions: describe(&request),
+        rows: ListState::new(
+            row_count(request.changes.len()),
+            ListAlignment::Top,
+            px(LIST_OVERDRAW),
+        ),
         plan,
         editor,
         note,
@@ -414,6 +424,12 @@ fn place_name(place: &Place) -> String {
         PlaceKind::KeySpace => format!("database {}", place.name()),
         _ => place.name().to_owned(),
     }
+}
+
+/// Returns the number of rows for a number of changes. One row counts the changes that the
+/// list does not show.
+fn row_count(changes: usize) -> usize {
+    changes.min(SHOWN_CHANGES + 1)
 }
 
 fn describe<S: Subject>(request: &Request<S>) -> Vec<Description> {
@@ -469,6 +485,7 @@ impl<S: Subject> Review<S> {
         }
         let control = Control::default();
         self.state = State::Running(control.clone());
+        self.rows.remeasure();
         (self.report)(ReviewEvent::Working(Some(self.describe_work())), window, cx);
         let (request, is_atomic) = (self.request.clone(), self.plan.is_atomic);
         let running = cx.background_spawn(async move { send(&request, is_atomic, &control) });
@@ -542,6 +559,9 @@ impl<S: Subject> Review<S> {
         });
         if applied > 0 {
             self.show_remaining(window, cx);
+        } else {
+            // The present content after a conflict changes the heights.
+            self.rows.remeasure();
         }
         if end != End::Refused {
             // The Return key must not send the changes again.
@@ -553,6 +573,7 @@ impl<S: Subject> Review<S> {
     /// Shows only the changes that the server does not have.
     fn show_remaining(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.descriptions = describe(&self.request);
+        self.rows.reset(row_count(self.request.changes.len()));
         let store = &self.request.store;
         // The server accepted the plan with all changes, so the plan for a part is valid.
         self.plan = self
