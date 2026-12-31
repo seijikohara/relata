@@ -539,3 +539,26 @@ fn the_results_hide_a_password(cx: &mut TestAppContext) {
         assert!(!texts.concat().contains("s3cret"), "{texts:?}");
     }
 }
+
+#[gpui_kit::test]
+fn a_file_has_more_fields_than_the_table(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_catalog();
+    let fields: Vec<String> = (0..250).map(|number| format!("f{number}: 1")).collect();
+    let insert = format!("db.wide.insertOne({{ {} }})", fields.join(", "));
+    desk.open_console(CATALOG, insert.leak());
+    desk.press("cmd-enter");
+    let console = desk.open_console(CATALOG, "db.wide.find({})");
+    desk.press("cmd-enter");
+    let note = |desk: &mut Desk<'_>| desk.cx.update(|cx| console.read(cx).note());
+    // The tree has all fields.
+    assert_eq!(note(&mut desk), None);
+    desk.act(|window, cx| console.update(cx, |tab, cx| tab.show_view(View::Table, window, cx)));
+    assert_eq!(desk.console_table_rows(&console)[0].len(), 200);
+    let expected = "The table shows the first 200 of 251 fields. An export has all fields.";
+    assert_eq!(note(&mut desk).as_deref(), Some(expected));
+    let csv = desk.console_export_result("wide.csv");
+    let header = csv.lines().next().unwrap();
+    assert_eq!(header.split(',').count(), 251);
+    assert!(header.ends_with("f249"), "{header}");
+}

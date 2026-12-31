@@ -1,6 +1,10 @@
 //! What a database answered to the commands of a console.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
 use yorozu_core::{Column, Data, Kind, Reply, Row, Value};
@@ -17,8 +21,8 @@ use crate::{
     },
 };
 
-/// The largest number of columns for documents with different fields. More columns make
-/// the table slow, and nobody can read them.
+/// The largest number of columns on the screen for documents with different fields. More
+/// columns make the table slow, and nobody can read them. An export has all fields.
 const MAX_COLUMNS: usize = 200;
 /// The name of the column for documents without fields.
 const VALUE_COLUMN: &str = "value";
@@ -72,6 +76,8 @@ pub(super) struct Answer {
     pub elapsed: Duration,
     /// The limit, if the database has more documents or rows.
     pub limit: Option<usize>,
+    /// The number of the fields, if the table on the screen has only a part of them.
+    pub fields: Option<usize>,
     /// The views that fit the values. The first one is the best.
     pub views: Vec<View>,
     pub view: View,
@@ -226,10 +232,16 @@ impl Content {
         self.tree().map(|(_, value)| value)
     }
 
-    /// Returns the columns and the rows of the table.
-    pub fn table(&self) -> Option<(Vec<Column>, Vec<Row>)> {
+    /// Returns the columns and the rows of the table. `max_fields` limits the columns for
+    /// the fields of documents.
+    pub fn table(&self, max_fields: usize) -> Option<(Vec<Column>, Vec<Row>)> {
         match self {
-            Self::Documents(_) => Some(table_of_documents(self.documents()?)),
+            Self::Documents(_) => {
+                let documents = self.documents()?;
+                let mut names = field_names(documents);
+                names.truncate(max_fields);
+                Some(table_of_documents(documents, &names))
+            }
             Self::Rows { columns, rows } => {
                 let of_column = |index: usize| rows.iter().map(move |row| row.get(index));
                 let columns = columns
@@ -267,13 +279,12 @@ impl Content {
     }
 }
 
-/// Creates a table with a column for each field on the first level.
-fn table_of_documents(documents: &[Data]) -> (Vec<Column>, Vec<Row>) {
-    let mut names: Vec<&str> = Vec::new();
-    let mut positions: HashMap<&str, usize> = HashMap::new();
+/// Returns the names of the fields on the first level, in the order of the documents.
+fn field_names(documents: &[Data]) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut known = HashSet::new();
     let mut add = |name| {
-        if names.len() < MAX_COLUMNS && !positions.contains_key(name) {
-            positions.insert(name, names.len());
+        if known.insert(name) {
             names.push(name);
         }
     };
@@ -283,6 +294,16 @@ fn table_of_documents(documents: &[Data]) -> (Vec<Column>, Vec<Row>) {
             None => add(VALUE_COLUMN),
         }
     }
+    names
+}
+
+/// Creates a table with a column for each name.
+fn table_of_documents(documents: &[Data], names: &[&str]) -> (Vec<Column>, Vec<Row>) {
+    let positions: HashMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(position, name)| (*name, position))
+        .collect();
     let mut cells: Vec<Vec<Option<&Data>>> = Vec::with_capacity(documents.len());
     for document in documents {
         let mut row = vec![None; names.len()];
@@ -338,7 +359,8 @@ fn column<'a>(name: &str, values: impl Iterator<Item = Option<&'a Data>>) -> Col
 }
 
 impl Answer {
-    /// Creates the elements for a result. `source` is the database of the command.
+    /// Creates the elements for a result. `command` is the text without its passwords, and
+    /// `source` is the database of the command.
     pub fn new(
         command: &str,
         content: Content,
@@ -363,6 +385,7 @@ impl Answer {
             command: excerpt(command).into(),
             elapsed,
             limit,
+            fields: None,
             view: views[0],
             views,
             tree: None,
@@ -389,9 +412,13 @@ impl Answer {
                     .map(|(name, value)| cx.new(|cx| DataTree::new(name, value, cx)));
             }
             View::Table if self.grid.is_none() => {
+                let fields = self.content.documents().map(field_names);
+                self.fields = fields
+                    .map(|fields| fields.len())
+                    .filter(|count| *count > MAX_COLUMNS);
                 self.grid = self
                     .content
-                    .table()
+                    .table(MAX_COLUMNS)
                     .map(|table| create_grid("Result", table, window, cx));
             }
             View::Elements if self.elements.is_none() => {
@@ -404,25 +431,34 @@ impl Answer {
         }
     }
 
-    /// Returns the columns and the rows of the visible table.
+    /// Returns the columns and the rows of the visible table for a file, with all fields.
     pub fn table(&self, cx: &App) -> Option<(Vec<Column>, Vec<Row>)> {
         match self.view {
             View::Graph | View::Elements => Some(elements(self.graph.as_ref()?.read(cx).graph())),
-            View::Table => self.content.table(),
+            View::Table => self.content.table(usize::MAX),
             View::Tree | View::Text => None,
         }
     }
 
-    /// Explains that the result is not complete.
+    /// Explains that the result, or the table on the screen, is not complete.
     pub fn note(&self) -> Option<String> {
-        let limit = format::digits(self.limit?);
         let noun = match self.content {
             Content::Documents(_) => "documents",
             _ => "rows",
         };
-        Some(format!(
-            "Yorozu shows the first {limit} {noun}. Raise the limit to read more."
-        ))
+        let result = self.limit.map(|limit| {
+            let limit = format::digits(limit);
+            format!("Yorozu shows the first {limit} {noun}. Raise the limit to read more.")
+        });
+        let fields = self.fields.filter(|_| self.view == View::Table);
+        let table = fields.map(|count| {
+            let (shown, count) = (format::digits(MAX_COLUMNS), format::digits(count));
+            format!(
+                "The table shows the first {shown} of {count} fields. An export has all fields."
+            )
+        });
+        let notes: Vec<String> = result.into_iter().chain(table).collect();
+        (!notes.is_empty()).then(|| notes.join(" "))
     }
 }
 
@@ -496,7 +532,7 @@ mod tests {
     #[test]
     fn documents_with_different_fields_share_a_table() {
         let documents = documents("[{a: 1, b: \"x\"}, {c: [1], a: 2.5}, 7]");
-        let (columns, rows) = table_of_documents(&documents);
+        let (columns, rows) = table_of_documents(&documents, &field_names(&documents));
         let columns: Vec<_> = columns
             .iter()
             .map(|column| (column.name.as_str(), column.kind))
@@ -514,10 +550,14 @@ mod tests {
     }
 
     #[test]
-    fn a_table_has_a_limited_number_of_columns() {
+    fn only_the_table_on_the_screen_has_a_limited_number_of_columns() {
         let fields = (0..MAX_COLUMNS + 5).map(|index| (format!("f{index}"), Data::Null));
-        let (columns, rows) = table_of_documents(&[Data::Object(fields.collect())]);
-        assert_eq!((columns.len(), rows[0].len()), (MAX_COLUMNS, MAX_COLUMNS));
+        let documents = Data::Array(vec![Data::Object(fields.collect())]);
+        let content = Content::Documents(Arc::new(documents));
+        for (limit, expected) in [(MAX_COLUMNS, MAX_COLUMNS), (usize::MAX, MAX_COLUMNS + 5)] {
+            let (columns, rows) = content.table(limit).unwrap();
+            assert_eq!((columns.len(), rows[0].len()), (expected, expected));
+        }
     }
 
     #[test]
