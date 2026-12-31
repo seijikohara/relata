@@ -51,6 +51,7 @@ tiberius = { version = "0.13", default-features = false, features = ["rustls", "
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tokio-util = { version = "0.7", features = ["compat"] }
+unicode-width = "0.2"
 
 # The certificates of Mozilla have the license CDLA-Permissive-2.0. Yorozu reads
 # the certificates of macOS instead, so the replacement contains none.

@@ -83,6 +83,9 @@ pub struct TableTab {
     /// The number of the last request. An older answer has no use.
     request: u64,
     count: Count,
+    /// The number of the last count. The pages that the user reads during a count do
+    /// not change the result.
+    count_request: u64,
     /// The changes that the database does not have yet. The tables of the trail
     /// keep their changes.
     changes: HashMap<TableName, ChangeSet>,
@@ -138,6 +141,7 @@ impl TableTab {
             reading: Reading::Done,
             request: 0,
             count: Count::Unknown,
+            count_request: 0,
             changes: HashMap::new(),
             writing: None,
             edit_problem: None,
@@ -219,6 +223,7 @@ impl TableTab {
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_reading();
         self.count = Count::Unknown;
+        self.count_request += 1;
         self.request += 1;
         let request = self.request;
         let control = Control::default();
@@ -519,7 +524,8 @@ impl TableTab {
         let control = Control::default();
         self.count = Count::Counting(control.clone());
         let (connection, filter) = (self.connection.clone(), self.station().filter.clone());
-        let request = self.request;
+        self.count_request += 1;
+        let request = self.count_request;
         let counting = cx.background_spawn(async move {
             let session = connection.main();
             session.count_rows(&structure, &filter, &control)
@@ -527,7 +533,7 @@ impl TableTab {
         cx.spawn(async move |this, cx| {
             let result = counting.await;
             let _ = this.update(cx, |this, cx| {
-                if this.request != request {
+                if this.count_request != request {
                     return;
                 }
                 this.count = match result {
