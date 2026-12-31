@@ -82,10 +82,15 @@ pub fn empty(
                 .child(Icon::new(icon)),
         )
         .title(empty_title(title));
-    Empty::new().size_full().header(match explanation {
-        Some(text) => header.description(empty_description(text)),
-        None => header,
-    })
+    // The content must not cover the neighbors of a small area.
+    Empty::new()
+        .size_full()
+        .p_4()
+        .overflow_hidden()
+        .header(match explanation {
+            Some(text) => header.description(empty_description(text)),
+            None => header,
+        })
 }
 
 /// Returns the title of an area without content. The component `EmptyTitle` has no role for
@@ -183,7 +188,8 @@ pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) 
         .bg(color.opacity(0.08))
         .text_size(BODY)
         .child(Icon::new(icon).small().text_color(color))
-        .child(content)
+        // A long text must not push the buttons out of the window.
+        .child(div().flex_1().min_w_0().child(content))
 }
 
 /// Shows the state of a page, with small buttons. `state` fills the line, and `end` stays at
