@@ -1,9 +1,10 @@
 //! Small elements that several parts of the window share.
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Rems, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::{Alert, AlertVariant},
@@ -13,6 +14,7 @@ use gpui_kit::{
             EmptyTitle,
         },
         h_flex,
+        input::{Editor, EditorState},
         notification::{Notification, NotificationType},
         scroll::ScrollableElement as _,
         spinner::Spinner,
@@ -47,6 +49,14 @@ pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .font_family(cx.theme().mono_font_family.clone())
         .child(text.into())
+}
+
+/// Shows an editor for code.
+///
+/// The usual text size of the library is a number of pixels, so it does not follow the
+/// settings.
+pub fn code_editor(state: &Entity<EditorState>) -> Editor {
+    Editor::new(state).h_full().text_size(BODY)
 }
 
 /// Shows secondary information.

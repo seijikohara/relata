@@ -7,9 +7,7 @@ use gpui_kit::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
         alert::AlertVariant,
         button::{Button, ButtonVariants as _},
-        h_flex,
-        input::Editor,
-        v_flex,
+        h_flex, v_flex,
     },
     div, list,
     prelude::FluentBuilder as _,
@@ -27,7 +25,7 @@ use crate::{
     theme::{BODY, CAPTION, pending_color},
     ui::{
         dialogs::{protection, review_height},
-        elements::{alert, banner, caption, copy, icon_button, tag},
+        elements::{alert, banner, caption, code_editor, copy, icon_button, tag},
     },
 };
 
@@ -314,9 +312,8 @@ impl<S: Subject> Review<S> {
                     .child(NO_COMMANDS)
                     .into_any_element()
             } else {
-                let editor = Editor::new(&self.editor)
+                let editor = code_editor(&self.editor)
                     .readonly(true)
-                    .h_full()
                     .appearance(false)
                     .aria_label("Commands");
                 div().flex_1().min_h_0().child(editor).into_any_element()

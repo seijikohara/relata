@@ -11,7 +11,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         highlighter::{Diagnostic, DiagnosticSeverity},
-        input::{Editor, EditorState, InputEvent, RopeExt as _},
+        input::{EditorState, InputEvent, RopeExt as _},
         v_flex,
     },
     div,
@@ -22,7 +22,7 @@ use crate::{
     actions::{AcceptCell, CancelCell, LINES_CONTEXT},
     assets::IconName,
     theme::CAPTION,
-    ui::elements::{NARROW_BAR_PADDING, command_bar},
+    ui::elements::{NARROW_BAR_PADDING, code_editor, command_bar},
 };
 
 /// The syntax of the values comes from JavaScript.
@@ -228,8 +228,7 @@ impl Render for DataEditor {
             .on_action(cx.listener(|_, _: &CancelCell, _, cx| cx.emit(DataEditorEvent::Cancel)))
             .child(
                 div().flex_1().min_h_0().child(
-                    Editor::new(&self.editor)
-                        .h_full()
+                    code_editor(&self.editor)
                         .appearance(false)
                         .aria_label("Value"),
                 ),

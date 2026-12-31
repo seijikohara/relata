@@ -8,7 +8,6 @@ use gpui_kit::{
         alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         h_flex,
-        input::Editor,
         menu::{DropdownMenu as _, PopupMenuItem},
         select::Select,
         tab::{Tab, TabBar},
@@ -30,7 +29,7 @@ use crate::{
     assets::IconName,
     format,
     theme::{BODY, CAPTION, connection_color},
-    ui::elements::{alert, bar_end, caption, empty, reading, tag, top_bar},
+    ui::elements::{alert, bar_end, caption, code_editor, empty, reading, tag, top_bar},
 };
 
 const EDITOR_HEIGHT: f32 = 96.;
@@ -45,7 +44,7 @@ impl CompareTab {
         let source = if is_sql {
             div()
                 .h(px(EDITOR_HEIGHT))
-                .child(Editor::new(&input.editor).h_full().aria_label("Statement"))
+                .child(code_editor(&input.editor).aria_label("Statement"))
                 .into_any_element()
         } else {
             Select::new(&input.tables)

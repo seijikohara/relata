@@ -8,7 +8,7 @@ use gpui_kit::{
         alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         h_flex,
-        input::{Editor, EditorState},
+        input::EditorState,
         scroll::Scrollbar,
         tab::{Tab, TabBar},
         v_flex,
@@ -25,7 +25,8 @@ use crate::{
     theme::{BODY, CAPTION},
     ui::{
         elements::{
-            NARROW_BAR_PADDING, alert, bar_end, caption, command_bar, copy, icon_button, top_bar,
+            NARROW_BAR_PADDING, alert, bar_end, caption, code_editor, command_bar, copy,
+            icon_button, top_bar,
         },
         keys::{bytes, hex, size},
     },
@@ -167,12 +168,10 @@ impl Viewer {
             .on_action(cx.listener(|_, _: &AcceptCell, _, cx| cx.emit(ViewerEvent::Accept)))
             .on_action(cx.listener(|this, _: &CancelCell, window, cx| this.cancel(window, cx)))
             .child(
-                div().flex_1().min_h_0().child(
-                    Editor::new(editor)
-                        .h_full()
-                        .appearance(false)
-                        .aria_label("Value"),
-                ),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(code_editor(editor).appearance(false).aria_label("Value")),
             )
             .child(
                 command_bar(
@@ -222,9 +221,8 @@ impl Render for Viewer {
             ) => Self::render_text_editor(editor, problem.as_ref(), cx),
             (Some(Editing::Json { editor, .. }), _) => editor.clone().into_any_element(),
             (None, View::Tree(tree)) => tree.clone().into_any_element(),
-            (None, View::Text(editor)) => Editor::new(editor)
+            (None, View::Text(editor)) => code_editor(editor)
                 .readonly(true)
-                .h_full()
                 .appearance(false)
                 .aria_label("Value")
                 .into_any_element(),

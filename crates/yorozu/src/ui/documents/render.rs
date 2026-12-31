@@ -404,10 +404,10 @@ impl DocumentsTab {
 }
 
 impl Render for DocumentsTab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shows_grid = self.view == View::Documents && self.has_table(cx);
         let content = match self.view {
-            View::Structure => self.render_structure(cx),
+            View::Structure => self.render_structure(window, cx),
             View::Documents => self.render_documents(cx),
         };
         v_flex()
