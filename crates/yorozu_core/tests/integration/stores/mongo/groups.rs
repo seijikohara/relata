@@ -106,6 +106,8 @@ fn of_mongo_select_a_new_primary_server() {
 
     // Two of three servers are necessary for a change.
     servers[1].stop();
+    // The last server needs a moment to give up its role.
+    wait_until(|| !is(&servers[2], "isWritablePrimary"));
     let mut profile = all(&servers[2], "w=majority");
     profile.connect_timeout = SHORT;
     let error = try_open(profile).unwrap_err();
