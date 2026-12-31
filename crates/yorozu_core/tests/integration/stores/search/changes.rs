@@ -1,0 +1,250 @@
+//! Changes documents.
+
+use yorozu_core::{
+    ChangeReport, Control, Data, DataStore, Document, DocumentChange, Error, Place, PlaceKind,
+};
+
+use super::{TestServer, all, find, index, read};
+
+fn parse(text: &str) -> Data {
+    Data::parse(text).unwrap()
+}
+
+fn apply(
+    store: &DataStore,
+    place: &Place,
+    changes: &[DocumentChange],
+) -> Result<ChangeReport<DocumentChange>, Error> {
+    let documents = store.documents().unwrap();
+    documents.apply(place, changes, store.permit().unwrap(), &Control::default())
+}
+
+fn insert(store: &DataStore, text: &str) -> DocumentChange {
+    let documents = store.documents().unwrap();
+    DocumentChange::Insert(documents.settle(parse(text), true).unwrap())
+}
+
+/// Returns a change of the field `n` of a document.
+fn set(before: &Document, n: i64) -> DocumentChange {
+    let mut after = before.value.clone();
+    if let Data::Object(fields) = &mut after {
+        let (_, value) = fields.iter_mut().find(|(name, _)| name == "n").unwrap();
+        *value = Data::integer(n);
+    }
+    DocumentChange::Replace {
+        before: before.clone(),
+        after,
+    }
+}
+
+/// Returns the content of all documents in the order of their texts.
+fn contents(store: &DataStore, place: &Place) -> Vec<String> {
+    let documents = read(store, place, &all()).into_iter();
+    let mut texts: Vec<String> = documents.map(|document| document.value.to_text()).collect();
+    texts.sort_unstable();
+    texts
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn each_change_has_a_reversal() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let place = index("changed");
+    // An automatic refresh would hide a missing one.
+    let settings = r#"{"settings": {"refresh_interval": "-1"}}"#;
+    server.send("PUT", "/changed", settings);
+    server.fill(
+        "changed",
+        [
+            ("1", r#"{"n": 1, "price": 12345678901234567890.10}"#),
+            ("2", r#"{"n": 2}"#),
+        ]
+        .map(|(id, text)| (id.to_owned(), text.to_owned())),
+    );
+    let start = contents(&store, &place);
+    let one = find(&store, &place, "1").unwrap();
+    let two = find(&store, &place, "2").unwrap();
+    let changes = [
+        insert(&store, "{n: 3}"),
+        insert(&store, r#"{_id: "受注/№ 7?#%", _routing: "a b", n: 7}"#),
+        set(&one, 10),
+        DocumentChange::Delete(two),
+    ];
+    let report = apply(&store, &place, &changes).unwrap();
+    assert_eq!((report.applied, &report.failure), (4, &None));
+    let changed = contents(&store, &place);
+    assert_eq!(changed.len(), 3);
+    assert!(changed.contains(&r#"{"_id": "1", "n": 10, "price": 12345678901234567890.10}"#.into()));
+    let japanese = r#"{"_id": "受注/№ 7?#%", "_routing": "a b", "n": 7}"#;
+    assert!(changed.contains(&japanese.to_owned()), "{changed:?}");
+
+    let undone = apply(&store, &place, &report.undo).unwrap();
+    assert_eq!((undone.applied, &undone.failure), (4, &None));
+    assert_eq!(contents(&store, &place), start);
+    let repeated = apply(&store, &place, &undone.undo).unwrap();
+    assert_eq!((repeated.applied, &repeated.failure), (4, &None));
+    assert_eq!(contents(&store, &place), changed);
+
+    let same = DocumentChange::Replace {
+        after: one.value.clone(),
+        before: one,
+    };
+    let report = apply(&store, &place, &[same]).unwrap();
+    assert_eq!((report.applied, report.undo.len()), (1, 0));
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_change_of_another_user_is_a_conflict() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let place = index("contested");
+    server.send("PUT", "/contested", "{}");
+    server.fill(
+        "contested",
+        (1..=3).map(|n| (n.to_string(), format!("{{\"n\": {n}}}"))),
+    );
+    let [one, two, three] = ["1", "2", "3"].map(|id| find(&store, &place, id).unwrap());
+    server.send("PUT", "/contested/_doc/2?refresh=true", r#"{"n": 20}"#);
+    server.send("DELETE", "/contested/_doc/3?refresh=true", "");
+    for change in [
+        set(&two, 5),
+        DocumentChange::Delete(two.clone()),
+        set(&three, 5),
+        DocumentChange::Delete(three),
+    ] {
+        let error = apply(&store, &place, &[change]).unwrap_err();
+        assert!(matches!(error, Error::Conflict(_)), "{error:?}");
+    }
+    let report = apply(
+        &store,
+        &place,
+        &[set(&one, 5), set(&two, 5), insert(&store, "{n: 9}")],
+    );
+    let report = report.unwrap();
+    assert_eq!(report.applied, 1);
+    assert_eq!(
+        report.failure,
+        Some(Error::Conflict("the document \"2\"".to_owned()))
+    );
+    let expected = [r#"{"_id": "1", "n": 5}"#, r#"{"_id": "2", "n": 20}"#];
+    assert_eq!(contents(&store, &place), expected);
+    apply(&store, &place, &report.undo).unwrap();
+    assert_eq!(contents(&store, &place)[0], r#"{"_id": "1", "n": 1}"#);
+
+    let error = apply(&store, &place, &[insert(&store, r#"{_id: "1"}"#)]).unwrap_err();
+    assert!(error.to_string().contains("already contains"), "{error}");
+    let error = apply(&store, &place, &[insert(&store, r#"{n: {a: 1}}"#)]).unwrap_err();
+    assert!(matches!(error, Error::Server(_)), "{error:?}");
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_document_of_an_alias_and_of_a_data_stream_can_change() {
+    let server = TestServer::shared();
+    let store = server.open();
+    for name in ["part-1", "part-2"] {
+        server.send("PUT", &format!("/{name}"), "{}");
+        server.fill(name, [("x".to_owned(), r#"{"n": 1}"#.to_owned())]);
+    }
+    server.send(
+        "POST",
+        "/_aliases",
+        r#"{"actions": [{"add": {"index": "part-1", "alias": "parts"}},
+            {"add": {"index": "part-2", "alias": "parts", "is_write_index": true}}]}"#,
+    );
+    let template = r#"{"index_patterns": ["measures*"], "data_stream": {}}"#;
+    server.send("PUT", "/_index_template/measures", template);
+    server.send("PUT", "/_data_stream/measures", "");
+    let content = r#"{"@timestamp": "2026-12-31T00:00:00Z", "n": 1}"#;
+    server.send("PUT", "/measures/_create/x?refresh=true", content);
+
+    for (place, new) in [
+        (Place::new(PlaceKind::Alias, ["parts"]), "{n: 5}"),
+        (
+            Place::new(PlaceKind::DataStream, ["measures"]),
+            r#"{"@timestamp": "2026-12-31T01:00:00Z", n: 5}"#,
+        ),
+    ] {
+        let start = contents(&store, &place);
+        let documents = read(&store, &place, &all());
+        let first = &documents[0];
+        let changes = [set(first, 7), insert(&store, new)];
+        let report = apply(&store, &place, &changes).unwrap();
+        assert_eq!((report.applied, &report.failure), (2, &None), "{place:?}");
+        let changed = contents(&store, &place);
+        assert_eq!(changed.len(), start.len() + 1);
+        assert_eq!(
+            changed
+                .iter()
+                .filter(|text| text.contains("\"n\": 7"))
+                .count(),
+            1
+        );
+        let undone = apply(&store, &place, &report.undo).unwrap();
+        assert_eq!((undone.applied, &undone.failure), (2, &None), "{place:?}");
+        assert_eq!(contents(&store, &place), start);
+
+        let document = read(&store, &place, &all()).remove(0);
+        let report = apply(&store, &place, &[DocumentChange::Delete(document)]).unwrap();
+        assert_eq!(contents(&store, &place).len(), start.len() - 1);
+        let undone = apply(&store, &place, &report.undo).unwrap();
+        assert_eq!((undone.applied, &undone.failure), (1, &None), "{place:?}");
+        assert_eq!(contents(&store, &place), start);
+    }
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn an_index_without_its_content_protects_the_documents() {
+    let server = TestServer::shared();
+    let store = server.open();
+    for (name, source) in [
+        ("sourceless", r#"{"enabled": false}"#),
+        ("partial", r#"{"excludes": ["secret"]}"#),
+    ] {
+        let place = index(name);
+        let mapping = format!("{{\"mappings\": {{\"_source\": {source}}}}}");
+        server.send("PUT", &format!("/{name}"), &mapping);
+        let content = r#"{"n": 1, "secret": 2}"#.to_owned();
+        server.fill(name, [("1".to_owned(), content)]);
+        let document = find(&store, &place, "1").unwrap();
+        assert!(document.value.get("secret").is_none());
+        let after = parse(r#"{"_id": "1", "n": 2}"#);
+        let change = DocumentChange::Replace {
+            before: document.clone(),
+            after,
+        };
+        let error = apply(&store, &place, &[change]).unwrap_err();
+        assert!(matches!(error, Error::NotPossible(_)), "{error:?}");
+        let report = apply(&store, &place, &[DocumentChange::Delete(document)]).unwrap();
+        assert_eq!((report.applied, report.undo.len()), (1, 0));
+    }
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_missing_index_stays_missing() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let error = apply(&store, &index("absent"), &[insert(&store, "{n: 1}")]).unwrap_err();
+    let Error::Server(problem) = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(problem.code, "index_not_found_exception");
+    assert_eq!(server.try_send("GET", "/absent", "").0, 404);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_protected_connection_gives_no_permit() {
+    let server = TestServer::shared();
+    let mut profile = server.profile(|_| {});
+    profile.is_protected = true;
+    let store = super::try_open(profile, "").unwrap();
+    server.send("PUT", "/protected", "{}");
+    server.fill("protected", [("1".to_owned(), r#"{"n": 1}"#.to_owned())]);
+    assert_eq!(read(&store, &index("protected"), &all()).len(), 1);
+    assert_eq!(store.permit().unwrap_err(), Error::Protected);
+}
