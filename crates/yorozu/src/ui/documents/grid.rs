@@ -26,16 +26,19 @@ use crate::ui::grid::RowMark;
 
 const ROW_HEIGHT: f32 = 28.;
 const HEADER_HEIGHT: f32 = 32.;
-/// The average width of a character in the size of the body.
-const CHARACTER_WIDTH: f32 = 7.2;
+/// The average width of a digit in the size of the body. Digits are wider than most letters.
+const CHARACTER_WIDTH: f32 = 8.;
 pub(super) const CELL_PADDING: f32 = 10.;
-/// The space for the padding and the sort control of a header.
-const HEADER_EXTRA: f32 = 46.;
+/// The space for the padding, the gap, and the sort control of a header.
+const HEADER_EXTRA: f32 = 52.;
 /// The size of the type in a header, as a part of the size of the name.
 const TYPE_SCALE: f32 = 0.85;
 /// The text size for which the widths are correct.
 const DEFAULT_TEXT_SIZE: f32 = 16.;
 const COLUMN_WIDTHS: (f32, f32) = (80., 320.);
+/// The largest width of an identifier. Only the end of an elementId of Neo4j is different, so
+/// the column has to show all of its characters.
+const IDENTIFIER_WIDTH: f32 = 340.;
 /// The number of rows that decide the width and the type of a column.
 const MEASURED_ROWS: usize = 100;
 
@@ -180,12 +183,16 @@ fn header(column: &Column, rows: &[Row], scale: f32) -> Header {
         + width(type_name.chars().count()) * TYPE_SCALE
         + HEADER_EXTRA;
     let content = width(longest) + 2. * CELL_PADDING;
+    let largest = match column {
+        Column::Id | Column::From | Column::To => IDENTIFIER_WIDTH,
+        Column::Labels | Column::Field(_) => COLUMN_WIDTHS.1,
+    };
     Header {
         column: column.clone(),
         type_name: type_name.into(),
         is_number: numbers > others,
         sort: None,
-        width: px(title.max(content).clamp(COLUMN_WIDTHS.0, COLUMN_WIDTHS.1) * scale),
+        width: px(title.max(content).clamp(COLUMN_WIDTHS.0, largest) * scale),
     }
 }
 
