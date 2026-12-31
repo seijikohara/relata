@@ -80,37 +80,43 @@ pub fn run() {
         yorozu_macos::copy_missing_texts(EARLIER_IDENTIFIER, &[settings::KEY, WindowFrame::KEY]);
         Settings::load(cx);
         actions::init(cx);
-        let store = Store::of_app(FOLDER);
-        let earlier = Store::of_app(EARLIER_FOLDER);
-        let result = store.take_over(&earlier);
-        let secrets = Arc::new(WithEarlier {
-            current: Keychain {
+        let mut store = Store::of_app(FOLDER);
+        let taking_over = store.take_over(&Store::of_app(EARLIER_FOLDER));
+        let secrets = Arc::new(WithEarlier::new(
+            Keychain {
                 service: KEYCHAIN_SERVICE,
             },
-            earlier: Keychain {
+            Keychain {
                 service: EARLIER_IDENTIFIER,
             },
-        });
+        ));
         let window = gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-            if let Err(error) = result {
-                notices::show_error(
-                    "Yorozu cannot copy the connections of Relata",
-                    format!("{error}. Quit Yorozu, and copy the files of the folder {EARLIER_FOLDER} to the folder {FOLDER}. Both folders are in ~/Library/Application Support."),
-                    window,
-                    cx,
-                );
-            }
             cx.new(|cx| Shell::new(store, secrets, window, cx))
         });
         cx.spawn(async move |cx| {
             let (window, shell) = window.await?;
             cx.update(|cx| question.follow(window, &shell, cx));
             show(window, &shell, cx)?;
+            if let Err(error) = taking_over {
+                window.update(cx, |_, window, cx| {
+                    let title = format!("Yorozu cannot copy the connections of {EARLIER_FOLDER}");
+                    notices::show_error(title, explain_copy(&error), window, cx);
+                })?;
+            }
             open_files(files, window, &shell, cx).await
         })
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+}
+
+/// Explains what the user can do if the app could not copy the earlier data.
+fn explain_copy(error: &std::io::Error) -> String {
+    format!(
+        "{error}. Yorozu saves nothing until the copy succeeds. Solve the problem, and open \
+         Yorozu again. To start without the earlier data, rename the folder {EARLIER_FOLDER} in \
+         ~/Library/Application Support."
+    )
 }
 
 /// Shows the window at its previous position, and saves all later positions.

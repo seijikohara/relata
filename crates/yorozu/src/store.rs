@@ -15,6 +15,8 @@ use tempfile::NamedTempFile;
 pub struct Store {
     /// `None` means that the app forgets everything at its end.
     folder: Option<PathBuf>,
+    /// Whether the store rejects all files. See [`Self::take_over`].
+    is_locked: bool,
 }
 
 /// The content of a file.
@@ -34,6 +36,7 @@ impl Store {
         Self {
             folder: std::env::home_dir()
                 .map(|home| home.join("Library/Application Support").join(name)),
+            is_locked: false,
         }
     }
 
@@ -41,21 +44,32 @@ impl Store {
     pub fn in_folder(folder: &Path) -> Self {
         Self {
             folder: Some(folder.to_owned()),
+            is_locked: false,
         }
     }
 
     /// Saves nothing.
     pub fn temporary() -> Self {
-        Self { folder: None }
+        Self {
+            folder: None,
+            is_locked: false,
+        }
     }
 
     /// Copies all files of an earlier app, unless this store already has a folder.
     ///
     /// # Errors
     ///
-    /// Returns an error if a file is not readable, or if the disk is full. This
-    /// store then has no folder.
-    pub fn take_over(&self, earlier: &Self) -> io::Result<()> {
+    /// Returns an error if a file is not readable, or if the disk is full. The store
+    /// then has no folder, and it rejects all files. The next start of the app can
+    /// therefore repeat the copy.
+    pub fn take_over(&mut self, earlier: &Self) -> io::Result<()> {
+        let result = self.copy_from(earlier);
+        self.is_locked = result.is_err();
+        result
+    }
+
+    fn copy_from(&self, earlier: &Self) -> io::Result<()> {
         let (Some(folder), Some(earlier)) = (&self.folder, &earlier.folder) else {
             return Ok(());
         };
@@ -68,7 +82,10 @@ impl Store {
             .tempdir_in(parent)?;
         for entry in std::fs::read_dir(earlier)? {
             let entry = entry?;
-            if entry.file_type()?.is_file() {
+            // The earlier app can run at the same time. Its hidden files are temporary,
+            // and they can disappear during the copy.
+            let is_hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
+            if !is_hidden && entry.file_type()?.is_file() {
                 std::fs::copy(entry.path(), copy.path().join(entry.file_name()))?;
             }
         }
@@ -156,8 +173,14 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the folder is not writable.
+    /// Returns an error if the folder is not writable, or if the store rejects all
+    /// files. See [`Self::take_over`].
     pub fn write<T: Serialize>(&self, name: &str, content: &T) -> io::Result<()> {
+        if self.is_locked {
+            return Err(io::Error::other(
+                "Yorozu could not copy the data of the earlier app, so it saves nothing",
+            ));
+        }
         let Some(folder) = &self.folder else {
             return Ok(());
         };
@@ -219,23 +242,29 @@ mod tests {
     fn a_new_store_takes_over_the_files_of_an_earlier_app() {
         let folder = tempfile::tempdir().unwrap();
         let earlier = Store::in_folder(&folder.path().join("Earlier"));
-        let store = Store::in_folder(&folder.path().join("New"));
+        let mut store = Store::in_folder(&folder.path().join("New"));
         store.take_over(&earlier).unwrap();
         assert!(!folder.path().join("New").exists());
 
         earlier.write("a.json", &[1]).unwrap();
+        std::fs::write(folder.path().join("Earlier/.tmpXYZ"), "[").unwrap();
         store.take_over(&earlier).unwrap();
         assert_eq!(store.read::<Vec<u8>>("a.json").content, [1]);
         assert_eq!(earlier.read::<Vec<u8>>("a.json").content, [1]);
-        let names = std::fs::read_dir(folder.path()).unwrap().count();
-        assert_eq!(names, 2, "no temporary folder stays");
+        let count = |folder: &Path| std::fs::read_dir(folder).unwrap().count();
+        assert_eq!(count(folder.path()), 2, "no temporary folder stays");
+        assert_eq!(
+            count(&folder.path().join("New")),
+            1,
+            "a temporary file came"
+        );
     }
 
     #[test]
     fn a_store_with_a_folder_takes_over_nothing() {
         let folder = tempfile::tempdir().unwrap();
         let earlier = Store::in_folder(&folder.path().join("Earlier"));
-        let store = Store::in_folder(&folder.path().join("New"));
+        let mut store = Store::in_folder(&folder.path().join("New"));
         earlier.write("a.json", &[1]).unwrap();
         store.write("a.json", &[2]).unwrap();
         store.take_over(&earlier).unwrap();
@@ -243,17 +272,27 @@ mod tests {
     }
 
     #[test]
-    fn an_incomplete_copy_leaves_no_folder() {
+    fn the_next_start_repeats_an_incomplete_copy() {
         use std::os::unix::fs::PermissionsExt as _;
 
         let folder = tempfile::tempdir().unwrap();
         let earlier = Store::in_folder(&folder.path().join("Earlier"));
-        let store = Store::in_folder(&folder.path().join("New"));
+        let mut store = Store::in_folder(&folder.path().join("New"));
         earlier.write("a.json", &[1]).unwrap();
         let file = folder.path().join("Earlier/a.json");
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let set_mode = |mode| {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(0o000);
         assert!(store.take_over(&earlier).is_err());
+        // The app writes files while it runs and at its end.
+        assert!(store.write("b.json", &[2]).is_err());
         assert!(!folder.path().join("New").exists());
+
+        set_mode(0o600);
+        store.take_over(&earlier).unwrap();
+        assert_eq!(store.read::<Vec<u8>>("a.json").content, [1]);
+        store.write("b.json", &[2]).unwrap();
     }
 
     #[test]

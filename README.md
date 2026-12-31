@@ -79,10 +79,12 @@ To update the app, repeat these steps. Yorozu does not update itself.
 
 Relata is the earlier name of Yorozu.
 
-1. Install Yorozu:
+1. Quit Relata.
+2. Install Yorozu:
    - **With Homebrew:** Run `brew update`, and then `brew upgrade --cask yorozu`. Homebrew replaces the cask `relata`.
+   - **With Homebrew, nightly build:** Run `brew update`, and then `brew upgrade --cask yorozu@nightly`. Homebrew replaces the cask `relata@nightly`.
    - **Without Homebrew:** Download Yorozu, and move **Relata** to the Trash.
-2. [Approve the app](#approve-the-app).
+3. [Approve the app](#approve-the-app).
 
 Yorozu takes over the data of Relata:
 

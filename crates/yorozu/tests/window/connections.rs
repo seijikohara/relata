@@ -49,6 +49,16 @@ impl Desk<'_> {
 }
 
 #[gpui_kit::test]
+fn the_window_tells_the_user_about_a_damaged_connection(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("connections.json");
+    std::fs::write(file, r#"[{ "id": "1", "name": "Old shop" }]"#).unwrap();
+    let store = Store::in_folder(folder.path());
+    let mut desk = Desk::with_store(store, folder, cx);
+    assert_eq!(desk.act(|window, cx| window.notifications(cx).len()), 1);
+}
+
+#[gpui_kit::test]
 fn other_settings_do_not_discard_the_changes_without_a_question(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.start_work();

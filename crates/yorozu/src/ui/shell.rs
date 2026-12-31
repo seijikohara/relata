@@ -120,7 +120,10 @@ impl Shell {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         if let Some(problem) = problem {
-            notices::show_error("Yorozu cannot read all connections", problem, window, cx);
+            // The window can show a notice only after it has its content.
+            window.defer(cx, move |window, cx| {
+                notices::show_error("Yorozu cannot read all connections", problem, window, cx);
+            });
         }
         let mut shell = Self {
             focus,

@@ -58,31 +58,51 @@ impl Secrets for Keychain {
 /// all passwords at the start of the app would cause many questions at once.
 #[derive(Debug)]
 pub struct WithEarlier<S, E> {
-    pub current: S,
-    pub earlier: E,
+    current: S,
+    earlier: E,
+    /// macOS can ask the user in the middle of a function. Another thread must not
+    /// change the password at that time, because an earlier password could replace
+    /// the new one.
+    order: Mutex<()>,
+}
+
+impl<S, E> WithEarlier<S, E> {
+    pub fn new(current: S, earlier: E) -> Self {
+        Self {
+            current,
+            earlier,
+            order: Mutex::default(),
+        }
+    }
 }
 
 impl<S: Secrets, E: Secrets> Secrets for WithEarlier<S, E> {
     fn read(&self, connection: &str) -> io::Result<Option<String>> {
+        let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(password) = self.current.read(connection)? {
             return Ok(Some(password));
         }
         let earlier = self.earlier.read(connection)?;
-        if let Some(password) = &earlier {
-            self.current.write(connection, password)?;
+        if let Some(password) = &earlier
+            && let Err(error) = self.current.write(connection, password)
+        {
+            // The password is correct, and the next connection can copy it.
+            log::warn!("The Keychain did not accept the copy of an earlier password: {error}");
         }
         Ok(earlier)
     }
 
     fn write(&self, connection: &str, password: &str) -> io::Result<()> {
+        let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
         self.current.write(connection, password)
     }
 
-    /// Removes both passwords. Otherwise, the next connection would find the
-    /// earlier one.
+    /// Removes both passwords, the earlier one first. If the second step fails, an
+    /// earlier password cannot return.
     fn delete(&self, connection: &str) -> io::Result<()> {
-        self.current.delete(connection)?;
-        self.earlier.delete(connection)
+        let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+        self.earlier.delete(connection)?;
+        self.current.delete(connection)
     }
 }
 
@@ -121,12 +141,27 @@ mod tests {
     use super::*;
 
     fn with_earlier(password: &str) -> WithEarlier<Memory, Memory> {
-        let secrets = WithEarlier {
-            current: Memory::default(),
-            earlier: Memory::default(),
-        };
+        let secrets = WithEarlier::new(Memory::default(), Memory::default());
         secrets.earlier.write("shop", password).unwrap();
         secrets
+    }
+
+    /// Contains a password that the user protected against changes.
+    #[derive(Debug)]
+    struct Locked;
+
+    impl Secrets for Locked {
+        fn read(&self, _: &str) -> io::Result<Option<String>> {
+            Ok(None)
+        }
+
+        fn write(&self, _: &str, _: &str) -> io::Result<()> {
+            Err(io::Error::other("locked"))
+        }
+
+        fn delete(&self, _: &str) -> io::Result<()> {
+            Err(io::Error::other("locked"))
+        }
     }
 
     #[test]
@@ -157,5 +192,20 @@ mod tests {
         let secrets = with_earlier("old");
         secrets.delete("shop").unwrap();
         assert_eq!(secrets.read("shop").unwrap(), None);
+    }
+
+    #[test]
+    fn a_failed_copy_does_not_prevent_the_connection() {
+        let secrets = WithEarlier::new(Locked, Memory::default());
+        secrets.earlier.write("shop", "old").unwrap();
+        assert_eq!(secrets.read("shop").unwrap().as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn a_failed_removal_keeps_the_current_password() {
+        let secrets = WithEarlier::new(Memory::default(), Locked);
+        secrets.write("shop", "new").unwrap();
+        assert!(secrets.delete("shop").is_err());
+        assert_eq!(secrets.read("shop").unwrap().as_deref(), Some("new"));
     }
 }
