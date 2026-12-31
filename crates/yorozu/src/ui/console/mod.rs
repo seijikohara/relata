@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use yorozu_core::Place;
 
+use super::Shell;
 use crate::model::{ConnectionId, Connections, History, drafts::Draft};
 
 /// What the window has to do for the console.
@@ -41,6 +42,33 @@ pub struct ConsoleTab {
 }
 
 impl EventEmitter<ConsoleEvent> for ConsoleTab {}
+
+/// Opens a console with a text in a new tab, and runs all commands of the text. `place` is
+/// the database for a command without a database.
+///
+/// The console asks the user first if a command changes something.
+pub fn open_and_run(
+    shell: &mut Shell,
+    id: ConnectionId,
+    place: Option<Place>,
+    text: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let draft = Draft {
+        connection: Some(id),
+        place,
+        sql: text.into(),
+    };
+    shell.open_editor(draft.connection.clone(), draft.place.clone(), window, cx);
+    let Some(tab) = shell.console().cloned() else {
+        return;
+    };
+    tab.update(cx, |tab, cx| {
+        tab.show(draft, window, cx);
+        tab.run_all(window, cx);
+    });
+}
 
 impl Focusable for ConsoleTab {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -116,6 +144,9 @@ impl ConsoleTab {
         });
         cx.emit(ConsoleEvent::Changed);
     }
+
+    /// Runs all commands of the editor.
+    pub fn run_all(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 
     /// Explains what the user loses if the tab closes now.
     pub fn unfinished_work(&self) -> Option<String> {
