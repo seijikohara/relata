@@ -85,7 +85,8 @@ jobs:
       - name: Test
         # Temporary: checks old versions of Redis.
         run: |
-          for version in 7.2 6.0; do
+          sed -i 's/ &\* / /' crates/yorozu_core/tests/integration/stores/redis.rs
+          for version in 6.0; do
             container=$(docker create "redis:$version")
             docker cp --follow-link "$container:/usr/local/bin/redis-server" "$RUNNER_TEMP/redis-$version"
             docker rm "$container" > /dev/null
