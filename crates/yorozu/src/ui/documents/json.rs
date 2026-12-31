@@ -2,6 +2,8 @@
 
 use yorozu_core::{Data, Fields, StoreKind, Typed};
 
+use crate::format;
+
 /// Writes a value in one line.
 ///
 /// The special types of MongoDB have the names of its Extended JSON, such as
@@ -60,11 +62,9 @@ fn write_value(text: &mut String, value: &Data, kind: StoreKind) {
     }
 }
 
-/// Writes a number. JSON has no form for `NaN` and for the infinite numbers.
 fn write_number(text: &mut String, number: &str, kind: StoreKind) {
-    let is_json = serde_json::from_str::<serde_json::Number>(number).is_ok();
     match kind {
-        _ if is_json => text.push_str(number),
+        _ if format::is_json_number(number) => text.push_str(number),
         StoreKind::MongoDb => {
             let number = ("$numberDouble".to_owned(), Data::text(number));
             write_fields(text, &vec![number], kind);

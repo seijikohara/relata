@@ -3,6 +3,8 @@
 use serde::de::IgnoredAny;
 use yorozu_core::Data;
 
+use crate::format;
+
 /// The size of the largest text that the app reads as JSON. A larger document would need
 /// a noticeable time for every selection.
 pub const MAX_BYTES: usize = 1024 * 1024;
@@ -27,7 +29,7 @@ pub fn has_parts(data: &Data) -> bool {
 pub fn is_json(data: &Data) -> bool {
     match data {
         Data::Null | Data::Bool(_) | Data::Text(_) => true,
-        Data::Number(number) => serde_json::from_str::<IgnoredAny>(number).is_ok(),
+        Data::Number(number) => format::is_json_number(number),
         Data::Array(items) => items.iter().all(is_json),
         Data::Object(fields) => fields.iter().all(|(_, value)| is_json(value)),
         _ => false,

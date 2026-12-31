@@ -11,7 +11,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use tempfile::NamedTempFile;
 use yorozu_core::{Control, DataStore, Error, KeyContent, KeyItems, KeyName, Keys, Place};
 
-use crate::ui::keys::{elements::append, scan::keys};
+use crate::{
+    format,
+    ui::keys::{elements::append, scan::keys},
+};
 
 /// The number of attempts to read a value that another client changes at the same time.
 const ATTEMPTS: usize = 3;
@@ -186,9 +189,7 @@ fn write_items(file: &mut dyn Write, items: &KeyItems) -> io::Result<()> {
             file.write_all(b"{\"value\": ")?;
             write_value(file, member)?;
             file.write_all(b", \"score\": ")?;
-            // JSON has no form for an infinite number.
-            let is_number = serde_json::from_str::<serde::de::IgnoredAny>(score).is_ok();
-            if is_number {
+            if format::is_json_number(score) {
                 file.write_all(score.as_bytes())?;
             } else {
                 write_value(file, score.as_bytes())?;
