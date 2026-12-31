@@ -64,7 +64,6 @@ jobs:
           copy "redis:$REDIS" /usr/local/lib/redis/modules redis-modules
           copy "valkey/valkey:$VALKEY" /usr/local/bin/valkey-server valkey-server
           copy "neo4j:$NEO4J" /var/lib/neo4j neo4j
-          copy "neo4j:5.25-community" /var/lib/neo4j neo4j-5
           "$servers/mongod" --version
           "$servers/redis-server" --version
           "$servers/valkey-server" --version
@@ -87,10 +86,4 @@ jobs:
         # SQL Server has license terms that a person has to accept.
         run: >-
           cargo test -p yorozu_core --locked --test integration --
-          --ignored --show-output stores::neo4j::
-      - name: Test with an old version
-        if: always()
-        run: >-
-          JAVA_HOME="$JAVA_HOME_21_X64" YOROZU_TEST_NEO4J="$RUNNER_TEMP/servers/neo4j-5"
-          cargo test -p yorozu_core --locked --test integration --
-          --ignored --show-output stores::neo4j::
+          --ignored --skip speed:: --skip sql_server::
