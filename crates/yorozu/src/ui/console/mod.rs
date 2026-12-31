@@ -22,15 +22,9 @@ pub enum ConsoleEvent {
 }
 
 pub struct ConsoleTab {
-    #[allow(
-        dead_code,
-        reason = "The content of the tab follows in the next commits."
-    )]
+    #[allow(dead_code, reason = "The content of the tab follows in the next commits.")]
     connections: Entity<Connections>,
-    #[allow(
-        dead_code,
-        reason = "The content of the tab follows in the next commits."
-    )]
+    #[allow(dead_code, reason = "The content of the tab follows in the next commits.")]
     history: Entity<History>,
     id: Option<ConnectionId>,
     /// The database for a command without a database.

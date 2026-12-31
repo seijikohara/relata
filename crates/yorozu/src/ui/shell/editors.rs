@@ -89,10 +89,7 @@ impl Shell {
     /// Returns whether a text belongs to a console, and not to an SQL editor.
     fn needs_console(&self, draft: &Draft, cx: &App) -> bool {
         let connections = self.connections.read(cx);
-        let entry = draft
-            .connection
-            .as_ref()
-            .and_then(|id| connections.entry(id));
+        let entry = draft.connection.as_ref().and_then(|id| connections.entry(id));
         match entry {
             Some(entry) => matches!(entry.saved.kind(), DatabaseKind::Store(_)),
             // The user can have deleted the connection.

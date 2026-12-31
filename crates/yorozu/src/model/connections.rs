@@ -226,6 +226,7 @@ impl Entry {
 }
 
 impl Open {
+
     /// Returns the schema that statements use without a qualification.
     pub fn default_schema(&self) -> Option<&SchemaEntry> {
         let name = default_schema_name(&self.connection);
@@ -467,7 +468,9 @@ impl Connections {
                 State::Open(open) => Some(cx.background_spawn(async move {
                     open.connection.close();
                 })),
-                State::Store(open) => Some(cx.background_spawn(async move { open.store.close() })),
+                State::Store(open) => {
+                    Some(cx.background_spawn(async move { open.store.close() }))
+                }
                 State::Connecting(control) => {
                     control.cancel();
                     None

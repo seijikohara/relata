@@ -136,24 +136,19 @@ impl Form {
                 "Host",
                 v_flex()
                     .gap_1p5()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(wide(&self.host))
-                            .when(has_port, |this| {
-                                this.child(
-                                    div()
-                                        .id("port")
-                                        .flex_none()
-                                        .w(px(96.))
-                                        .tooltip(move |window, cx| {
-                                            gpui_kit::component::tooltip::Tooltip::new(port.clone())
-                                                .build(window, cx)
-                                        })
-                                        .child(Input::new(&self.port).small()),
-                                )
-                            }),
-                    )
+                    .child(h_flex().gap_2().child(wide(&self.host)).when(has_port, |this| {
+                        this.child(
+                            div()
+                                .id("port")
+                                .flex_none()
+                                .w(px(96.))
+                                .tooltip(move |window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(port.clone())
+                                        .build(window, cx)
+                                })
+                                .child(Input::new(&self.port).small()),
+                        )
+                    }))
                     .when(is_cluster, |this| {
                         this.child(
                             Checkbox::new("seed-list")
