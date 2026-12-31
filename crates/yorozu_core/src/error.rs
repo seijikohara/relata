@@ -19,6 +19,12 @@ pub enum Error {
          The statement can continue to run. Yorozu closed the connection."
     )]
     CancelFailed(String),
+    /// The operation ended before its end, and the server keeps the changes until then.
+    #[error(
+        "{0} The server can have performed a part of the changes. Check the data before you run \
+         the command again."
+    )]
+    Incomplete(String),
     /// The connection does not accept changes.
     #[error("This connection is protected. Allow changes before you run this statement.")]
     Protected,
