@@ -17,6 +17,7 @@ mod graph;
 mod held_keys;
 mod keys;
 mod menu;
+mod menu_keys;
 mod quit;
 mod review;
 mod settings;

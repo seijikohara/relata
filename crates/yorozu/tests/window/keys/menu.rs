@@ -86,3 +86,13 @@ fn the_buttons_change_the_open_key(cx: &mut TestAppContext) {
     desk.click("rename-key");
     assert_eq!(desk.label("changed-key").as_deref(), Some("m:1"));
 }
+
+#[gpui_kit::test]
+fn the_keys_of_the_menu_change_no_selected_key(cx: &mut TestAppContext) {
+    let (mut desk, _) = select_another_key(cx);
+    let row = desk.key_row("m:2");
+    desk.press_in_menu(("key", row));
+    assert!(desk.pending().is_empty(), "{:?}", desk.pending());
+    assert_eq!(desk.label("key-name").as_deref(), Some("m:1"));
+    assert!(!desk.has_dialog());
+}

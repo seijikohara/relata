@@ -1,9 +1,13 @@
-//! The repetitions of a key that the user holds.
+//! The keys that must not reach the element with the keyboard focus: the repetitions of a
+//! key that the user holds, and the commands for the rows behind an open menu.
 
 use gpui_kit::{
     App, FocusHandle, Global, Keystroke, KeystrokeEvent, Modifiers, Window,
     component::{WindowExt as _, input::AnyInputState},
 };
+
+/// The key context of a menu in the library.
+const MENU_CONTEXT: &str = "PopupMenu";
 
 /// Tells whether the present key event is a repetition. A binding does not get the answer
 /// from GPUI, so the answer comes from macOS. Tests use another function.
@@ -33,6 +37,11 @@ pub fn init(cx: &mut App) {
 
 fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let (key, focus) = (&event.keystroke, window.focused(cx));
+    let has_menu = (event.context_stack.iter()).any(|context| context.contains(MENU_CONTEXT));
+    if has_menu && !is_for_menu(key) {
+        cx.stop_propagation();
+        return;
+    }
     if !(cx.default_global::<HeldKey>().0)() {
         cx.set_global(Press(Some((key.clone(), focus))));
         return;
@@ -47,6 +56,19 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     if !can_repeat(key, start, input.as_ref()) {
         cx.stop_propagation();
     }
+}
+
+/// Returns whether an open menu can use a key. A menu is an element of its row, so all
+/// other keys would change the selected row, which can be another one. The menus of macOS
+/// ignore the same keys.
+fn is_for_menu(key: &Keystroke) -> bool {
+    let has_command = key.modifiers.platform || key.modifiers.control || key.modifiers.alt;
+    let is_shifted = key.modifiers.shift && key.key.chars().count() > 1;
+    let is_for_rows = matches!(
+        key.key.as_str(),
+        "backspace" | "delete" | "pageup" | "pagedown"
+    );
+    !(has_command || is_shifted || is_for_rows)
 }
 
 /// Where the user pressed the key that repeats.

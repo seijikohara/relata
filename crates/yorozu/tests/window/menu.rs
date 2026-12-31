@@ -39,7 +39,7 @@ impl Desk<'_> {
         );
     }
 
-    fn clipboard(&mut self) -> Option<String> {
+    pub(super) fn clipboard(&mut self) -> Option<String> {
         self.cx.read_from_clipboard()?.text()
     }
 }
