@@ -81,6 +81,10 @@ fn the_document_of_another_index_or_routing_stays_unclear(cx: &mut TestAppContex
             r#""_index": "orders-2027", "_routing": "mina", "#,
             "/orders-2027/_create/new",
         ),
+        (
+            r#""_index": "orders-2027", "#,
+            "/orders-2027/_create/new?routing=mina",
+        ),
     ] {
         desk.add_text(&format!(r#"{{"_id": "{NEW}", {address}"note": "Mine"}}"#));
         desk.lose_the_document(&server, NEW, || {

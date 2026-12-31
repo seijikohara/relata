@@ -169,8 +169,9 @@ fn part<'a>(value: &'a Data, name: &str) -> Option<&'a str> {
 }
 
 /// Returns the document that a search engine stored for a new one. The new document does not
-/// always tell its index and its routing, because an alias can add both. A data stream always
-/// chooses the index. Several indexes can contain the same `_id`, so the content decides.
+/// always tell its index and its routing, because an alias can add both. An alias adds no routing
+/// to a document with the name of an index. A data stream always chooses the index. Several
+/// indexes can contain the same `_id`, so the content decides.
 ///
 /// `earlier` contains the documents from before the request, so none of them is the new one.
 /// The function returns `None` if several other documents fit.
@@ -182,6 +183,7 @@ fn find_added<'a>(
 ) -> Option<&'a Stored> {
     let [index, id, routing] = ADDRESS.map(|name| part(value, name));
     let index = index.filter(|_| place != PlaceKind::DataStream);
+    let can_add_routing = place == PlaceKind::Alias && index.is_none() && routing.is_none();
     // A document with another version replaced the earlier one.
     let is_earlier = |document: &Document| {
         let mut earlier = earlier.iter();
@@ -195,7 +197,7 @@ fn find_added<'a>(
         has_index
             && id.is_some()
             && part(document, ID) == id
-            && (routing.is_none() || part(document, ROUTING) == routing)
+            && (can_add_routing || part(document, ROUTING) == routing)
             && content_of(document) == content_of(value)
             && !is_earlier(&stored.document)
     });
@@ -433,8 +435,10 @@ mod tests {
         assert_eq!(of(r#"{a: 2, _id: "8", _routing: null}"#), Some(3));
         assert_eq!(of(r#"{_id: "8", _routing: "r", a: 3}"#), Some(4));
         assert_eq!(of(r#"{_index: "two", _id: "7", a: 1}"#), Some(1));
-        // An alias can add a routing.
+        // An alias can add a routing, but not to a change with the name of an index.
         assert_eq!(of(r#"{_id: "8", a: 3}"#), Some(4));
+        assert_eq!(of(r#"{_index: "two", _id: "8", a: 3}"#), None);
+        assert_eq!(find(r#"{_id: "8", a: 3}"#, PlaceKind::Index, &[]), None);
         // Only a data stream selects another index than the change.
         let other = r#"{_index: "three", _id: "8", a: 1}"#;
         assert_eq!(find(other, PlaceKind::DataStream, &[]), Some(2));
