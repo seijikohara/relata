@@ -223,6 +223,12 @@ pub(super) fn is_repeatable(message: &Message) -> bool {
     forms(path).is_some_and(|forms| !has_word(&forms, SCROLL))
 }
 
+/// Returns whether a message runs a statement with SQL or PPL.
+pub(super) fn is_statement(message: &Message) -> bool {
+    let (path, _) = split(&message.path);
+    forms(path).is_some_and(|forms| has_word(&forms, SQL) || has_word(&forms, PPL))
+}
+
 /// Separates the path from the parameters.
 pub(super) fn split(path: &str) -> (&str, &str) {
     path.split_once('?').unwrap_or((path, ""))

@@ -26,6 +26,13 @@ use crate::{
 /// after the first attempt.
 const STOP_INTERVAL: Duration = Duration::from_millis(100);
 
+/// The time between two looks for the parts of a statement with SQL or PPL.
+const STATEMENT_INTERVAL: Duration = Duration::from_millis(200);
+/// The number of looks without a part that prove the end of a statement. The statement itself
+/// can be missing in the list of the server, which then shows only its searches. A single look
+/// can fall between two of them.
+const STATEMENT_LOOKS: usize = 3;
+
 /// The access to one server.
 #[derive(Debug)]
 pub(super) struct Api {
@@ -86,6 +93,7 @@ impl Api {
             tag: format!("{}-{count}.", self.tag),
             token: token.clone(),
             is_waiting: Cell::default(),
+            is_statement: Cell::default(),
         };
         let is_running = Cell::new(false);
         let mut running = Box::pin(async {
@@ -124,7 +132,7 @@ impl Api {
         drop(running);
         // Before the sign-in, only the short question for the version runs.
         if handle.is_waiting.get() && self.release.get().is_some() {
-            self.confirm_end(&handle.tag)?;
+            self.confirm_end(&handle.tag, handle.is_statement.get())?;
         }
         Err(reason)
     }
@@ -158,16 +166,24 @@ impl Api {
     }
 
     /// Waits until the server has no request of an operation.
-    fn confirm_end(&self, tag: &str) -> Result<(), Error> {
+    fn confirm_end(&self, tag: &str, is_statement: bool) -> Result<(), Error> {
+        let (interval, looks) = match is_statement {
+            true => (STATEMENT_INTERVAL, STATEMENT_LOOKS),
+            false => (STOP_INTERVAL, 1),
+        };
         let work = self.background();
         let mut result = Err(None);
         self.context.executor.finish(CANCEL_TIMEOUT, async {
+            let mut empty = 0;
             result = loop {
-                sleep(STOP_INTERVAL).await;
+                sleep(interval).await;
                 match work.terminate(tag).await {
-                    Ok(0) => break Ok(()),
-                    Ok(_) => {}
+                    Ok(0) => empty += 1,
+                    Ok(_) => empty = 0,
                     Err(error) => break Err(Some(error)),
+                }
+                if empty == looks {
+                    break Ok(());
                 }
             };
         });
@@ -181,6 +197,7 @@ impl Api {
             tag: format!("{}-end.", self.tag),
             token: CancellationToken::new(),
             is_waiting: Cell::default(),
+            is_statement: Cell::default(),
         }
     }
 

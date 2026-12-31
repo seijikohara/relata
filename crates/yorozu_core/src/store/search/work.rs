@@ -11,6 +11,7 @@ use secrecy::SecretString;
 use tokio_util::sync::CancellationToken;
 
 use super::{
+    access,
     api::Api,
     failure, json,
     product::{self, Release},
@@ -37,6 +38,8 @@ pub(super) struct Work<'a> {
     pub token: CancellationToken,
     /// Whether a request has no complete answer yet.
     pub is_waiting: Cell<bool>,
+    /// Whether the last request runs a statement with SQL or PPL.
+    pub is_statement: Cell<bool>,
 }
 
 /// The complete answer to a request.
@@ -127,6 +130,7 @@ impl Work<'_> {
             authorization,
             body: Bytes::from(message.body.clone().unwrap_or_default()),
         };
+        self.is_statement.set(access::is_statement(message));
         self.is_waiting.set(true);
         let result = async {
             let response = self.api.client.send(&request, &self.token).await?;

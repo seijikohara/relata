@@ -315,6 +315,51 @@ fn a_canceled_search_closes_its_connection() {
     );
 }
 
+/// The parts of a statement can have a pause between them. The list of the server then shows
+/// nothing, although the statement continues.
+#[test]
+fn a_canceled_statement_needs_several_confirmations() {
+    let sql = "POST /_sql\n{\"query\": \"SELECT 1\"}";
+    for (text, tasks, looks) in [
+        (sql, "", 3),
+        // One task appears after two empty lists, so the count starts again.
+        (sql, "001000", 6),
+        ("GET /orders/_search", "", 1),
+    ] {
+        let tag = Mutex::new(String::new());
+        let count = AtomicUsize::new(0);
+        let host = Host::start_with(
+            "elastic",
+            Password::text("pw"),
+            move |line, head, _| match line {
+                "GET /" => ok(DESCRIPTION),
+                "GET /_tasks?group_by=none" => {
+                    let look = count.fetch_add(1, SeqCst);
+                    if tasks.as_bytes().get(look) != Some(&b'1') {
+                        return ok(NO_TASKS);
+                    }
+                    let tag = lock(&tag).clone();
+                    ok(format!(
+                        r#"{{"tasks": [{{"node": "n1", "id": 7, "cancellable": true, "headers":
+                        {{"X-Opaque-Id": "{tag}"}}}}]}}"#
+                    ))
+                }
+                "POST /_tasks/n1%3A7/_cancel" => ok("{}"),
+                _ => {
+                    let mut lines = head.lines();
+                    let header = lines.find_map(|line| line.strip_prefix("x-opaque-id: "));
+                    *lock(&tag) = header.unwrap().to_owned();
+                    thread::sleep(Duration::from_secs(60));
+                    Answer::Close
+                }
+            },
+        );
+        let host = host.unwrap();
+        assert_eq!(cancel(&host, text), Err(Error::Canceled), "{text}");
+        assert_eq!(host.requests("/_tasks?").len(), looks, "{text} {tasks}");
+    }
+}
+
 /// Starts a server with a change that runs until its cancellation.
 fn host_with_change(updated: usize) -> Host {
     let is_canceled = AtomicBool::new(false);
