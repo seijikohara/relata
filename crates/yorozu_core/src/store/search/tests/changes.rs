@@ -226,6 +226,11 @@ fn only_the_newest_index_of_a_data_stream_gets_its_documents_back() {
     const STREAM: &str = r#"{"data_streams": [{"name": "logs", "indices": [
         {"index_name": ".ds-logs-1", "index_uuid": "a"},
         {"index_name": ".ds-logs-2", "index_uuid": "b"}]}]}"#;
+    // The next new document creates another index.
+    const ROLLOVER: &str = r#"{"data_streams": [{"name": "logs", "rollover_on_write": true,
+        "indices": [{"index_name": ".ds-logs-2", "index_uuid": "b"}]}]}"#;
+    const NO_ROLLOVER: &str = r#"{"data_streams": [{"name": "logs", "rollover_on_write": false,
+        "indices": [{"index_name": ".ds-logs-2", "index_uuid": "b"}]}]}"#;
     let place = Place::new(PlaceKind::DataStream, ["logs"]);
     let present = |index: &str| {
         let mut hit = Data::parse(&logged(index)).unwrap();
@@ -239,6 +244,8 @@ fn only_the_newest_index_of_a_data_stream_gets_its_documents_back() {
         (vec![delete(&old)], 200, STREAM, 0),
         (vec![delete(&new), delete(&old)], 200, STREAM, 0),
         (vec![set(&old, 2), delete(&new)], 200, STREAM, 2),
+        (vec![delete(&new)], 200, ROLLOVER, 0),
+        (vec![delete(&new)], 200, NO_ROLLOVER, 1),
         // The app does not know the newest index.
         (vec![delete(&new)], 403, FORBIDDEN, 0),
         (vec![delete(&new)], 200, r#"{"data_streams": []}"#, 0),

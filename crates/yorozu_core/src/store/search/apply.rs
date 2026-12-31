@@ -174,7 +174,7 @@ async fn check_content(
 }
 
 /// Returns the index that receives the new documents of a data stream. Returns `None` if the
-/// answer of the server contains no index.
+/// answer of the server contains no index, or if the next new document creates another index.
 async fn newest_index(work: &Work<'_>, stream: &str) -> Result<Option<String>, Error> {
     let answer = match work.read(&Read::data_stream(stream)).await {
         Err(Error::Server(error)) => {
@@ -183,10 +183,9 @@ async fn newest_index(work: &Work<'_>, stream: &str) -> Result<Option<String>, E
         }
         answer => answer?,
     };
-    let streams = json::list_at(&answer, &["data_streams"]);
-    let indexes = streams
-        .first()
-        .map(|stream| json::list_at(stream, &["indices"]));
+    let stream = json::list_at(&answer, &["data_streams"]).first();
+    let stream = stream.filter(|stream| !json::is(stream.get("rollover_on_write"), true));
+    let indexes = stream.map(|stream| json::list_at(stream, &["indices"]));
     let newest = indexes.and_then(<[Data]>::last);
     let newest = newest.and_then(|index| json::text_at(index, &["index_name"]));
     Ok(newest.map(str::to_owned))
