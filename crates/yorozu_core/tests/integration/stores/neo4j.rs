@@ -6,8 +6,8 @@ mod sign_in;
 
 use std::{
     fs,
-    io::{Read as _, Write as _},
-    net::TcpStream,
+    io::{self, Read as _, Write as _},
+    net::{Shutdown, TcpListener, TcpStream},
     process::{Child, ChildStdin, Command},
     sync::{Arc, Mutex, Weak},
     thread,
@@ -203,6 +203,38 @@ impl TestServer {
         let status = answer.split(' ').nth(1).unwrap().parse().unwrap();
         (status, answer)
     }
+}
+
+/// Passes the bytes between Yorozu and a server, and returns the port. A request with a text
+/// waits before it continues.
+fn relay(port: u16, part: &'static str, pause: Duration) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let entrance = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for client in listener.incoming() {
+            let mut client = client.unwrap();
+            let mut server = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let (mut answers, mut output) =
+                (server.try_clone().unwrap(), client.try_clone().unwrap());
+            thread::spawn(move || {
+                let _ = io::copy(&mut answers, &mut output);
+                let _ = output.shutdown(Shutdown::Both);
+            });
+            thread::spawn(move || {
+                let mut buffer = vec![0; 1 << 16];
+                while let Ok(length @ 1..) = client.read(&mut buffer) {
+                    if String::from_utf8_lossy(&buffer[..length]).contains(part) {
+                        thread::sleep(pause);
+                    }
+                    if server.write_all(&buffer[..length]).is_err() {
+                        break;
+                    }
+                }
+                let _ = server.shutdown(Shutdown::Both);
+            });
+        }
+    });
+    entrance
 }
 
 fn try_open(profile: Profile, password: &str) -> Result<DataStore, Error> {

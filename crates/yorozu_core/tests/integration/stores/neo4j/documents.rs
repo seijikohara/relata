@@ -8,7 +8,8 @@ use yorozu_core::{
     DocumentQuery, Error, Mark, Place, PlaceKind,
 };
 
-use super::{DATABASE, IDLE_LIMIT, TestServer, label, run, running, value};
+use super::{DATABASE, IDLE_LIMIT, TestServer, label, relay, run, running, try_open, value};
+use crate::servers::PASSWORD;
 
 /// The time after that a change waits for the lock of another transaction.
 const SOON: Duration = Duration::from_millis(1000);
@@ -470,13 +471,89 @@ fn a_canceled_change_leaves_no_transaction() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
-fn the_server_ends_a_forgotten_transaction() {
+fn a_commit_after_the_time_limit_changes_nothing() {
     let server = TestServer::shared();
     let store = server.open();
-    let path = begin(&server, "CREATE (:Forgotten)");
+    let place = label("Expired");
+    run(&store, "CREATE (:Expired {a: 1})");
+    let before = one(&store, &place, "");
     // The server looks for old transactions every few seconds.
-    thread::sleep(IDLE_LIMIT + Duration::from_secs(8));
-    let (status, answer) = server.send("POST", &format!("{path}/commit"), "");
-    assert_eq!(status, 404, "{answer}");
-    assert_eq!(count(&store, &label("Forgotten"), ""), 0);
+    let pause = IDLE_LIMIT + Duration::from_secs(8);
+    let port = relay(server.port, "/commit HTTP/1.1", pause);
+    let slow = try_open(server.profile(|server| server.port = port), PASSWORD).unwrap();
+    let change = replace(&before, set(&before.value, "a", Data::integer(2)));
+    let error = try_apply(&slow, &place, std::slice::from_ref(&change)).unwrap_err();
+    let is_expired = matches!(&error, Error::Server(error) if error.code.contains("Transaction"));
+    assert!(is_expired, "{error:?}");
+    assert_eq!(one(&store, &place, ""), before);
+    // The transaction holds no lock.
+    apply(&store, &place, &[change]);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_deletion_finds_the_labels_of_another_user() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let place = label("Tagged");
+    run(&store, "CREATE (:Tagged:Old {a: 1})");
+    let conflict = Error::Conflict("the node".to_owned());
+    let delete = |document: &Document| [DocumentChange::Delete(document.clone())];
+    let before = one(&store, &place, "");
+    let other = server.open();
+    for change in ["SET n:Vip", "REMOVE n:Vip:Old"] {
+        let seen = one(&store, &place, "");
+        run(&other, &format!("MATCH (n:Tagged) {change}"));
+        let result = try_apply(&store, &place, &delete(&seen));
+        assert_eq!(result.unwrap_err(), conflict, "{change}");
+    }
+    // The change of a property does not concern the labels.
+    run(&other, "MATCH (n:Tagged) SET n:Vip");
+    let now = one(&store, &place, "");
+    let edit = replace(&before, set(&before.value, "a", Data::integer(2)));
+    let undo = apply(&store, &place, &[edit]);
+    assert_eq!(count(&store, &place, "n:Vip AND NOT n:Old AND n.a = 2"), 1);
+    apply(&store, &place, &undo);
+    assert_eq!(one(&store, &place, ""), now);
+
+    // The other user saves the label while the deletion waits.
+    let path = begin(&server, "MATCH (n:Tagged) SET n:Late");
+    let result = thread::scope(|scope| {
+        let work = scope.spawn(|| try_apply(&store, &place, &delete(&now)));
+        thread::sleep(SOON);
+        assert!(!work.is_finished());
+        let (status, answer) = server.send("POST", &format!("{path}/commit"), "");
+        assert_eq!(status, 202, "{answer}");
+        work.join().unwrap()
+    });
+    assert_eq!(result.unwrap_err(), conflict);
+    let now = one(&store, &place, "n:Late");
+    let undo = apply(&store, &place, &delete(&now));
+    apply(&store, &place, &undo);
+    assert_eq!(count(&store, &place, "n:Late AND n:Vip"), 1);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_change_finds_another_type_of_a_number() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let place = label("Typed");
+    run(&store, "CREATE (:Typed {a: 1, b: 2.0, c: [1, 2]})");
+    let before = one(&store, &place, "");
+    let conflict = Error::Conflict("the node".to_owned());
+    for (name, other, same) in [
+        ("a", "1.0", "1"),
+        ("b", "2", "2.0"),
+        ("c", "[1.0, 2.0]", "[1, 2]"),
+    ] {
+        run(&store, &format!("MATCH (n:Typed) SET n.{name} = {other}"));
+        let edit = replace(&before, set(&before.value, name, Data::text("new")));
+        for change in [edit, DocumentChange::Delete(before.clone())] {
+            let result = try_apply(&store, &place, &[change]);
+            assert_eq!(result.unwrap_err(), conflict, "{name}");
+        }
+        run(&store, &format!("MATCH (n:Typed) SET n.{name} = {same}"));
+    }
+    apply(&store, &place, &[DocumentChange::Delete(before)]);
 }

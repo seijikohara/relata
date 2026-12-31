@@ -84,7 +84,9 @@ fn a_statement_has_rows_and_messages() {
     assert!(message(&replies)[0].contains("NoSuchLabel"), "{replies:?}");
     let replies = run(&store, "CREATE USER told SET PASSWORD 'told-password'");
     assert_eq!(message(&replies), ["The server performed the command."]);
-    run(&store, "DROP USER told");
+    let replies = run(&store, "USE system RENAME USER told TO retold");
+    assert_eq!(message(&replies), ["The server performed the command."]);
+    run(&store, "DROP USER retold");
 }
 
 #[test]
@@ -160,6 +162,7 @@ fn a_protected_store_changes_nothing() {
         "CALL db.createLabel('Guarded')",
         "CALL { CREATE (:Guarded) } IN TRANSACTIONS",
         "TERMINATE TRANSACTIONS 'neo4j-transaction-1'",
+        "USE system RENAME USER nobody TO guarded",
     ] {
         assert_eq!(try_run(&store, text), Err(Error::Protected), "{text}");
         // The server refuses the statement too.
@@ -173,6 +176,8 @@ fn a_protected_store_changes_nothing() {
             "{text}\n{answer}"
         );
     }
+    let result = try_run(&store, "USE system STOP DATABASE neo4j");
+    assert_eq!(result, Err(Error::Protected));
     let guarded = value(&store, "MATCH (n:Guarded) RETURN count(n) AS n");
     assert_eq!(guarded, Data::integer(0));
     assert!(!rows(&store, "SHOW DATABASES YIELD name").is_empty());
@@ -264,6 +269,46 @@ fn a_canceled_statement_ends_on_the_server() {
     }
     let count = value(&observer, "MATCH (n:Canceled) RETURN count(n) AS n");
     assert_eq!(count, Data::integer(0));
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_statement_with_several_transactions_leaves_a_part() {
+    let server = TestServer::shared();
+    let observer = server.open();
+    let count = |label: &str| {
+        let text = format!("MATCH (n:{label}) RETURN count(n) AS n");
+        value(&observer, &text).as_integer().unwrap()
+    };
+    let text = "UNWIND range(1, 100000000) AS i CALL (i) { CREATE (:Batched {i: i}) } \
+                IN TRANSACTIONS OF 100 ROWS";
+    let control = Control::default();
+    let result = thread::scope(|scope| {
+        let work = scope.spawn(|| run_with(&server.open(), text, 10, &control));
+        let start = Instant::now();
+        while count("Batched") == 0 {
+            assert!(start.elapsed() < FAST, "{:?}", work.is_finished());
+            thread::sleep(Duration::from_millis(50));
+        }
+        control.cancel();
+        work.join().unwrap()
+    });
+    let reason = "The operation was canceled.".to_owned();
+    assert_eq!(result, Err(Error::Incomplete(reason)));
+    assert_eq!(running(&observer, "Batched {i: i}"), 0);
+    let kept = count("Batched");
+    assert!(kept >= 100, "{kept}");
+    thread::sleep(SOON);
+    assert_eq!(count("Batched"), kept);
+    let delete = "MATCH (n:Batched) CALL (n) { DELETE n } IN TRANSACTIONS";
+    run(&observer, delete);
+
+    let text = "UNWIND [1, 1, 0, 1] AS x CALL (x) { CREATE (:Parted {x: 1 / x}) } \
+                IN TRANSACTIONS OF 1 ROW";
+    let error = try_run(&observer, text).unwrap_err();
+    let is_explained = matches!(&error, Error::Incomplete(text) if text.contains("zero"));
+    assert!(is_explained, "{error:?}");
+    assert_eq!(count("Parted"), 2);
 }
 
 #[test]
