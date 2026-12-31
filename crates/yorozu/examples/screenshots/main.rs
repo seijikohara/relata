@@ -9,7 +9,7 @@
 //!
 //! A name after the folder renders only the scenes whose names contain it. With
 //! `--all`, the example also renders the states that the documentation does not
-//! show.
+//! show. With `--small`, it uses the smallest window and the largest text.
 
 mod consoles;
 mod demo;
@@ -35,10 +35,11 @@ use image::{
     codecs::png::{CompressionType, FilterType, PngEncoder},
 };
 use yorozu::{
+    MIN_WINDOW_SIZE,
     actions::{self, About, ToggleInspector, ToggleProtection},
     assets::Assets,
     secrets::Memory,
-    settings::{Settings, Values},
+    settings::{Settings, TEXT_SIZES, Values},
     store::Store,
     theme,
     ui::{
@@ -49,6 +50,25 @@ use yorozu::{
 use yorozu_core::{Backend, DataStore, Place, PlaceKind, TableName};
 
 const WINDOW: Size<Pixels> = size(px(1_280.), px(800.));
+
+/// The space and the text of the pictures.
+struct Layout {
+    window: Size<Pixels>,
+    values: Values,
+}
+
+impl Layout {
+    fn new(is_small: bool) -> Self {
+        let mut values = Values::default();
+        if is_small {
+            values.text_size = TEXT_SIZES[TEXT_SIZES.len() - 1];
+        }
+        Self {
+            window: if is_small { MIN_WINDOW_SIZE } else { WINDOW },
+            values,
+        }
+    }
+}
 
 /// Changes the window before the picture.
 type Act = fn(&mut Scene<'_>) -> Result<()>;
@@ -457,6 +477,8 @@ fn main() -> Result<()> {
         .partition(|argument| argument.starts_with("--"));
     let has_all = options.iter().any(|option| option == "--all");
 
+    let layout = Layout::new(options.iter().any(|option| option == "--small"));
+
     let home = tempfile::tempdir()?;
     let home = home.path().canonicalize()?;
     // SAFETY: the program has no other threads yet.
@@ -481,14 +503,16 @@ fn main() -> Result<()> {
             for file in ["editors.json", "history.json"] {
                 store.write(file, &[(); 0])?;
             }
-            let image = render(store.clone(), appearance, *act)
+            let image = render(store.clone(), appearance, &layout, *act)
                 .with_context(|| format!("Failed to render {name}"))?;
             save(Path::new(&folder), &name, image)?;
             count += 1;
         }
     }
     if has_all {
-        let image = render(Store::temporary(), WindowAppearance::Light, |_| Ok(()))?;
+        let image = render(Store::temporary(), WindowAppearance::Light, &layout, |_| {
+            Ok(())
+        })?;
         save(Path::new(&folder), "other-welcome-light", image)?;
     }
     ensure!(count > 0, "No scene has this name");
@@ -496,7 +520,12 @@ fn main() -> Result<()> {
 }
 
 /// Opens the window, performs the steps, and returns the image.
-fn render(store: Store, appearance: WindowAppearance, act: Act) -> Result<RgbaImage> {
+fn render(
+    store: Store,
+    appearance: WindowAppearance,
+    layout: &Layout,
+    act: Act,
+) -> Result<RgbaImage> {
     let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(Assets), || {
         gpui_kit::platform::current_headless_renderer()
@@ -506,12 +535,12 @@ fn render(store: Store, appearance: WindowAppearance, act: Act) -> Result<RgbaIm
     cx.update(|cx| {
         gpui_kit::init(cx);
         theme::init(cx);
-        Settings::temporary(Values::default(), cx);
+        Settings::temporary(layout.values.clone(), cx);
         actions::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut shell = None;
-    let window = cx.open_window(WINDOW, |window, cx| {
+    let window = cx.open_window(layout.window, |window, cx| {
         let view = cx.new(|cx| Shell::new(store, Arc::new(Memory::default()), window, cx));
         shell = Some(view.clone());
         cx.new(|cx| Root::new(view, window, cx))
