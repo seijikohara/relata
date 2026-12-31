@@ -208,10 +208,12 @@ fn same_value(name: &str, value: &Data) -> Result<Fields, Error> {
     Ok(doc! { "$eq": [format!("${name}"), { "$literal": to_bson(value)? }] })
 }
 
-/// Creates a condition for a document with exactly the same content.
+/// Creates a condition for a document with exactly the same content. MongoDB 4.4 cannot
+/// compare the complete document with `$eq`.
 fn same_document(document: &Document) -> Result<Fields, Error> {
     let content = to_document(&document.value)?;
-    let comparison = doc! { "$eq": ["$$ROOT", { "$literal": content }] };
+    let difference = doc! { "$cmp": ["$$ROOT", { "$literal": content }] };
+    let comparison = doc! { "$eq": [difference, 0] };
     Ok(doc! { ID: { "$eq": to_bson(&document.id)? }, "$expr": comparison })
 }
 
@@ -332,7 +334,7 @@ mod tests {
         ] {
             let step = update(before, after);
             let expected = format!(
-                r#"{{"_id": {{"$eq": 1}}, "$expr": {{"$eq": ["$$ROOT", {{"$literal": {before}}}]}}}}, [{{"$replaceWith": {{"$literal": {after}}}}}]"#
+                r#"{{"_id": {{"$eq": 1}}, "$expr": {{"$eq": [{{"$cmp": ["$$ROOT", {{"$literal": {before}}}]}}, 0]}}}}, [{{"$replaceWith": {{"$literal": {after}}}}}]"#
             );
             assert_eq!(arguments(&step), expected);
         }

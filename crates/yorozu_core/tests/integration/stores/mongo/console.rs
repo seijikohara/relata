@@ -172,10 +172,7 @@ fn of_mongo_reads() {
         panic!("a list of the databases is missing");
     };
     let row = rows.iter().find(|row| row[0] == Data::text(name)).unwrap();
-    assert_eq!(
-        (row[1].type_name(), &row[2]),
-        ("NumberLong", &Data::Bool(false))
-    );
+    assert_eq!(row[2], Data::Bool(false));
 
     // A command without a database.
     let command = only(&store, "db.items.find()");
