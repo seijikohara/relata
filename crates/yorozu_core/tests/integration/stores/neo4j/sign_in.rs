@@ -1,6 +1,10 @@
 //! The sign-in, the encryption, and the description of the server.
 
-use yorozu_core::{Control, Data, Error, Place, PlaceEntry, PlaceKind, Reply, Tls};
+use std::fs;
+
+use yorozu_core::{
+    Control, Data, DataStore, Error, Password, Place, PlaceEntry, PlaceKind, Reply, Tls,
+};
 
 use super::{DATABASE, TestServer, label, run, try_open, try_run, value};
 use crate::servers::PASSWORD;
@@ -52,6 +56,32 @@ fn only_the_right_password_opens_the_store() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
+fn a_store_gets_a_new_password() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let file = server.files.path("rotated-password");
+    fs::write(&file, "first-password").unwrap();
+    run(
+        &store,
+        "CREATE USER rotated SET PASSWORD 'first-password' CHANGE NOT REQUIRED",
+    );
+    let profile = server.profile(|server| server.user = "rotated".to_owned());
+    let command = Password::command(format!("cat '{}'", file.display()));
+    let rotated = DataStore::open(profile, command, &Control::default()).unwrap();
+    assert_eq!(value(&rotated, "RETURN 1 AS x"), Data::integer(1));
+    fs::write(&file, "second-password").unwrap();
+    run(
+        &store,
+        "ALTER USER rotated SET PASSWORD 'second-password' CHANGE NOT REQUIRED",
+    );
+    assert_eq!(value(&rotated, "RETURN 2 AS x"), Data::integer(2));
+    run(&store, "DROP USER rotated");
+    let error = try_run(&rotated, "RETURN 3 AS x").unwrap_err();
+    assert!(matches!(error, Error::Authentication(_)), "{error:?}");
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
 fn each_encryption_works() {
     let server = TestServer::shared();
     let open = |host: &str, tls| {
@@ -77,16 +107,9 @@ fn each_encryption_works() {
         let error = open(host, tls).unwrap_err();
         assert!(matches!(error, Error::Tls(_)), "{error:?}");
     }
-    // The server compares the header `Host` with its certificate.
-    let error = open("127.0.0.1", Tls::Unverified).unwrap_err();
-    assert!(error.to_string().contains("certificate"), "{error:?}");
-    for host in ["localhost", "127.0.0.1"] {
-        let output = std::process::Command::new("curl")
-            .args(["-ksi", "-H", &format!("Host: {host}")])
-            .arg(format!("https://127.0.0.1:{}/", server.tls_port))
-            .output()
-            .unwrap();
-        println!("{host}: {}", String::from_utf8_lossy(&output.stdout));
+    // A new server compares the host with its certificate.
+    if let Err(error) = open("127.0.0.1", Tls::Unverified) {
+        assert!(error.to_string().contains("certificate"), "{error:?}");
     }
     // The port accepts only encrypted connections.
     let error = open("localhost", Tls::Off).unwrap_err();

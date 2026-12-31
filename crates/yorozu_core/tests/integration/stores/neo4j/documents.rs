@@ -215,6 +215,56 @@ fn all_changes_and_their_undo_work() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
+fn values_of_all_types_can_change() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let place = label("Special");
+    run(
+        &store,
+        "CREATE (:Special {nan: 0.0 / 0.0, place: point({x: 1, y: 2, z: 3}), \
+         world: point({longitude: 139.7, latitude: 35.6}), time: time('10:00+09:00'), \
+         local: localtime('10:00'), zone: datetime('2026-12-31T10:00[Asia/Tokyo]'), \
+         offset: datetime('2026-12-31T10:00+09:00'), day: localdatetime('2026-12-31T10:00'), \
+         span: duration('P1M2DT3.5S'), list: [1.5, -0.0], yes: true, empty: ''})",
+    );
+    let before = one(&store, &place, "");
+    let mut after = before.value.clone();
+    for (name, value) in before.fields() {
+        // Each type is a condition, and a new value of another property.
+        after = set(&after, name, Data::Null);
+        after = set(&after, &format!("new_{name}"), value.clone());
+    }
+    let changes = [replace(&before, after)];
+    let documents = store.documents().unwrap();
+    let plan = documents.plan(&place, &changes).unwrap();
+    let undo = apply(&store, &place, &changes);
+    let edited = one(&store, &place, "");
+    let texts = |document: &Document, prefix: &str| -> Vec<String> {
+        let fields = document.fields().iter();
+        let fields = fields.map(|(name, value)| {
+            format!(
+                "{}: {}",
+                name.strip_prefix(prefix).unwrap(),
+                value.to_text()
+            )
+        });
+        fields.collect()
+    };
+    assert_eq!(texts(&edited, "new_"), texts(&before, ""));
+    apply(&store, &place, &undo);
+    assert_eq!(one(&store, &place, ""), before);
+    // The console accepts the statements of the plan.
+    for command in &plan.commands {
+        run(&store, command);
+    }
+    assert_eq!(one(&store, &place, ""), edited);
+    let undo = apply(&store, &place, &[DocumentChange::Delete(edited.clone())]);
+    apply(&store, &place, &undo);
+    assert_eq!(one(&store, &place, "").fields(), edited.fields());
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
 fn relationships_have_all_changes() {
     let server = TestServer::shared();
     let store = server.open();
@@ -343,7 +393,8 @@ fn a_change_waits_for_an_open_transaction() {
     let work = change(3);
     thread::sleep(SOON);
     assert!(!work.is_finished());
-    server.send("DELETE", &path, "");
+    let (status, answer) = server.send("DELETE", &path, "");
+    assert_eq!(status, 200, "{answer}");
     assert_eq!(work.join().unwrap().0, Ok(1));
     run(&store, "MATCH (n:Locked) SET n.a = 1");
 
@@ -352,7 +403,8 @@ fn a_change_waits_for_an_open_transaction() {
     let work = change(4);
     thread::sleep(SOON);
     assert!(!work.is_finished());
-    server.send("POST", &format!("{path}/commit"), "");
+    let (status, answer) = server.send("POST", &format!("{path}/commit"), "");
+    assert_eq!(status, 202, "{answer}");
     assert_eq!(
         work.join().unwrap().0,
         Err(Error::Conflict("the node".to_owned()))

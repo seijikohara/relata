@@ -67,14 +67,7 @@ pub(super) struct Draft {
 pub(super) struct Command {
     /// A value follows each text except the last one.
     parts: Vec<String>,
-    values: Vec<Value>,
-}
-
-#[derive(Debug)]
-enum Value {
-    One(Data),
-    /// The values of a new node or relationship.
-    All(Fields),
+    values: Vec<Data>,
 }
 
 impl Draft {
@@ -113,7 +106,7 @@ impl Command {
             "n" => "MATCH (n) WHERE elementId(n) = ",
             _ => "MATCH ()-[r]->() WHERE elementId(r) = ",
         });
-        command.push_value(Value::One(Data::text(id)));
+        command.push_value(Data::text(id));
         command
     }
 
@@ -131,7 +124,7 @@ impl Command {
         }
     }
 
-    fn push_value(&mut self, value: Value) {
+    fn push_value(&mut self, value: Data) {
         self.values.push(value);
         self.parts.push(String::new());
     }
@@ -141,12 +134,8 @@ impl Command {
         let mut parameters = Map::new();
         let text = self.write(|index, value| {
             let name = format!("p{index}");
-            let json = match value {
-                Value::One(value) => write(value)?,
-                Value::All(fields) => write(&Data::Object(fields.clone()))?,
-            };
             let text = format!("${name}");
-            parameters.insert(name, json);
+            parameters.insert(name, write(value)?);
             Ok(text)
         })?;
         Ok(Statement {
@@ -157,15 +146,12 @@ impl Command {
 
     /// Returns the statement with all its values, for the user.
     fn text(&self) -> Result<String, Error> {
-        self.write(|_, value| match value {
-            Value::One(value) => literal(value),
-            Value::All(fields) => literal(&Data::Object(fields.clone())),
-        })
+        self.write(|_, value| literal(value))
     }
 
     fn write(
         &self,
-        mut value: impl FnMut(usize, &Value) -> Result<String, Error>,
+        mut value: impl FnMut(usize, &Data) -> Result<String, Error>,
     ) -> Result<String, Error> {
         let mut text = String::new();
         for (index, part) in self.parts.iter().enumerate() {
@@ -193,7 +179,7 @@ impl Command {
             }
             Some(value) => {
                 self.push(&format!("{property} = "));
-                self.push_value(Value::One(value.clone()));
+                self.push_value(value.clone());
             }
         }
     }
@@ -233,15 +219,15 @@ fn insert(place: &Place, value: &Data) -> Result<Draft, Error> {
                 return Err(Error::NotPossible(NO_NODES.to_owned()));
             }
             let mut draft = Command::new("MATCH (a), (b) WHERE elementId(a) = ");
-            draft.push_value(Value::One(Data::text(&relationship.start)));
+            draft.push_value(Data::text(&relationship.start));
             draft.push(" AND elementId(b) = ");
-            draft.push_value(Value::One(Data::text(&relationship.end)));
+            draft.push_value(Data::text(&relationship.end));
             let kind = match relationship.kind.as_str() {
                 "" => place.name(),
                 kind => kind,
             };
             draft.push(&format!(" CREATE (a)-[r:{} ", quote(kind)));
-            draft.push_value(Value::All(fields));
+            draft.push_value(Data::Object(fields));
             draft.push("]->(b) RETURN r");
             return Ok(Draft {
                 on_missing: Error::NotPossible(MISSING_NODES.to_owned()),
@@ -257,7 +243,7 @@ fn insert(place: &Place, value: &Data) -> Result<Draft, Error> {
         .map(|name| format!(":{}", quote(name)))
         .collect();
     let mut draft = Command::new(format!("CREATE (n{names} "));
-    draft.push_value(Value::All(fields));
+    draft.push_value(Data::Object(fields));
     draft.push(") RETURN n");
     Ok(Draft::new(true, draft))
 }
@@ -340,7 +326,7 @@ fn replace(before: &Document, after: &Data) -> Result<Option<Draft>, Error> {
     for name in &changed {
         if let Some(value) = field(&new, name) {
             draft.push(&format!("{separator}{variable}.{} = ", quote(name)));
-            draft.push_value(Value::One(value.clone()));
+            draft.push_value(value.clone());
             separator = ", ";
         }
     }
