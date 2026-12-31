@@ -64,7 +64,7 @@ jobs:
           copy "redis:$REDIS" /usr/local/lib/redis/modules redis-modules
           copy "valkey/valkey:$VALKEY" /usr/local/bin/valkey-server valkey-server
           copy "neo4j:$NEO4J" /var/lib/neo4j neo4j
-          copy "neo4j:5.26-community" /var/lib/neo4j neo4j-5
+          copy "neo4j:5.25-community" /var/lib/neo4j neo4j-5
           "$servers/mongod" --version
           "$servers/redis-server" --version
           "$servers/valkey-server" --version

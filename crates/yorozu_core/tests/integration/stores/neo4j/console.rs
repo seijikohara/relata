@@ -112,6 +112,11 @@ fn values_of_all_types_arrive() {
             "{text}"
         );
     }
+    if !store.info().version.starts_with("5.") {
+        let vector = "CYPHER 25 RETURN vector([1.5, 2], 2, FLOAT32) AS x";
+        let expected = "Vector(\"FLOAT32\", [1.5, 2.0])";
+        assert_eq!(value(&store, vector).to_text(), expected);
+    }
 }
 
 #[test]
@@ -160,15 +165,12 @@ fn a_protected_store_changes_nothing() {
         // The server refuses the statement too.
         let body = serde_json::json!({ "statement": text, "accessMode": "READ" });
         let (status, answer) = server.send("POST", "", &body.to_string());
-        if !text.starts_with("TERMINATE") {
-            assert!(
-                status >= 400 || answer.contains("\"errors\""),
-                "{text}\n{answer}"
-            );
-        }
-        println!(
-            "{text}: {status} {}",
-            answer.lines().last().unwrap_or_default()
+        // The server accepts `TERMINATE` in the mode for reading, so only Yorozu refuses it.
+        let is_refused = status == 400 && answer.contains("AccessMode");
+        assert_eq!(
+            is_refused,
+            !text.starts_with("TERMINATE"),
+            "{text}\n{answer}"
         );
     }
     let guarded = value(&store, "MATCH (n:Guarded) RETURN count(n) AS n");

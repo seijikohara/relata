@@ -16,9 +16,6 @@ use crate::{Access, Data, Error, connection::lock, http::Authorization};
 /// after an administrator restored the database.
 const BOOKMARK_CODES: [&str; 2] = ["Bookmark", "bookmark"];
 
-/// A part of the page of a server whose certificate does not contain the header `Host`.
-const WRONG_HOST: &str = "Invalid SNI";
-
 /// Receives the names of the columns and the next rows. The first call can have no rows.
 pub(super) type OnRows<'a> = dyn FnMut(&Arc<[String]>, Vec<Vec<Data>>) -> ControlFlow<()> + 'a;
 
@@ -218,9 +215,10 @@ fn rejection(status: StatusCode, body: &[u8], request: &Request) -> Error {
             let text = "The server needs a user name and a password.";
             return Error::Authentication(text.to_owned());
         }
-        _ if String::from_utf8_lossy(body).contains(WRONG_HOST) => {
-            "The certificate of the server does not contain the host of this connection, so the \
-             server refuses the request. Use a host that the certificate contains."
+        // The server explains nothing if its certificate does not contain the header `Host`.
+        StatusCode::BAD_REQUEST if body.is_empty() => {
+            "The server did not accept the request. With encryption, the host of this connection \
+             must be a name in the certificate of the server."
                 .to_owned()
         }
         status => format!("The server did not accept the request. Its status is {status}."),
@@ -240,10 +238,7 @@ mod tests {
         };
         let error = explain(StatusCode::NOT_FOUND, "");
         assert!(error.to_string().contains("QUERY_API_ENDPOINTS"), "{error}");
-        let error = explain(
-            StatusCode::BAD_REQUEST,
-            "<title>Error 400 Invalid SNI</title>",
-        );
+        let error = explain(StatusCode::BAD_REQUEST, "");
         assert!(error.to_string().contains("certificate"), "{error}");
         let error = explain(StatusCode::BAD_GATEWAY, "<html>");
         assert!(error.to_string().contains("502 Bad Gateway"), "{error}");

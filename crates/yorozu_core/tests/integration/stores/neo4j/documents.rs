@@ -473,14 +473,10 @@ fn a_canceled_change_leaves_no_transaction() {
 fn the_server_ends_a_forgotten_transaction() {
     let server = TestServer::shared();
     let store = server.open();
-    let settings =
-        "SHOW SETTINGS YIELD name, value WHERE name CONTAINS 'queryapi' RETURN name, value";
-    println!("{:?}", run(&store, settings));
     let path = begin(&server, "CREATE (:Forgotten)");
     // The server looks for old transactions every few seconds.
     thread::sleep(IDLE_LIMIT + Duration::from_secs(8));
     let (status, answer) = server.send("POST", &format!("{path}/commit"), "");
-    println!("{answer}");
     assert_eq!(status, 404, "{answer}");
     assert_eq!(count(&store, &label("Forgotten"), ""), 0);
 }
