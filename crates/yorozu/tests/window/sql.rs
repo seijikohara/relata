@@ -13,6 +13,24 @@ fn a_dangerous_statement_waits_for_the_user(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_mistake_does_not_show_a_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql("staging", "UPDATE customers SET pasword 'hunter2'");
+    desk.press("cmd-enter");
+    desk.click("run-anyway");
+    let masked = "UPDATE customers SET pasword <hidden>";
+    let messages = desk.answers(&sql).0;
+    assert_eq!(messages, ["near \"<hidden>\": syntax error (1)"]);
+    let excerpts = desk.cx.update(|cx| sql.read(cx).excerpts());
+    assert_eq!(excerpts, [masked]);
+    let settings = Store::in_folder(&desk.folder.path().join("settings"));
+    let (history, _) = yorozu::model::History::load(settings);
+    let run = &history.runs()[0];
+    assert_eq!(run.sql, masked);
+    assert!(run.has_failed);
+}
+
+#[gpui_kit::test]
 fn a_protected_connection_refuses_a_change(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let sql = desk.open_sql("production", "SELECT 1; DELETE FROM orders WHERE id = 1");
@@ -157,4 +175,37 @@ fn the_keys_stop_a_statement_in_the_editor(cx: &mut TestAppContext) {
     });
     let (messages, rows) = desk.answers(&sql);
     assert_eq!(rows, [0; 0], "{messages:?}");
+}
+
+#[gpui_kit::test]
+fn a_running_statement_keeps_its_tab(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql("staging", "SELECT 7");
+    desk.begin(|window, cx| window.press("cmd-enter", cx));
+    desk.begin(|window, cx| {
+        let editor = sql.read(cx).editor().clone();
+        editor.update(cx, |editor, cx| editor.replace_all("", window, cx));
+    });
+    let shell = desk.shell.clone();
+    desk.begin(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_sql(Some("staging".into()), "SELECT 8", window, cx);
+        });
+    });
+    let opened = desk.cx.update(|cx| desk.shell.read(cx).sql().cloned());
+    assert_ne!(opened, Some(sql.clone()));
+    desk.finish();
+    assert_eq!(desk.answers(&sql).1, [1]);
+}
+
+#[gpui_kit::test]
+fn the_messages_hide_a_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let statement = "ALTER ROLE leo WITH PASSWORD 'se@cret'";
+    let sql = desk.open_sql("staging", statement);
+    for key in ["cmd-enter", "alt-cmd-e"] {
+        desk.press(key);
+        let texts = desk.cx.update(|cx| sql.read(cx).excerpts());
+        assert_eq!(texts, ["ALTER ROLE leo WITH PASSWORD <hidden>"], "{key}");
+    }
 }

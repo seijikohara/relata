@@ -22,7 +22,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Access, Column, Error, Kind, Notice, Server, ServerError, ServerInfo, Target, Tls, Value,
+    Access, Column, Engine, Error, Kind, Notice, Server, ServerError, ServerInfo, Target, Tls,
+    Value,
     connection::{Connector, KEEPALIVE_TIME},
     link::{CANCEL_TIMEOUT, Link, Sink, Work},
     tls,
@@ -73,6 +74,8 @@ pub(crate) struct MySqlLink {
 }
 
 impl Link for MySqlLink {
+    const ENGINE: Engine = Engine::MySql;
+
     async fn connect(
         connector: &Arc<Connector>,
         password: Option<&SecretString>,

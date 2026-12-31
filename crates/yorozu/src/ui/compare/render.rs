@@ -92,6 +92,7 @@ impl CompareTab {
         let choices: Vec<_> = connections
             .entries()
             .iter()
+            .filter(|entry| entry.saved.engine().is_some())
             .map(|entry| (entry.saved.id.clone(), entry.saved.name.clone()))
             .collect();
         let this = cx.weak_entity();

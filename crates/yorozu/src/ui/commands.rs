@@ -1,15 +1,16 @@
 //! The palette with the tables, the connections, and the commands.
 
 use gpui_kit::{Context, Window};
-use yorozu_core::RelationKind;
+use yorozu_core::{PlaceKind, RelationKind};
 
 use super::{
     Shell,
     palette::{self, Entry},
+    sidebar::{place_icon, place_name},
 };
 use crate::{
     actions::{
-        About, AddConnection, Export, LargerText, NewComparison, NewSql, OpenFile, Refresh,
+        About, AddConnection, Export, LargerText, NewComparison, NewEditor, OpenFile, Refresh,
         ResetTextSize, ShowHistory, ShowSettings, SmallerText, ToggleInspector, ToggleProtection,
         ToggleSidebar,
     },
@@ -25,13 +26,14 @@ impl Shell {
     pub(super) fn show_commands(&self, window: &mut Window, cx: &mut Context<Self>) {
         let entries = [
             self.names(cx),
+            self.place_entries(cx),
             self.connection_entries(cx),
             self.commands(),
             self.history_entries(RECENT_STATEMENTS, cx),
         ]
         .concat();
         palette::open(
-            "Search tables, connections, and commands",
+            "Search names, connections, and commands",
             entries,
             window,
             cx,
@@ -83,6 +85,37 @@ impl Shell {
             }
         }
         entries
+    }
+
+    /// Returns the places of all open databases without SQL.
+    fn place_entries(&self, cx: &Context<Self>) -> Vec<Entry> {
+        let shell = cx.weak_entity();
+        let connections = self.connections().read(cx);
+        let places = connections.entries().iter().flat_map(|entry| {
+            let places = entry.store().map(|open| open.contents());
+            places
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |place| (entry, &place.place))
+        });
+        places
+            .map(|(entry, place)| {
+                let detail = match place.path.as_slice() {
+                    [database, _, ..] => format!("{}, {database}", entry.saved.name),
+                    _ => entry.saved.name.to_string(),
+                };
+                let (shell, id) = (shell.clone(), entry.saved.id.clone());
+                let (name, icon) = (place_name(place), place_icon(place.kind));
+                let place = place.clone();
+                let group = group_name(place.kind);
+                let run = move |window: &mut Window, cx: &mut gpui_kit::App| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.open_place(&id, &place, window, cx);
+                    });
+                };
+                Entry::call(group, icon, name, run).detail(detail)
+            })
+            .collect()
     }
 
     fn connection_entries(&self, cx: &Context<Self>) -> Vec<Entry> {
@@ -148,7 +181,7 @@ impl Shell {
         ];
         let app = "Yorozu";
         let of_app = [
-            Entry::action(app, IconName::FileCode, "New SQL editor", NewSql),
+            Entry::action(app, IconName::FileCode, "New editor", NewEditor),
             Entry::action(
                 app,
                 IconName::GitCompareArrows,
@@ -176,5 +209,16 @@ impl Shell {
             Vec::new()
         };
         [of_tab, of_app.to_vec()].concat()
+    }
+}
+
+/// Returns the title of a group of places in the palette.
+fn group_name(kind: PlaceKind) -> &'static str {
+    match kind {
+        PlaceKind::Database | PlaceKind::KeySpace => "Databases",
+        PlaceKind::Collection | PlaceKind::TimeSeries => "Collections",
+        PlaceKind::View => "Views",
+        PlaceKind::Label => "Labels",
+        PlaceKind::RelationshipType => "Relationships",
     }
 }

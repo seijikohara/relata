@@ -11,7 +11,13 @@
 //! `--all`, the example also renders the states that the documentation does not
 //! show.
 
+mod consoles;
 mod demo;
+mod documents;
+mod keys;
+mod parts;
+
+use demo::stores::{CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, SESSIONS};
 
 use std::{fs::File, io::BufWriter, path::Path, sync::Arc, time::Duration};
 
@@ -36,7 +42,7 @@ use yorozu::{
         table::{TableTab, View},
     },
 };
-use yorozu_core::TableName;
+use yorozu_core::{Backend, DataStore, Place, PlaceKind, TableName};
 
 const WINDOW: Size<Pixels> = size(px(1_280.), px(800.));
 
@@ -69,6 +75,39 @@ impl Scene<'_> {
             self.shell(|shell, window, cx| shell.connect(&id.into(), window, cx))?;
         }
         Ok(())
+    }
+
+    /// Shows the servers without SQL as if the user connected to them, and opens a tab
+    /// with a place of each one.
+    fn open_stores(&mut self) -> Result<()> {
+        let products = Place::new(PlaceKind::Collection, ["shop", "products"]);
+        self.open_store(CATALOG, DocumentServer::new(), &products)?;
+        let customers = Place::new(PlaceKind::Label, ["neo4j", "Customer"]);
+        self.open_store(RECOMMENDATIONS, GraphServer::new(), &customers)?;
+        let keys = Place::new(PlaceKind::KeySpace, ["0"]);
+        self.open_store(SESSIONS, KeyServer::new(), &keys)
+    }
+
+    fn open_store(
+        &mut self,
+        id: &str,
+        backend: impl Backend + 'static,
+        place: &Place,
+    ) -> Result<()> {
+        let connections = self
+            .cx
+            .update(|cx| self.shell.read(cx).connections().clone());
+        self.update(|_, cx| {
+            connections.update(cx, |connections, cx| {
+                let entry = connections.entry(id).context("The connection is missing")?;
+                let profile = entry.saved.profile.clone();
+                let store = DataStore::with_backend(profile, Box::new(backend))?;
+                connections.show_store(id, store, cx);
+                anyhow::Ok(())
+            })
+        })??;
+        let id = id.to_owned().into();
+        self.shell(|shell, window, cx| shell.open_place(&id, place, window, cx))
     }
 
     fn open(&mut self, connection: &str, table: &str) -> Result<()> {
@@ -191,13 +230,13 @@ impl Scene<'_> {
         self.update(|window, cx| window.input(text, cx))
     }
 
-    fn update(&mut self, act: impl FnOnce(&mut Window, &mut gpui_kit::App)) -> Result<()> {
-        self.cx.update_window(self.window, |_, window, cx| {
+    fn update<R>(&mut self, act: impl FnOnce(&mut Window, &mut gpui_kit::App) -> R) -> Result<R> {
+        let result = self.cx.update_window(self.window, |_, window, cx| {
             window.draw(cx).clear(cx);
-            act(window, cx);
+            act(window, cx)
         })?;
         self.cx.run_until_parked();
-        Ok(())
+        Ok(result)
     }
 }
 
@@ -216,6 +255,9 @@ const DOCUMENTED: &[(&str, Act)] = &[
         scene.sql("staging", REPORT, "cmd-up cmd-enter")
     }),
     ("compare", |scene| scene.compare()),
+    ("documents", |scene| scene.documents_table()),
+    ("graph", |scene| scene.graph()),
+    ("keys", |scene| scene.keys_session()),
 ];
 
 const REPORT: &str = "\
@@ -313,6 +355,63 @@ const OTHER: &[(&str, Act)] = &[
         scene.sql("staging", REPORT, "shift-cmd-enter cmd-y")
     }),
     ("other-no-tab", |scene| scene.connect()),
+    ("other-part-trees", |scene| scene.show_trees()),
+    ("other-part-editors", |scene| scene.show_editors()),
+    ("other-part-documents", |scene| {
+        scene.show_document_changes()
+    }),
+    ("other-part-keys", |scene| scene.show_key_changes()),
+    ("other-stores", |scene| scene.open_stores()),
+    ("other-console-documents", |scene| scene.console_documents()),
+    ("other-console-table", |scene| scene.console_table()),
+    ("other-console-messages", |scene| scene.console_messages()),
+    ("other-console-problem", |scene| scene.console_problem()),
+    ("other-console-danger", |scene| scene.console_danger()),
+    ("other-console-examples", |scene| scene.console_examples()),
+    ("other-console-names", |scene| scene.console_names()),
+    ("other-console-export", |scene| scene.console_export()),
+    ("other-graph-node", |scene| scene.graph()),
+    ("other-graph-elements", |scene| scene.graph_elements()),
+    ("other-graph-lines", |scene| scene.graph_lines()),
+    ("other-documents-table", |scene| scene.documents_table()),
+    ("other-documents-changes", |scene| scene.documents_changes()),
+    ("other-documents-review", |scene| scene.documents_review()),
+    ("other-documents-text", |scene| scene.documents_text()),
+    ("other-documents-problem", |scene| scene.documents_problem()),
+    ("other-documents-wrong-value", |scene| {
+        scene.documents_wrong_value()
+    }),
+    ("other-documents-structure", |scene| {
+        scene.documents_structure()
+    }),
+    ("other-documents-empty", |scene| scene.documents_empty()),
+    ("other-documents-menu", |scene| scene.documents_menu()),
+    ("other-documents-nodes", |scene| scene.documents_nodes()),
+    ("other-documents-relationship", |scene| {
+        scene.documents_relationship()
+    }),
+    ("other-documents-export", |scene| scene.documents_export()),
+    ("other-keys-hash", |scene| scene.keys_hash()),
+    ("other-keys-session", |scene| scene.keys_session()),
+    ("other-keys-tree", |scene| scene.keys_tree()),
+    ("other-keys-changes", |scene| scene.keys_changes()),
+    ("other-keys-review", |scene| scene.keys_review()),
+    ("other-keys-document", |scene| scene.keys_document()),
+    ("other-keys-document-text", |scene| {
+        scene.keys_document_text()
+    }),
+    ("other-keys-text", |scene| scene.keys_text()),
+    ("other-keys-text-editor", |scene| scene.keys_text_editor()),
+    ("other-keys-bytes", |scene| scene.keys_bytes()),
+    ("other-keys-stream", |scene| scene.keys_stream()),
+    ("other-keys-unknown", |scene| scene.keys_unknown()),
+    ("other-keys-problem", |scene| scene.keys_problem()),
+    ("other-keys-new", |scene| scene.keys_new()),
+    ("other-keys-expiry", |scene| scene.keys_expiry()),
+    ("other-keys-group-deletion", |scene| {
+        scene.keys_group_deletion()
+    }),
+    ("other-keys-password", |scene| scene.keys_password()),
     ("other-commands", |scene| {
         scene.connect()?;
         scene.press("cmd-k")

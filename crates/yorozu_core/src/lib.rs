@@ -104,9 +104,12 @@ mod changes;
 mod compare;
 mod connection;
 mod control;
+mod data;
 mod engine;
 mod error;
 mod exchange;
+mod flush;
+mod http;
 mod input;
 mod link;
 mod mysql;
@@ -117,6 +120,7 @@ mod script;
 mod session;
 mod sql_server;
 mod sqlite;
+pub mod store;
 mod structure;
 mod suggest;
 mod tls;
@@ -135,18 +139,27 @@ pub use compare::{
 };
 pub use connection::{Connection, ServerInfo};
 pub use control::Control;
+pub use data::{Data, Fields, Node, Relationship, SyntaxProblem, Typed, field};
 pub use engine::Engine;
 pub use error::{Error, ServerError};
 pub use exchange::{
     CHANGE_SET_ROWS, Delimiter, Exporter, Format, Import, ImportCheck, ImportOptions,
     ImportPreview, ImportProblem, ImportedRows, InsertTarget, TextEncoding, export_rows,
 };
+pub use flush::flush;
 pub use input::InvalidValue;
 pub use password::Password;
-pub use profile::{Profile, Server, Target, Tls, Tunnel};
+pub use profile::{Cluster, DatabaseKind, Profile, Server, Target, Tls, Tunnel};
 pub use script::{Refusal, ScriptStatement, plan_script};
 pub use session::{
     Access, Change, Cursor, DEFAULT_LIMIT, Event, Notice, Outcome, Session, Statement,
+};
+#[doc(inline)]
+pub use store::{
+    Backend, ChangePlan, ChangeReport, Command, Console, DataStore, Document, DocumentChange,
+    DocumentPage, DocumentQuery, Documents, KeyChange, KeyContent, KeyEntry, KeyItems, KeyKind,
+    KeyName, KeyPage, KeyQuery, Keys, Language, Listing, Mark, Opens, Permit, Place, PlaceEntry,
+    PlaceKind, Reply, StoreKind, StreamEntry, Structure, TypeName,
 };
 pub use structure::{
     ColumnDefinition, ForeignKey, Index, Object, Relation, RelationKind, Routine, RoutineKind,

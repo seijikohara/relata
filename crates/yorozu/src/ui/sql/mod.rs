@@ -1,7 +1,8 @@
 //! A tab with an SQL editor and the results of its statements.
 
 mod answers;
-mod complete;
+pub(in crate::ui) mod complete;
+pub(in crate::ui) mod log;
 mod render;
 mod run;
 
@@ -22,10 +23,7 @@ use gpui_kit::{
 use yorozu_core::{Control, Engine, Refusal, ScriptStatement, Session};
 use yorozu_sql::{FormatOptions, KeywordCase, format, statement_at};
 
-use self::{
-    answers::{Answer, LogLine},
-    complete::Names,
-};
+use self::{answers::Answer, complete::Names, log::LogLine};
 use crate::{
     model::{ConnectionId, Connections, History, drafts::Draft},
     settings::Settings,
@@ -33,7 +31,10 @@ use crate::{
 };
 
 /// The widest list of suggestions. A condition of a join is long.
-const SUGGESTION_WIDTH: f32 = 520.;
+pub(in crate::ui) const SUGGESTION_WIDTH: f32 = 520.;
+/// The characters after which the editor shows suggestions, together with
+/// letters and digits.
+const TRIGGERS: [&str; 5] = [".", "_", "\"", "`", "["];
 
 /// What the window has to do for the editor.
 #[derive(Clone, Debug)]
@@ -115,8 +116,15 @@ impl SqlTab {
                 .placeholder("Write SQL, and press ⌘Return to run the statement at the cursor")
                 .default_value(draft.sql)
         });
+        let tab = cx.weak_entity();
         let names = Names {
-            tab: cx.weak_entity(),
+            suggest: Box::new(move |script, offset, cx| {
+                let tab = tab.upgrade()?;
+                let tab = tab.read(cx);
+                let open = tab.connections.read(cx).open(tab.id.as_deref()?)?;
+                Some(open.catalog.suggest(script, offset))
+            }),
+            triggers: &TRIGGERS,
         };
         let mark = editor.update(cx, |editor, cx| {
             let completion = editor.lsp_mut();
@@ -179,6 +187,13 @@ impl SqlTab {
         self.log.iter().map(|line| &line.title)
     }
 
+    /// Returns the beginnings of the statements in the messages and in the results.
+    pub fn excerpts(&self) -> Vec<String> {
+        let messages = self.log.iter().map(|line| &line.detail);
+        let results = self.answers.iter().map(|answer| &answer.statement);
+        messages.chain(results).map(ToString::to_string).collect()
+    }
+
     /// Returns the grids with the results.
     pub fn grids(&self) -> impl Iterator<Item = &Entity<Grid>> {
         self.answers.iter().map(|answer| &answer.grid)
@@ -188,6 +203,7 @@ impl SqlTab {
     pub fn draft(&self, cx: &App) -> Draft {
         Draft {
             connection: self.id.clone(),
+            place: None,
             sql: self.editor.read(cx).value(),
         }
     }
@@ -195,6 +211,12 @@ impl SqlTab {
     /// Returns whether the editor has no text.
     pub fn is_empty(&self, cx: &App) -> bool {
         self.editor.read(cx).text().len() == 0
+    }
+
+    /// Returns whether the tab can take another text. The result of a running command
+    /// belongs to the previous one.
+    pub fn is_free(&self, cx: &App) -> bool {
+        self.is_empty(cx) && !self.is_running()
     }
 
     /// Replaces the text and the connection.
@@ -208,7 +230,7 @@ impl SqlTab {
 
     fn engine(&self, cx: &App) -> Option<Engine> {
         let connections = self.connections.read(cx);
-        Some(connections.entry(self.id.as_deref()?)?.saved.engine())
+        connections.entry(self.id.as_deref()?)?.saved.engine()
     }
 
     /// Returns whether the user can select another connection. Another

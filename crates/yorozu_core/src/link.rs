@@ -6,7 +6,7 @@ use secrecy::SecretString;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Access, Column, Error, Event, Notice, Row, ServerInfo, Value, connection::Connector,
+    Access, Column, Engine, Error, Event, Notice, Row, ServerInfo, Value, connection::Connector,
     worker::Sender,
 };
 
@@ -47,6 +47,8 @@ impl<'a> Work<'a> {
 /// A method returns [`Error::ConnectionLost`] or [`Error::CancelFailed`] if the
 /// connection is not usable any more.
 pub(crate) trait Link: Sized {
+    /// The kind of the database.
+    const ENGINE: Engine;
     /// Whether [`Work::is_read_only`] also works in an open transaction.
     const GUARDS_OPEN_TRANSACTION: bool = false;
 

@@ -4,7 +4,7 @@ use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Engine;
+use crate::{Engine, StoreKind};
 
 /// The connect timeout of a new profile.
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -33,6 +33,39 @@ pub enum Target {
     Sqlite(PathBuf),
     /// Microsoft SQL Server.
     SqlServer(Server),
+    /// MongoDB, or a database with its protocol.
+    MongoDb(Cluster),
+    /// Redis or Valkey. The name of the first database is its number.
+    Redis(Server),
+    /// Neo4j. The port belongs to the HTTP API.
+    Neo4j(Server),
+}
+
+/// The kind of a database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DatabaseKind {
+    /// A database with SQL. [`Connection`](crate::Connection) opens it.
+    Sql(Engine),
+    /// A database without SQL. [`DataStore`](crate::DataStore) opens it.
+    Store(StoreKind),
+}
+
+impl DatabaseKind {
+    /// Returns the name for the screen.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sql(engine) => engine.name(),
+            Self::Store(kind) => kind.name(),
+        }
+    }
+
+    /// Returns the port that a new installation uses. A file has no port.
+    pub fn default_port(self) -> Option<u16> {
+        match self {
+            Self::Sql(engine) => engine.default_port(),
+            Self::Store(kind) => Some(kind.default_port()),
+        }
+    }
 }
 
 /// The address and the sign-in of a server.
@@ -43,7 +76,7 @@ pub struct Server {
     pub host: String,
     /// The TCP port.
     pub port: u16,
-    /// The user name.
+    /// The user name. The text can be empty for a server without a sign-in.
     pub user: String,
     /// The first database. The server selects one if this field is `None`.
     pub database: Option<String>,
@@ -51,6 +84,20 @@ pub struct Server {
     pub tls: Tls,
     /// The SSH server between this Mac and the database.
     pub tunnel: Option<Tunnel>,
+}
+
+/// The address and the sign-in of a MongoDB server or of a group of servers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cluster {
+    /// One server of the group, and the sign-in.
+    pub server: Server,
+    /// Whether the name of the server stands for a list of servers in the DNS, as in a
+    /// URL with `mongodb+srv`. The list contains the ports.
+    #[serde(default)]
+    pub is_seed_list: bool,
+    /// More settings as in a URL, such as `replicaSet=rs0&authSource=admin`.
+    #[serde(default)]
+    pub options: String,
 }
 
 /// The encryption of a connection.
@@ -100,21 +147,27 @@ impl Profile {
     }
 
     /// Returns the kind of the database.
-    pub fn engine(&self) -> Engine {
+    pub fn kind(&self) -> DatabaseKind {
         match self.target {
-            Target::MySql(_) => Engine::MySql,
-            Target::PostgreSql(_) => Engine::PostgreSql,
-            Target::Sqlite(_) => Engine::Sqlite,
-            Target::SqlServer(_) => Engine::SqlServer,
+            Target::MySql(_) => DatabaseKind::Sql(Engine::MySql),
+            Target::PostgreSql(_) => DatabaseKind::Sql(Engine::PostgreSql),
+            Target::Sqlite(_) => DatabaseKind::Sql(Engine::Sqlite),
+            Target::SqlServer(_) => DatabaseKind::Sql(Engine::SqlServer),
+            Target::MongoDb(_) => DatabaseKind::Store(StoreKind::MongoDb),
+            Target::Redis(_) => DatabaseKind::Store(StoreKind::Redis),
+            Target::Neo4j(_) => DatabaseKind::Store(StoreKind::Neo4j),
         }
     }
 
     /// Returns the server, or `None` for a file.
     pub fn server(&self) -> Option<&Server> {
         match &self.target {
-            Target::MySql(server) | Target::PostgreSql(server) | Target::SqlServer(server) => {
-                Some(server)
-            }
+            Target::MySql(server)
+            | Target::PostgreSql(server)
+            | Target::SqlServer(server)
+            | Target::Redis(server)
+            | Target::Neo4j(server) => Some(server),
+            Target::MongoDb(cluster) => Some(&cluster.server),
             Target::Sqlite(_) => None,
         }
     }
@@ -140,5 +193,17 @@ mod tests {
         profile.is_protected = true;
         let text = serde_json::to_string(&profile).unwrap();
         assert_eq!(serde_json::from_str::<Profile>(&text).unwrap(), profile);
+    }
+
+    #[test]
+    fn a_cluster_needs_only_its_server() {
+        let text = r#"{ "server": { "host": "db", "port": 27017, "user": "", "database": null,
+            "tls": "Off", "tunnel": null } }"#;
+        let cluster: Cluster = serde_json::from_str(text).unwrap();
+        assert!(!cluster.is_seed_list);
+        let profile = Profile::new(Target::MongoDb(cluster));
+        assert_eq!(profile.kind(), DatabaseKind::Store(StoreKind::MongoDb));
+        assert_eq!(profile.server().unwrap().host, "db");
+        assert_eq!(profile.kind().default_port(), Some(27017));
     }
 }

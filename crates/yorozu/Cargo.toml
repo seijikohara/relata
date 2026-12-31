@@ -12,7 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-anyhow.workspace = true
+base64.workspace = true
 env_logger.workspace = true
 futures-channel.workspace = true
 futures-util.workspace = true
@@ -29,5 +29,6 @@ tempfile.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
+anyhow.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 image.workspace = true

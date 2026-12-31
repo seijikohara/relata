@@ -78,6 +78,11 @@ pub fn digits(number: usize) -> String {
     text
 }
 
+/// Returns whether JSON has a form for a number. `NaN` and an infinite number have none.
+pub fn is_json_number(number: &str) -> bool {
+    serde_json::from_str::<serde_json::Number>(number).is_ok()
+}
+
 /// Returns a path with `~` instead of the home folder.
 pub fn path(path: &Path) -> String {
     std::env::home_dir()
@@ -197,5 +202,15 @@ mod tests {
         assert_eq!(path(&home), "~");
         assert_eq!(path(&home.join("work/app")), "~/work/app");
         assert_eq!(path(Path::new("/tmp")), "/tmp");
+    }
+
+    #[test]
+    fn some_numbers_have_no_form_in_json() {
+        for number in ["0", "-1.50", "1e400", "123456789012345678901234567890"] {
+            assert!(is_json_number(number), "{number}");
+        }
+        for number in ["NaN", "inf", "-Infinity", ""] {
+            assert!(!is_json_number(number), "{number}");
+        }
     }
 }

@@ -3,20 +3,18 @@
 use std::{ops::Range, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AppContext as _, AsyncWindowContext, Context, Focusable as _, SharedString, WeakEntity, Window,
-    component::{
-        highlighter::{Diagnostic, DiagnosticSeverity},
-        input::RopeExt as _,
-    },
+    App, AppContext as _, AsyncWindowContext, Context, Focusable as _, SharedString, WeakEntity,
+    Window,
 };
 use yorozu_core::{
-    Connection, Control, Cursor, Error, Outcome, ScriptStatement, Session, plan_script,
+    Connection, Control, Cursor, Error, Notice, Outcome, ScriptStatement, Session, plan_script,
 };
-use yorozu_sql::mask_secrets;
+use yorozu_sql::{mask_failed_statement, mask_message, mask_secrets};
 
 use super::{
     Activity, Question, Shown, SqlEvent, SqlTab,
-    answers::{Answer, Collected, LogLine, Tone, excerpt},
+    answers::{Answer, Collected},
+    log::{LogLine, Tone, excerpt, mark_problem},
 };
 use crate::{
     format,
@@ -119,7 +117,7 @@ impl SqlTab {
         self.answers.clear();
         self.log.clear();
         self.shown = Shown::Log;
-        self.set_problem(None, cx);
+        mark_problem(&self.editor, None, cx);
         let limit = Settings::get(cx).result_limit();
         let session = self.session.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -167,20 +165,30 @@ impl SqlTab {
             .as_ref()
             .map(|outcome| outcome.elapsed)
             .unwrap_or_default();
-        self.remember(text, &collected, elapsed, result.is_err(), time, cx);
-        let notices = collected.notices.iter().map(LogLine::of_notice);
-        self.log.extend(notices);
+        let masked = self.mask(text, result.is_err(), cx);
+        self.remember(&masked, &collected, elapsed, result.is_err(), time, cx);
+        if let Some(engine) = self.engine(cx) {
+            // A warning can repeat a value of the statement.
+            let notices = collected.notices.iter().map(|notice| Notice {
+                text: mask_message(engine.dialect(), text, &notice.text),
+                ..notice.clone()
+            });
+            self.log
+                .extend(notices.map(|notice| LogLine::of_notice(&notice)));
+        }
         if collected.tables.is_empty() && result.is_ok() {
             let effect = self
                 .engine(cx)
                 .map(|engine| collected.effect(engine.dialect(), text));
             let line = LogLine::new(Tone::Good, effect.unwrap_or_default());
-            self.log.push(line.detail(excerpt(text)).elapsed(elapsed));
+            self.log
+                .push(line.detail(excerpt(&masked)).elapsed(elapsed));
         }
         for table in collected.tables {
             let columns = table.columns.unwrap_or_default();
             let source = statement.statement.clone();
-            let answer = Answer::new(source, columns, table.rows, elapsed, window, cx);
+            let shown = excerpt(&masked).into();
+            let answer = Answer::new(shown, source, columns, table.rows, elapsed, window, cx);
             self.answers.push(answer);
         }
         match result {
@@ -197,10 +205,11 @@ impl SqlTab {
                 }
                 let start = statement.range.start;
                 let line = match error {
-                    Error::Canceled => LogLine::new(Tone::Warning, "Stopped").detail(excerpt(text)),
+                    Error::Canceled => LogLine::new(Tone::Warning, "Stopped"),
                     error => LogLine::of_error(&error, text, start),
                 };
-                self.set_problem(Some(&line), cx);
+                let line = line.detail(excerpt(&masked));
+                mark_problem(&self.editor, Some(&line), cx);
                 self.log.push(line);
                 self.shown = Shown::Log;
                 cx.notify();
@@ -260,67 +269,43 @@ impl SqlTab {
         cx.notify();
     }
 
-    /// Underlines the part of the text that caused an error.
-    fn set_problem(&mut self, line: Option<&LogLine>, cx: &mut Context<Self>) {
-        self.editor.update(cx, |editor, cx| {
-            let text = editor.text().clone();
-            let Some(diagnostics) = editor.diagnostics_mut() else {
-                return;
-            };
-            diagnostics.reset(&text);
-            if let Some((line, start)) = line.and_then(|line| Some((line, line.position?))) {
-                let start = start.min(text.len());
-                let word = text
-                    .slice(start..)
-                    .chars()
-                    .take_while(|character| character.is_alphanumeric() || *character == '_')
-                    .map(char::len_utf8)
-                    .sum::<usize>();
-                let end = (start + word.max(1)).min(text.len());
-                let range = text.offset_to_position(start)..text.offset_to_position(end);
-                diagnostics.push(
-                    Diagnostic::new(range, line.title.clone())
-                        .with_severity(DiagnosticSeverity::Error),
-                );
-            }
-            cx.notify();
-        });
+    /// Returns a statement without its passwords. A statement that failed can have a
+    /// mistake before a password.
+    fn mask(&self, sql: &str, has_failed: bool, cx: &App) -> String {
+        match self.engine(cx) {
+            Some(engine) if has_failed => mask_failed_statement(engine.dialect(), sql),
+            Some(engine) => mask_secrets(engine.dialect(), sql),
+            // The user deleted the connection, so nobody knows the language.
+            None => String::new(),
+        }
     }
 
-    /// Moves the cursor to an error.
-    pub(super) fn go_to(&mut self, position: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor.update(cx, |editor, cx| {
-            let position = editor.text().offset_to_position(position);
-            editor.set_cursor_position(position, window, cx);
-            editor.focus(window, cx);
-        });
-    }
-
-    /// Adds a statement to the history, without its passwords.
+    /// Adds a statement to the history. `masked` is its text without the passwords.
     fn remember(
         &self,
-        sql: &str,
+        masked: &str,
         collected: &Collected,
         duration: Duration,
         has_failed: bool,
         time: i64,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self
+        let entry = self
             .id
             .as_ref()
-            .and_then(|id| self.connections.read(cx).entry(id))
-        else {
+            .and_then(|id| self.connections.read(cx).entry(id));
+        let Some(entry) = entry else {
             return;
         };
         let run = Run {
-            sql: mask_secrets(entry.saved.engine().dialect(), sql).into(),
+            sql: masked.to_owned().into(),
             connection: entry.saved.id.clone(),
             connection_name: entry.saved.name.clone(),
             time,
             duration,
             rows: collected.row_count(),
             has_failed,
+            place: None,
         };
         self.history.update(cx, |history, _| history.add(run));
     }
@@ -359,13 +344,15 @@ impl SqlTab {
         };
         answer.is_reading = false;
         let (source, elapsed) = (answer.source.clone(), answer.elapsed);
+        let shown = answer.statement.clone();
         let mut last = index;
         for table in collected.tables {
             match table.columns {
                 None => self.answers[last].add(table.rows, cx),
                 Some(columns) => {
+                    let (shown, source) = (shown.clone(), source.clone());
                     let answer =
-                        Answer::new(source.clone(), columns, table.rows, elapsed, window, cx);
+                        Answer::new(shown, source, columns, table.rows, elapsed, window, cx);
                     last += 1;
                     self.answers.insert(last, answer);
                 }
@@ -404,7 +391,7 @@ impl SqlTab {
         self.answers.clear();
         self.log.clear();
         self.shown = Shown::Log;
-        self.set_problem(None, cx);
+        mark_problem(&self.editor, None, cx);
         let control = self.start("Reading the plan…", cx);
         let session = self.session.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -420,14 +407,16 @@ impl SqlTab {
             });
             let result = explaining.await;
             let _ = this.update(cx, |this, cx| {
+                let masked = this.mask(&sql, result.is_err(), cx);
                 let line = match result {
                     Ok(plan) => LogLine {
                         text: Some(plan.into()),
-                        ..LogLine::new(Tone::Plain, "Plan").detail(excerpt(&sql))
+                        ..LogLine::new(Tone::Plain, "Plan")
                     },
                     Err(error) => LogLine::of_error(&error, &sql, statement.range.start),
                 };
-                this.set_problem(Some(&line), cx);
+                let line = line.detail(excerpt(&masked));
+                mark_problem(&this.editor, Some(&line), cx);
                 this.log.push(line);
                 this.finish(cx);
             });

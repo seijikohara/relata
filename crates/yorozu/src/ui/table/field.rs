@@ -5,7 +5,7 @@
 //! position in the grid.
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
@@ -76,6 +76,17 @@ impl TableTab {
     pub fn editing_cell(&self) -> Option<(usize, usize)> {
         let field = self.field.as_ref()?;
         Some((field.position, field.column))
+    }
+
+    /// Returns whether the open field has another text than its first one.
+    pub(super) fn has_new_text(&self, cx: &App) -> bool {
+        self.field.as_ref().is_some_and(|field| {
+            let text = match &field.lines {
+                Some(lines) => Some(lines.input.read(cx).value()),
+                None => self.grid.read(cx).field_text(cx),
+            };
+            text.is_some_and(|text| text != field.initial)
+        })
     }
 
     /// Returns whether the details of the row contain the open field.

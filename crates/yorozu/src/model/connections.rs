@@ -1,5 +1,7 @@
 //! The connections, their state, and the names in their databases.
 
+mod places;
+
 use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime},
@@ -9,9 +11,11 @@ use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, EventEmitter, SharedString, Task, WeakEntity,
 };
 use yorozu_core::{
-    Catalog, ColumnDefinition, Connection, Control, Engine, Error, ForeignKey, Password, Relation,
-    Routine, Schema, TableName,
+    Catalog, ColumnDefinition, Connection, Control, DataStore, DatabaseKind, Engine, Error,
+    ForeignKey, Password, Profile, Relation, Routine, Schema, ServerInfo, TableName,
 };
+
+pub use self::places::{OpenStore, PlaceList};
 
 use super::{ConnectionId, PasswordSource, SavedConnection};
 use crate::{secrets::Secrets, store::Store};
@@ -50,9 +54,17 @@ pub enum State {
     /// The value cancels the attempt.
     Connecting(Control),
     Open(Open),
+    Store(OpenStore),
 }
 
-/// An open connection.
+/// A database that accepted the sign-in.
+#[derive(Debug)]
+pub enum Opened {
+    Sql(Connection),
+    Store(DataStore),
+}
+
+/// An open connection to a database with SQL.
 #[derive(Debug)]
 pub struct Open {
     pub connection: Arc<Connection>,
@@ -61,8 +73,14 @@ pub struct Open {
     pub catalog: Catalog,
     /// The reason why the app cannot read the schemas.
     pub problem: Option<SharedString>,
-    /// When the connection rejects changes again.
-    protects_at: Option<Deadline>,
+    permission: Permission,
+}
+
+/// The time in which a protected connection accepts changes.
+#[derive(Debug, Default)]
+struct Permission {
+    ends_at: Option<Deadline>,
+    /// Protects the connection at the end.
     _expiry: Option<Task<()>>,
 }
 
@@ -119,31 +137,99 @@ pub enum ConnectionsEvent {
 
 impl EventEmitter<ConnectionsEvent> for Connections {}
 
-impl Entry {
-    /// Returns the open connection.
-    pub fn open(&self) -> Option<&Open> {
-        match &self.state {
-            State::Open(open) => Some(open),
-            State::Closed | State::Connecting(_) => None,
+impl Opened {
+    /// Connects to a database of any kind. The function blocks until the sign-in ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the password command, the SSH tunnel, or the sign-in fails.
+    pub fn open(profile: Profile, password: Password, control: &Control) -> Result<Self, Error> {
+        Ok(match profile.kind() {
+            DatabaseKind::Sql(_) => Self::Sql(Connection::open(profile, password, control)?),
+            DatabaseKind::Store(_) => Self::Store(DataStore::open(profile, password, control)?),
+        })
+    }
+
+    /// Describes the server.
+    pub fn info(&self) -> ServerInfo {
+        match self {
+            Self::Sql(connection) => connection.info().clone(),
+            Self::Store(store) => store.info(),
         }
     }
 
-    /// Returns whether the connection rejects changes now.
-    pub fn is_protected(&self) -> bool {
-        match self.open() {
-            Some(open) => !open.connection.allows_changes(),
-            None => self.saved.profile.is_protected,
+    /// Ends the connection, and waits for the server.
+    pub fn close(&self) {
+        match self {
+            Self::Sql(connection) => {
+                connection.close();
+            }
+            Self::Store(store) => store.close(),
         }
     }
 }
 
-impl Open {
-    /// Returns the time until the connection rejects changes again.
-    pub fn remaining_time(&self, cx: &App) -> Option<Duration> {
-        let deadline = self.protects_at?;
-        Some(deadline.remaining(cx.background_executor().now(), SystemTime::now()))
+impl Entry {
+    /// Returns the open connection to a database with SQL.
+    pub fn open(&self) -> Option<&Open> {
+        match &self.state {
+            State::Open(open) => Some(open),
+            State::Closed | State::Connecting(_) | State::Store(_) => None,
+        }
     }
 
+    /// Returns the open database without SQL.
+    pub fn store(&self) -> Option<&OpenStore> {
+        match &self.state {
+            State::Store(open) => Some(open),
+            State::Closed | State::Connecting(_) | State::Open(_) => None,
+        }
+    }
+
+    /// Returns whether the app is connected.
+    pub fn is_open(&self) -> bool {
+        matches!(self.state, State::Open(_) | State::Store(_))
+    }
+
+    /// Returns whether the connection rejects changes now.
+    pub fn is_protected(&self) -> bool {
+        match &self.state {
+            State::Open(open) => !open.connection.allows_changes(),
+            State::Store(open) => !open.store.allows_changes(),
+            State::Closed | State::Connecting(_) => self.saved.profile.is_protected,
+        }
+    }
+
+    /// Returns the time until the connection rejects changes again.
+    pub fn remaining_time(&self, cx: &App) -> Option<Duration> {
+        let permission = match &self.state {
+            State::Open(open) => &open.permission,
+            State::Store(open) => &open.permission,
+            State::Closed | State::Connecting(_) => return None,
+        };
+        let now = cx.background_executor().now();
+        Some(permission.ends_at?.remaining(now, SystemTime::now()))
+    }
+
+    /// Allows or rejects changes. Returns `None` without an open connection.
+    fn set_permission(&mut self, permission: Permission) -> Option<()> {
+        let allows_changes = permission.ends_at.is_some();
+        match &mut self.state {
+            State::Open(open) => {
+                open.connection.set_allows_changes(allows_changes);
+                open.permission = permission;
+            }
+            State::Store(open) => {
+                open.store.set_allows_changes(allows_changes);
+                open.permission = permission;
+            }
+            State::Closed | State::Connecting(_) => return None,
+        }
+        Some(())
+    }
+}
+
+impl Open {
     /// Returns the schema that statements use without a qualification.
     pub fn default_schema(&self) -> Option<&SchemaEntry> {
         let name = default_schema_name(&self.connection);
@@ -191,7 +277,7 @@ impl Connections {
         self.entries.iter_mut().find(|entry| entry.saved.id == id)
     }
 
-    /// Returns the open connection.
+    /// Returns the open connection to a database with SQL.
     pub fn open(&self, id: &str) -> Option<&Open> {
         self.entry(id)?.open()
     }
@@ -199,7 +285,7 @@ impl Connections {
     fn open_mut(&mut self, id: &str) -> Option<&mut Open> {
         match &mut self.entry_mut(id)?.state {
             State::Open(open) => Some(open),
-            State::Closed | State::Connecting(_) => None,
+            State::Closed | State::Connecting(_) | State::Store(_) => None,
         }
     }
 
@@ -290,7 +376,7 @@ impl Connections {
             let control = control.clone();
             async move {
                 let password = read_password(&saved, password, secrets.as_ref())?;
-                Connection::open(saved.profile, password, &control)
+                Opened::open(saved.profile, password, &control)
                     .map_err(|error| SharedString::from(error.to_string()))
             }
         });
@@ -310,36 +396,46 @@ impl Connections {
         &mut self,
         id: ConnectionId,
         control: &Control,
-        result: Result<Connection, SharedString>,
+        result: Result<Opened, SharedString>,
         cx: &mut Context<Self>,
     ) {
         // The user can have canceled the attempt, or deleted the connection.
         let Some(entry) = self.entry_mut(&id).filter(|_| !control.is_canceled()) else {
-            if let Ok(connection) = result {
-                cx.background_spawn(async move { connection.close() })
-                    .detach();
+            if let Ok(opened) = result {
+                cx.background_spawn(async move { opened.close() }).detach();
             }
             return;
         };
         match result {
-            Ok(connection) => {
+            Ok(opened) => self.finish(id, opened, cx),
+            Err(error) => {
+                entry.state = State::Closed;
+                cx.emit(ConnectionsEvent::Failed(id, error));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Uses a database that accepted the sign-in.
+    fn finish(&mut self, id: ConnectionId, opened: Opened, cx: &mut Context<Self>) {
+        let Some(entry) = self.entry_mut(&id) else {
+            return;
+        };
+        entry.state = match opened {
+            Opened::Sql(connection) => {
                 let schema = default_schema_name(&connection).map(str::to_owned);
-                entry.state = State::Open(Open {
+                State::Open(Open {
                     catalog: Catalog::new(connection.engine(), schema.into_iter().collect()),
                     connection: Arc::new(connection),
                     schemas: Vec::new(),
                     problem: None,
-                    protects_at: None,
-                    _expiry: None,
-                });
-                self.refresh(&id, cx);
-                cx.emit(ConnectionsEvent::Opened(id));
+                    permission: Permission::default(),
+                })
             }
-            Err(error) => {
-                entry.state = State::Closed;
-                cx.emit(ConnectionsEvent::Failed(id, error));
-            }
-        }
+            Opened::Store(store) => State::Store(OpenStore::new(store)),
+        };
+        self.refresh(&id, cx);
+        cx.emit(ConnectionsEvent::Opened(id));
         cx.notify();
     }
 
@@ -352,9 +448,13 @@ impl Connections {
         match std::mem::take(&mut entry.state) {
             State::Closed => return,
             State::Connecting(control) => control.cancel(),
+            // The functions wait for the server.
             State::Open(open) => {
-                // The function waits for the server.
                 cx.background_spawn(async move { open.connection.close() })
+                    .detach();
+            }
+            State::Store(open) => {
+                cx.background_spawn(async move { open.store.close() })
                     .detach();
             }
         }
@@ -364,21 +464,20 @@ impl Connections {
 
     /// Ends all connections. The task ends when the servers have answered.
     pub fn close_all(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let open: Vec<Arc<Connection>> = self
+        let closing: Vec<Task<()>> = self
             .entries
             .iter_mut()
             .filter_map(|entry| match std::mem::take(&mut entry.state) {
-                State::Open(open) => Some(open.connection),
+                State::Open(open) => Some(cx.background_spawn(async move {
+                    open.connection.close();
+                })),
+                State::Store(open) => Some(cx.background_spawn(async move { open.store.close() })),
                 State::Connecting(control) => {
                     control.cancel();
                     None
                 }
                 State::Closed => None,
             })
-            .collect();
-        let closing: Vec<Task<bool>> = open
-            .into_iter()
-            .map(|connection| cx.background_spawn(async move { connection.close() }))
             .collect();
         cx.background_spawn(async move {
             for closing in closing {
@@ -404,26 +503,25 @@ impl Connections {
                 let _ = this.update(cx, |this, cx| this.protect(&id, cx));
             }
         });
-        if let Some(open) = self.open_mut(id) {
-            open.connection.set_allows_changes(true);
-            open.protects_at = Some(deadline);
-            open._expiry = Some(expiry);
-        }
+        let permission = Permission {
+            ends_at: Some(deadline),
+            _expiry: Some(expiry),
+        };
+        self.entry_mut(id)
+            .and_then(|entry| entry.set_permission(permission));
         cx.notify();
     }
 
     /// Rejects changes in a protected connection again.
     pub fn protect(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(open) = self.open_mut(id) {
-            open.connection.set_allows_changes(false);
-            open.protects_at = None;
-            open._expiry = None;
-        }
+        self.entry_mut(id)
+            .and_then(|entry| entry.set_permission(Permission::default()));
         cx.notify();
     }
 
     /// Reads the names in the database again.
     pub fn refresh(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.read_places(id, None, cx);
         let Some(open) = self.open(id) else {
             return;
         };
@@ -612,7 +710,7 @@ fn read_password(
             Ok(Some(password)) => Ok(Password::text(password)),
             Ok(None) => Err(
                 "The Keychain has no password for this connection. Edit the connection, and \
-                 enter the password again."
+                 enter the password again. If the server needs no password, select “No password”."
                     .into(),
             ),
             Err(error) => Err(format!(

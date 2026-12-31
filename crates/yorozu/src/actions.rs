@@ -46,7 +46,7 @@ actions!(
         /// Opens a SQLite file.
         OpenFile,
         /// Opens an SQL editor.
-        NewSql,
+        NewEditor,
         /// Opens a comparison.
         NewComparison,
         /// Closes the tab.
@@ -167,7 +167,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-,", ShowSettings, window),
         KeyBinding::new("cmd-n", AddConnection, window),
         KeyBinding::new("cmd-o", OpenFile, window),
-        KeyBinding::new("cmd-t", NewSql, window),
+        KeyBinding::new("cmd-t", NewEditor, window),
         KeyBinding::new("shift-cmd-d", NewComparison, window),
         KeyBinding::new("cmd-w", CloseTab, window),
         KeyBinding::new("shift-cmd-w", CloseWindow, window),
@@ -292,7 +292,7 @@ fn menus() -> Vec<Menu> {
         menu(
             "File",
             vec![
-                MenuItem::action("New SQL Editor", NewSql),
+                MenuItem::action("New Editor", NewEditor),
                 MenuItem::action("New Comparison", NewComparison),
                 MenuItem::separator(),
                 MenuItem::action("Add Connection…", AddConnection),
