@@ -30,7 +30,7 @@ use gpui_kit::{
 use tempfile::{Builder, NamedTempFile};
 use yorozu_core::{
     Column, Control, Data, DataStore, DocumentQuery, Error, Exporter, Format, Kind, Mark, Place,
-    StoreKind, Value,
+    StoreKind, Value, flush,
 };
 
 use super::{DocumentsTab, documents, json};
@@ -175,7 +175,7 @@ fn write(
             write_json(source, kind, &file, path, control, on_progress)?
         }
     };
-    file.as_file().sync_all().map_err(failed)?;
+    flush(file.as_file()).map_err(failed)?;
     if control.is_canceled() {
         return Err(Error::Canceled);
     }

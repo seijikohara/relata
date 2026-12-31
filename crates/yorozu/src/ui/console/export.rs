@@ -21,7 +21,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use yorozu_core::{Data, Error, StoreKind};
+use yorozu_core::{Data, Error, StoreKind, flush};
 
 use super::{
     ConsoleTab,
@@ -194,7 +194,7 @@ fn write(value: &Data, kind: FileKind, store: StoreKind, path: &Path) -> Result<
     let folder = path.parent().unwrap_or(Path::new("."));
     let file = builder.tempfile_in(folder).map_err(failed)?;
     write_to(BufWriter::new(&file), value, kind, store).map_err(failed)?;
-    file.as_file().sync_all().map_err(failed)?;
+    flush(file.as_file()).map_err(failed)?;
     file.persist(path).map_err(|error| failed(error.error))?;
     Ok(())
 }

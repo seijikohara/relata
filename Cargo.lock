@@ -9928,6 +9928,7 @@ dependencies = [
  "postgres-protocol",
  "redis",
  "rusqlite",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "secrecy",

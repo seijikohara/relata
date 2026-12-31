@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tempfile::NamedTempFile;
+use yorozu_core::flush;
 
 /// Reads and writes the files of the app.
 #[derive(Clone, Debug)]
@@ -189,7 +190,7 @@ impl Store {
         // these permissions.
         let mut file = NamedTempFile::new_in(folder)?;
         file.write_all(&serde_json::to_vec_pretty(content)?)?;
-        file.as_file().sync_all()?;
+        flush(file.as_file())?;
         file.persist(folder.join(name))
             .map_err(|error| error.error)?;
         Ok(())

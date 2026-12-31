@@ -108,6 +108,7 @@ mod data;
 mod engine;
 mod error;
 mod exchange;
+mod flush;
 mod http;
 mod input;
 mod link;
@@ -145,6 +146,7 @@ pub use exchange::{
     CHANGE_SET_ROWS, Delimiter, Exporter, Format, Import, ImportCheck, ImportOptions,
     ImportPreview, ImportProblem, ImportedRows, InsertTarget, TextEncoding, export_rows,
 };
+pub use flush::flush;
 pub use input::InvalidValue;
 pub use password::Password;
 pub use profile::{Cluster, DatabaseKind, Profile, Server, Target, Tls, Tunnel};
