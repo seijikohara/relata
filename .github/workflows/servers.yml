@@ -64,6 +64,14 @@ jobs:
           copy "redis:$REDIS" /usr/local/lib/redis/modules redis-modules
           copy "valkey/valkey:$VALKEY" /usr/local/bin/valkey-server valkey-server
           copy "neo4j:$NEO4J" /var/lib/neo4j neo4j
+          # Temporary: the oldest version needs an old version of OpenSSL.
+          copy "mongo:4.4" /usr/bin/mongod mongod-old
+          container=$(docker create mongo:4.4)
+          mkdir "$servers/old"
+          docker cp --follow-link "$container:/usr/lib/x86_64-linux-gnu/libssl.so.1.1" "$servers/old/"
+          docker cp --follow-link "$container:/usr/lib/x86_64-linux-gnu/libcrypto.so.1.1" "$servers/old/"
+          docker rm "$container" > /dev/null
+          LD_LIBRARY_PATH="$servers/old" "$servers/mongod-old" --version
           "$servers/mongod" --version
           "$servers/redis-server" --version
           "$servers/valkey-server" --version
@@ -87,3 +95,9 @@ jobs:
         run: >-
           cargo test -p yorozu_core --locked --test integration --
           --ignored stores::mongo:: tunnel::
+      - name: Test with MongoDB 4.4
+        run: >-
+          YOROZU_TEST_MONGOD="$RUNNER_TEMP/servers/mongod-old"
+          LD_LIBRARY_PATH="$RUNNER_TEMP/servers/old"
+          cargo test -p yorozu_core --locked --test integration --
+          --ignored stores::mongo::
