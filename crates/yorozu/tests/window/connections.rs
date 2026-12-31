@@ -198,8 +198,22 @@ impl Desk<'_> {
     /// Pastes a URL into the settings of a new connection.
     fn paste_url(&mut self, url: &str) {
         self.press("cmd-n");
+        self.paste_next_url(url);
+    }
+
+    /// Pastes a URL into the settings that are open.
+    fn paste_next_url(&mut self, url: &str) {
         self.act(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned())));
         self.press("cmd-v");
+    }
+
+    /// Gives the focus to the field for a URL, which is above the kinds of the databases.
+    fn focus_url(&mut self) {
+        self.act(|window, cx| {
+            let kind = window.within(("kinds", 0_usize)).find(0_usize).bounds();
+            let field = kind.origin + point(px(60.), px(-22.));
+            window.drag(field, field, cx);
+        });
     }
 
     fn last_connection(&mut self) -> SavedConnection {
@@ -229,13 +243,54 @@ fn a_server_without_a_sign_in_needs_no_password(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_second_url_can_need_a_password(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
+    let urls = [
+        ("postgres://mina@db", PasswordSource::Keychain),
+        ("mysql://mina@db", PasswordSource::Keychain),
+        ("sqlserver://mina@db", PasswordSource::Keychain),
+        ("mongodb://localhost", PasswordSource::None),
+        ("redis://localhost", PasswordSource::None),
+        ("neo4j://localhost", PasswordSource::None),
+        ("mongodb://leo@shop", PasswordSource::Keychain),
+        ("redis://leo@cache", PasswordSource::Keychain),
+        ("neo4j://leo@graph", PasswordSource::Keychain),
+    ];
+    for (first, _) in &urls {
+        for (second, expected) in &urls {
+            desk.paste_url(first);
+            desk.paste_next_url(second);
+            desk.press("enter");
+            assert!(!desk.has_dialog(), "{first}, {second}");
+            let source = desk.last_connection().password;
+            assert_eq!(source, *expected, "{first}, {second}");
+        }
+    }
     desk.paste_url("redis://localhost");
-    desk.act(|_, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string("redis://leo@cache".to_owned()));
-    });
-    desk.press("cmd-v");
+    desk.paste_next_url("mongodb://localhost");
+    desk.paste_next_url("postgres://mina@db");
     desk.press("enter");
     assert_eq!(desk.last_connection().password, PasswordSource::Keychain);
+}
+
+#[gpui_kit::test]
+fn a_url_does_not_change_the_choice_of_no_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    // The app can have selected the same source before.
+    for first in ["redis://localhost", "postgres://mina@db"] {
+        for second in ["mysql://mina@shop", "redis://leo@cache"] {
+            desk.paste_url(first);
+            // The fourth source is “No password”. The font of the tests is wide, so the dialog
+            // cuts the end of its tab.
+            let start = point(px(8.), px(8.));
+            desk.act(|window, cx| window.within("source").click_at(3_usize, start, cx));
+            desk.focus_url();
+            desk.paste_next_url(second);
+            desk.click("perform");
+            let saved = desk.last_connection();
+            assert_eq!(saved.password, PasswordSource::None, "{first}, {second}");
+            let server = saved.profile.server().unwrap();
+            assert!(second.ends_with(&server.host), "{first}, {second}");
+        }
+    }
 }
 
 #[gpui_kit::test]
