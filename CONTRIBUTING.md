@@ -1,64 +1,125 @@
 # Contribute to Yorozu
 
-This document is for Rust developers who want to change Yorozu.
+The document is for Rust developers who want to change Yorozu.
+
+- **Language:** Yorozu is a native macOS app, written in Rust.
+- **User interface:** [GPUI](https://gpui.rs) draws the window on the GPU.
+- **Databases:** The app contains the client of each database. No other program is necessary, except for `ssh` and the password commands of the user.
+
+[Development](docs/development.md) describes all checks, the tests with real servers, the measurements, and the images.
 
 ## Build from source
 
-You need [rustup](https://rustup.rs) and the Xcode Command Line Tools.
-`rust-toolchain.toml` selects the Rust version.
+You need [rustup](https://rustup.rs) and the Xcode Command Line Tools. `rust-toolchain.toml` selects the Rust version.
 
 | Task | Command |
 | --- | --- |
 | Run the app | `cargo run --release` |
 | Build `target/bundle/Yorozu.app` | `script/bundle` |
 | Run the tests | `cargo test --workspace` |
+| Run the linter | `cargo clippy --workspace --all-targets --all-features -- -D warnings` |
+| Check the documentation of the code | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` |
 | Format the code | `cargo fmt --all` |
+| Render the images of the documentation | `cargo run -p yorozu --example screenshots -- docs/images` |
 
-A build on your own Mac needs no approval.
-If the build fails with `xcrun: error: invalid active developer path`, run `xcode-select --install`.
-
-[Development](docs/development.md) lists all checks of the CI.
-It also describes the tests with real servers, the measurements, and the images.
+- **Approval:** A build on your own Mac needs no approval.
+- **Missing tools:** If the build fails with `xcrun: error: invalid active developer path`, run `xcode-select --install`.
 
 ## Source code
 
+The workspace has five crates:
+
+| Crate | Content | Rule |
+| --- | --- | --- |
+| `crates/yorozu_sql` | Reads SQL text: statements, dangers, secrets, completion, and format | No connection |
+| `crates/yorozu_core` | The database engine: connections, structure, commands, edits, comparison, and files | No `unsafe` code, and no dependency on GPUI |
+| `crates/yorozu_macos` | All calls to the frameworks of macOS | All `unsafe` code of the app, and no dependency on GPUI |
+| `crates/yorozu` | The app: window, tabs, dialogs, menus, and settings | Calls to a server only in a background thread |
+| `crates/webpki_roots` | An empty replacement for a dependency with a license that Yorozu does not accept | No content |
+
+The engine separates the relational databases from the other databases:
+
+```mermaid
+flowchart LR
+    window["yorozu/src/ui"]
+    window --> connection["Connection and Session"]
+    window --> store["DataStore"]
+    connection --> link["link.rs"]
+    link --> sql["MySQL, PostgreSQL, SQLite, SQL Server"]
+    store --> documents["Documents"]
+    store --> keys["Keys"]
+    store --> console["Console"]
+    documents --> mongo["MongoDB"]
+    documents --> neo4j["Neo4j"]
+    keys --> redis["Redis and Valkey"]
+    console --> mongo
+    console --> neo4j
+    console --> redis
+```
+
+An edit follows the same path in all databases:
+
+```mermaid
+flowchart TD
+    edit["The user edits a value"] --> pending["The tab adds the edit to the list"]
+    pending --> plan["The engine creates the commands from the list"]
+    plan --> review["The sheet shows the edits and the commands"]
+    review --> permit{"Does the connection allow changes?"}
+    permit -- No --> ask["The user types the name of the connection"]
+    ask --> apply
+    permit -- Yes --> apply["The server runs the commands with the old values as a condition"]
+    apply --> same{"Do the old values still match?"}
+    same -- Yes --> undo["Yorozu offers to undo the edits"]
+    same -- No --> conflict["Yorozu shows the difference"]
+```
+
+### Files
+
 | Path | Content |
-| --- | --- |
-| `crates/yorozu_sql` | Reads SQL text: statements, dangers, secrets, completion, and format. It opens no connection. |
-| `crates/yorozu_core` | The database engine: connections, structure, statements, edits, comparison, and files. It does not depend on GPUI. |
-| `crates/yorozu_macos` | All calls to the frameworks of macOS, and all `unsafe` code of the app. It does not depend on GPUI. |
-| `crates/yorozu` | The app: window, tabs, dialogs, menus, and settings |
-| `crates/webpki_roots` | An empty replacement for a dependency with a license that Yorozu does not accept |
-| `script/bundle` | Creates and signs the app bundle |
-| `script/third-party-licenses` | Collects the licenses of the dependencies for the app bundle |
-| `.github/workflows/ci.yml` | Checks each pull request and each commit on `develop` |
-| `.github/workflows/build.yml` | Tests a commit and builds the app bundle for the next two workflows |
-| `.github/workflows/nightly.yml` | Replaces the nightly build |
-| `.github/workflows/release.yml` | Publishes a release |
-
-These modules contain the most important decisions:
-
-| Module | Content |
 | --- | --- |
 | `yorozu_sql/src/classify.rs` | Decides whether a statement changes data |
 | `yorozu_sql/src/danger.rs` | Finds statements that can remove or change much more than the user wants |
-| `yorozu_sql/src/secret.rs` | Hides the passwords of a statement before the app stores it |
+| `yorozu_sql/src/secret.rs` | Hides the passwords of a statement before the app stores the statement |
 | `yorozu_core/src/script.rs` | Decides which statements run, and whether a protected connection refuses them |
-| `yorozu_core/src/link.rs` | Separates the databases from the rest of the engine |
+| `yorozu_core/src/link.rs` | Separates the relational databases from the rest of the engine |
 | `yorozu_core/src/worker.rs` | Owns the connection of a session, and stops changes in a protected connection |
 | `yorozu_core/src/changes.rs` | Collects the edits of a table |
 | `yorozu_core/src/changes/apply.rs` | Applies the edits, and finds the statements that revert them |
 | `yorozu_core/src/compare.rs` | Compares two results and the definitions of two tables |
-| `yorozu/src/secrets.rs` | Separates the window from the Keychain, so the tests can replace the Keychain |
+| `yorozu_core/src/store.rs` | The interface of the databases without SQL: `Backend`, `Documents`, `Keys`, and `Console` |
+| `yorozu_core/src/store/mongo` | MongoDB |
+| `yorozu_core/src/store/neo4j` | Neo4j, with the HTTP interface of the server |
+| `yorozu_core/src/store/redis` | Redis and Valkey |
+| `yorozu_core/src/data.rs` | The values of the databases without SQL |
+| `yorozu_core/src/http.rs` | Sends requests with HTTP/1.1 through the tunnel and the encryption of a connection |
+| `yorozu/src/secrets.rs` | Separates the window from the Keychain. The tests replace the Keychain. |
 | `yorozu/src/store.rs` | Reads and writes the files of the app |
 | `yorozu/src/actions.rs` | Lists the commands, the keyboard shortcuts, and the menus |
-| `yorozu/src/ui` | Draws the window |
+| `yorozu/src/ui/table` | The rows and the structure of a table |
+| `yorozu/src/ui/sql` | The editor for SQL |
+| `yorozu/src/ui/documents` | The documents of a collection, and the nodes and relationships of a graph |
+| `yorozu/src/ui/keys` | The keys of a key-value database |
+| `yorozu/src/ui/console` | The editor for the commands of the databases without SQL |
+| `yorozu/src/ui/graph` | The diagram of nodes and relationships |
+| `yorozu/src/ui/changes` | The sheet with the edits of the databases without SQL |
+| `yorozu/examples/screenshots` | Draws the images, with invented servers that the tests of the window also use |
+| `script/bundle` | Creates and signs the app bundle |
+| `script/third-party-licenses` | Collects the licenses of the dependencies for the app bundle |
+| `.github/workflows/ci.yml` | Checks each pull request and each commit on `develop` |
+| `.github/workflows/servers.yml` | Runs the tests with real servers on Linux |
+| `.github/workflows/build.yml` | Tests a commit, and builds the app bundle for `nightly.yml` and `release.yml` |
+| `.github/workflows/nightly.yml` | Replaces the nightly build |
+| `.github/workflows/release.yml` | Publishes a release |
+
+The paths of the crates start in the folder `crates`.
 
 ### Rules for a change
 
-- **Protection first:** If the check cannot recognize a statement, it must treat the statement as a change.
-- **No silent write:** Show the SQL of an edit before it runs. Tell the user if Yorozu cannot undo an operation.
-- **One transaction:** Apply the edits of a table completely, or not at all.
+- **Protection first:** If a check cannot recognize a command, the check must treat the command as a change.
+- **No silent write:** Show the commands of an edit before they run. Tell the user if Yorozu cannot undo an operation.
+- **Old values as a condition:** Each edit contains the values that the user saw, so the edit never overwrites the change of another user.
+- **One transaction:** Apply a list of edits completely or not at all. If the server has no transactions, tell the user how many edits the server applied.
+- **Unknown result:** If the connection ends during a change, tell the user that the server can have applied the change. Never repeat the change automatically.
 - **No secrets in files:** Never write a password to a file, to the log, or into an error message.
 - **No blocked window:** Call the functions of `yorozu_core` that wait for a server only in a background thread.
 - **A next step in each error:** Describe the cause in plain words, and tell the user what to do.

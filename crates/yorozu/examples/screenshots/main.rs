@@ -255,6 +255,9 @@ const DOCUMENTED: &[(&str, Act)] = &[
         scene.sql("staging", REPORT, "cmd-up cmd-enter")
     }),
     ("compare", |scene| scene.compare()),
+    ("documents", |scene| scene.documents_table()),
+    ("graph", |scene| scene.graph()),
+    ("keys", |scene| scene.keys_session()),
 ];
 
 const REPORT: &str = "\
