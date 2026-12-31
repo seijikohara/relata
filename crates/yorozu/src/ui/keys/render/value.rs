@@ -1,7 +1,5 @@
 //! The layout of the open key on the right side.
 
-use std::time::Duration;
-
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
@@ -34,6 +32,7 @@ use crate::{
             dialogs::add_label,
             elements::columns,
             list::{kind_mark, shorten},
+            period,
             scan::now,
             size,
             value::OpenKey,
@@ -44,23 +43,6 @@ use crate::{
 const VIEWER_HEIGHT: f32 = 220.;
 const VIEWER_HEIGHTS: (f32, f32) = (110., 800.);
 const FILTER_WIDTH: f32 = 240.;
-
-/// Writes a time with all its units, because the last one changes every second.
-fn countdown(time: Duration) -> String {
-    let seconds = time.as_secs();
-    let units = [
-        (seconds / 86_400, "d"),
-        (seconds / 3_600 % 24, "h"),
-        (seconds / 60 % 60, "min"),
-        (seconds % 60, "s"),
-    ];
-    let first = units.iter().position(|(number, _)| *number > 0);
-    let shown = units.iter().skip(first.unwrap_or(units.len() - 1));
-    let parts: Vec<String> = shown
-        .map(|(number, unit)| format!("{number} {unit}"))
-        .collect();
-    parts.join(" ")
-}
 
 /// Returns the word for the elements of a type.
 fn noun(kind: KeyKind) -> &'static str {
@@ -184,10 +166,10 @@ impl KeysTab {
             .expiry(&open.name)
             .or(created.map(|(_, time)| time));
         let expiry = match changed {
-            Some(Some(time)) => format!("Expires {} after the change", countdown(time)),
+            Some(Some(time)) => format!("Expires {} after the change", period::write(time)),
             Some(None) => "Never expires".to_owned(),
             None => match open.remaining(now(cx)) {
-                Some(time) => format!("Expires in {}", countdown(time)),
+                Some(time) => format!("Expires in {}", period::write(time)),
                 None => "Never expires".to_owned(),
             },
         };
@@ -251,6 +233,24 @@ impl KeysTab {
             ),
             _ => return None,
         };
+        let content = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(div().flex_1().min_w_0().child(text))
+            .child(
+                Button::new("retry-value")
+                    .outline()
+                    .xsmall()
+                    .label("Read again")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.read_value(true, window, cx);
+                    })),
+            );
+        Some(banner(icon, color, content, cx).into_any_element())
+    }
+}
+
 /// Explains why the window does not show the value.
 fn render_unknown(kind: KeyKind, cx: &mut Context<KeysTab>) -> AnyElement {
     let (icon, title, explanation) = match kind {
@@ -276,24 +276,6 @@ fn render_unknown(kind: KeyKind, cx: &mut Context<KeysTab>) -> AnyElement {
         )
         .render(cx)
         .into_any_element()
-}
-
-        let content = h_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_2()
-            .child(div().flex_1().min_w_0().child(text))
-            .child(
-                Button::new("retry-value")
-                    .outline()
-                    .xsmall()
-                    .label("Read again")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.read_value(true, window, cx);
-                    })),
-            );
-        Some(banner(icon, color, content, cx).into_any_element())
-    }
 }
 
 impl KeysTab {
@@ -485,18 +467,6 @@ impl KeysTab {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_countdown_shows_every_second() {
-        for (seconds, expected) in [
-            (0, "0 s"),
-            (59, "59 s"),
-            (3_600, "1 h 0 min 0 s"),
-            (90_061, "1 d 1 h 1 min 1 s"),
-        ] {
-            assert_eq!(countdown(Duration::from_secs(seconds)), expected);
-        }
-    }
 
     #[test]
     fn the_number_of_elements_has_its_noun() {

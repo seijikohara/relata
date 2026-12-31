@@ -22,10 +22,7 @@ use self::form::Form;
 use super::{KeysTab, bytes, period, scan::now};
 use crate::{
     theme::CAPTION,
-    ui::{
-        changes::period as write_period,
-        dialogs::{Dialog, field, hint},
-    },
+    ui::dialogs::{Dialog, field, hint},
 };
 
 const EXPIRY_EXAMPLE: &str = "30 min";
@@ -76,15 +73,20 @@ impl Render for NameForm {
 struct ExpiryForm {
     has_end: bool,
     time: Entity<InputState>,
+    /// The text for the time that the key has now, or `None` for a key that stays.
+    before: Option<String>,
     _subscription: Subscription,
 }
 
 impl ExpiryForm {
-    fn read(&self, cx: &App) -> Result<Option<Duration>, String> {
-        if !self.has_end {
+    /// Returns the new time, or `None` without a change. The clock runs while the dialog is
+    /// open, so an unchanged text never becomes a new time.
+    fn read(&self, cx: &App) -> Result<Option<Option<Duration>>, String> {
+        let text = self.has_end.then(|| self.time.read(cx).value());
+        if text.as_deref() == self.before.as_deref() {
             return Ok(None);
         }
-        period::parse(&self.time.read(cx).value()).map(Some)
+        text.map(|text| period::parse(&text)).transpose().map(Some)
     }
 }
 
@@ -178,7 +180,8 @@ impl KeysTab {
         let created = self.pending.created(&open.name).map(|(_, time)| time);
         let changed = created.or_else(|| self.pending.expiry(&open.name));
         let time = changed.unwrap_or_else(|| open.remaining(now(cx)));
-        let text = time.map(write_period).unwrap_or_default();
+        let before = time.map(period::write);
+        let text = before.clone().unwrap_or_default();
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(text)
@@ -189,6 +192,7 @@ impl KeysTab {
         let focus = time.map(|_| input.focus_handle(cx));
         let form = cx.new(|cx| ExpiryForm {
             has_end: time.is_some(),
+            before,
             _subscription: cx.observe(&input, |_, _, cx| cx.notify()),
             time: input,
         });
@@ -205,7 +209,9 @@ impl KeysTab {
                     let Ok(time) = read.read(cx).read(cx) else {
                         return false;
                     };
-                    let _ = tab.update(cx, |tab, cx| tab.set_expiry(time, window, cx));
+                    if let Some(time) = time {
+                        let _ = tab.update(cx, |tab, cx| tab.set_expiry(time, window, cx));
+                    }
                     true
                 },
                 window,

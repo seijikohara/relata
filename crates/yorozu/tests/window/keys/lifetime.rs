@@ -27,6 +27,35 @@ fn the_time_of_a_key_runs_until_its_end(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_time_in_the_dialog_has_all_seconds(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    desk.open_keys();
+    desk.open_key("config:shop");
+    desk.click("change-expiry");
+    desk.select_tab("expiry-choice", 1);
+    desk.write("90061 s");
+    desk.click("perform");
+    let expected = ["PEXPIRE config:shop 90061000"];
+    assert_eq!(desk.pending(), expected);
+    // The time stays without a change of the text.
+    desk.click("change-expiry");
+    desk.click("perform");
+    assert_eq!(desk.pending(), expected);
+    // The addition shows that the text has the seconds.
+    desk.click("change-expiry");
+    desk.press("cmd-right");
+    desk.write(" 5 s");
+    desk.click("perform");
+    assert_eq!(desk.pending(), ["PEXPIRE config:shop 90066000"]);
+
+    desk.apply();
+    desk.click("change-expiry");
+    desk.click("perform");
+    assert!(desk.pending().is_empty());
+    assert!(!desk.has("perform"));
+}
+
+#[gpui_kit::test]
 fn an_unknown_type_offers_the_console(cx: &mut TestAppContext) {
     let mut desk = Browser::new(cx);
     let server = desk.open_keys();

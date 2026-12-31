@@ -1,4 +1,4 @@
-//! Reads the time until the server deletes a key.
+//! Writes and reads the time until the server deletes a key.
 
 use std::time::Duration;
 
@@ -8,6 +8,23 @@ use crate::format;
 const MAX_DAYS: u64 = 36_500;
 
 const EXAMPLE: &str = "Write a time such as 30 min or 1 h 30 min.";
+
+/// Writes a time with all its units, because the last one changes every second.
+pub fn write(time: Duration) -> String {
+    let seconds = time.as_secs();
+    let units = [
+        (seconds / 86_400, "d"),
+        (seconds / 3_600 % 24, "h"),
+        (seconds / 60 % 60, "min"),
+        (seconds % 60, "s"),
+    ];
+    let first = units.iter().position(|(number, _)| *number > 0);
+    let shown = units.iter().skip(first.unwrap_or(units.len() - 1));
+    let parts: Vec<String> = shown
+        .map(|(number, unit)| format!("{number} {unit}"))
+        .collect();
+    parts.join(" ")
+}
 
 /// Reads a time such as `30 min` or `1 h 30 min`.
 ///
@@ -66,7 +83,6 @@ pub fn parse(text: &str) -> Result<Duration, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::changes::period;
 
     #[test]
     fn a_period_has_numbers_with_units() {
@@ -86,10 +102,17 @@ mod tests {
 
     #[test]
     fn the_text_of_a_period_returns() {
-        for seconds in [5, 60, 90, 3_600, 5_400, 86_400 * 30] {
+        for (seconds, expected) in [
+            (5, "5 s"),
+            (90, "1 min 30 s"),
+            (3_600, "1 h 0 min 0 s"),
+            (90_061, "1 d 1 h 1 min 1 s"),
+        ] {
             let time = Duration::from_secs(seconds);
-            assert_eq!(parse(&period(time)), Ok(time));
+            assert_eq!(write(time), expected);
+            assert_eq!(parse(expected), Ok(time));
         }
+        assert_eq!(write(Duration::ZERO), "0 s");
     }
 
     #[test]
