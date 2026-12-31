@@ -117,9 +117,10 @@ impl Link {
         explain(&self.health, error)
     }
 
-    /// Ends the sessions and the network connections.
+    /// Ends the sessions and the network connections. No operation runs, and no cursor is
+    /// open.
     pub async fn close(&self) {
-        self.client.clone().shutdown().immediate(true).await;
+        self.client.clone().shutdown().await;
     }
 }
 

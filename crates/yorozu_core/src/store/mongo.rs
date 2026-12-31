@@ -1,8 +1,12 @@
 //! MongoDB, and databases with its protocol.
 
 mod access;
+mod apply;
+mod changes;
 mod channel;
+mod cursors;
 mod dates;
+mod documents;
 mod failure;
 mod fields;
 mod health;
@@ -15,9 +19,10 @@ mod settings;
 mod structure;
 mod values;
 
+use cursors::Cursors;
 use hub::Hub;
 
-use super::{Backend, Console, Context, Place, PlaceEntry, Structure};
+use super::{Backend, Console, Context, Documents, Place, PlaceEntry, Structure};
 use crate::{Control, Error, ServerInfo, Target};
 
 /// Connects to a server or to a group of servers.
@@ -29,13 +34,17 @@ pub(super) fn open(context: Context, control: &Control) -> Result<Box<dyn Backen
     };
     let cluster = cluster.clone();
     let hub = Hub::open(context, cluster, control)?;
-    Ok(Box::new(Mongo { hub }))
+    Ok(Box::new(Mongo {
+        hub,
+        cursors: Cursors::default(),
+    }))
 }
 
 /// A database of MongoDB that the user connected to.
 #[derive(Debug)]
 struct Mongo {
     hub: Hub,
+    cursors: Cursors,
 }
 
 impl Backend for Mongo {
@@ -51,11 +60,16 @@ impl Backend for Mongo {
         self.hub.structure(place, control)
     }
 
+    fn documents(&self) -> Option<&dyn Documents> {
+        Some(self)
+    }
+
     fn console(&self) -> &dyn Console {
         unimplemented!()
     }
 
     fn close(&self) {
+        self.cursors.clear();
         self.hub.close();
     }
 }

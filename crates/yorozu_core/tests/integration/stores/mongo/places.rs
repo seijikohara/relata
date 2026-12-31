@@ -3,12 +3,8 @@
 use mongodb::bson::{Bson, doc};
 use yorozu_core::{Control, DataStore, Error, Password, Place, PlaceKind, Structure};
 
-use super::server::{Mongo, Settings, single, try_open};
+use super::server::{Mongo, Settings, collection, single, try_open};
 use crate::servers::{PASSWORD, wait_until};
-
-fn collection(database: &str, name: &str) -> Place {
-    Place::new(PlaceKind::Collection, [database, name])
-}
 
 /// Returns the names, the kinds, and the counts of the collections of a database.
 fn collections(store: &DataStore, database: &str) -> Vec<(String, PlaceKind, Option<u64>)> {

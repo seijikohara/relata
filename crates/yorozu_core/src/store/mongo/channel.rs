@@ -243,11 +243,3 @@ pub(super) fn documents_of(
         document.ok_or_else(|| values::damaged("The server sent another value."))
     }))
 }
-
-/// Returns whether the server closed the cursor after it sent the documents.
-pub(super) fn is_last(batch: &RawBatch) -> bool {
-    let cursor = batch.as_raw_document().get_document("cursor");
-    cursor
-        .and_then(|cursor| cursor.get_i64("id"))
-        .is_ok_and(|id| id == 0)
-}

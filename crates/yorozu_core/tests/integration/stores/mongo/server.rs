@@ -14,7 +14,9 @@ use mongodb::{
     options::{ClientOptions, Credential, Tls as DriverTls, TlsOptions},
 };
 use tokio::runtime::Runtime;
-use yorozu_core::{Cluster, Control, DataStore, Error, Password, Profile, Server, Target, Tls};
+use yorozu_core::{
+    Cluster, Control, DataStore, Error, Password, Place, PlaceKind, Profile, Server, Target, Tls,
+};
 
 use crate::servers::{Files, PASSWORD, USER, free_port, program, supervise, wait_until};
 
@@ -252,4 +254,32 @@ fn shared(slot: &Mutex<Weak<Mongo>>, settings: Settings) -> Arc<Mongo> {
     let server = Arc::new(Mongo::start(settings));
     *slot = Arc::downgrade(&server);
     server
+}
+
+pub fn collection(database: &str, name: &str) -> Place {
+    Place::new(PlaceKind::Collection, [database, name])
+}
+
+/// Reads documents as another client, in the order of the identifiers.
+pub fn find(server: &Mongo, place: &Place, filter: Document) -> Vec<Document> {
+    let command = doc! { "find": place.name(), "filter": filter, "sort": { "_id": 1 } };
+    let answer = server.run(place.root(), command);
+    let documents = answer
+        .get_document("cursor")
+        .unwrap()
+        .get_array("firstBatch");
+    let documents = documents
+        .unwrap()
+        .iter()
+        .map(|document| document.as_document());
+    documents
+        .map(|document| document.unwrap().clone())
+        .collect()
+}
+
+/// Returns the number of operations that use the collections of a database now.
+pub fn open_operations(server: &Mongo, database: &str) -> usize {
+    let filter = doc! { "$regex": format!("^{database}\\.") };
+    let answer = server.admin(doc! { "currentOp": 1, "active": true, "ns": filter });
+    answer.get_array("inprog").unwrap().len()
 }
