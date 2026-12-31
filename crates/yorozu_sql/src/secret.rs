@@ -1,14 +1,17 @@
 //! Hides the passwords in SQL text.
 
+mod address;
 mod failure;
 mod message;
 
 use std::ops::Range;
 
+pub use address::mask_addresses;
 pub use failure::mask_failed_statement;
 pub use message::mask_message;
 
 use crate::{Dialect, TokenKind, code::Code, tokenize};
+use address::{Quotes, passwords};
 
 /// The text in place of a secret. No dialect accepts it as a value, so a stored
 /// statement cannot set the mask as the new password.
@@ -31,6 +34,9 @@ const BEFORE_VALUE: [&str; 3] = ["=", ":=", "("];
 /// It also reads the body of a PostgreSQL function. It does not read a comment, or
 /// a statement in another string. It cannot know the column of a value in `INSERT`.
 ///
+/// In the complete text, the function also hides the password of each address, such as
+/// `https://user:password@host`.
+///
 /// ```
 /// use yorozu_sql::{Dialect, mask_secrets};
 ///
@@ -40,7 +46,22 @@ const BEFORE_VALUE: [&str; 3] = ["=", ":=", "("];
 /// ```
 #[must_use]
 pub fn mask_secrets(dialect: Dialect, sql: &str) -> String {
-    replace(sql, &secrets(dialect, sql), MASK)
+    let mut found = secrets(dialect, sql);
+    found.extend(passwords(sql, Quotes::Doubled));
+    replace(sql, &merged(found), MASK)
+}
+
+/// Orders the parts of a text, and joins the parts with a common character.
+fn merged(mut parts: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    parts.sort_by_key(|part| part.start);
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(parts.len());
+    for part in parts {
+        match merged.last_mut() {
+            Some(last) if part.start < last.end => last.end = last.end.max(part.end),
+            _ => merged.push(part),
+        }
+    }
+    merged
 }
 
 /// Replaces the parts of a text. The parts are in their order.
@@ -269,6 +290,28 @@ mod tests {
     }
 
     #[test]
+    fn the_password_of_an_address_is_hidden() {
+        for marked in [
+            "SELECT * FROM dblink('postgresql://app:¦s3cret¦@db/shop', 'SELECT 1')",
+            "INSERT INTO hooks VALUES (1, 'https://a:¦x¦@b/c'), (2, 'https://d:¦y¦@e')",
+            "SELECT 1 -- copied from https://a:¦x¦@b",
+            "UPDATE t SET password = ¦'https://a:x@b'¦, url = 'https://a:¦x¦@b'",
+            "SELECT 'https://a:¦it''s¦@b', 'c@d'",
+        ] {
+            check(&Dialect::ALL, marked);
+            let parts: Vec<&str> = marked.split(MARK).collect();
+            for dialect in Dialect::ALL {
+                let masked = mask_failed_statement(dialect, &parts.concat());
+                assert_eq!(masked, mask_secrets(dialect, &parts.concat()));
+            }
+        }
+        check(
+            &[Postgres],
+            "DO $$ BEGIN PERFORM f('https://a:¦x¦@b', password => 'y'); END $$",
+        );
+    }
+
+    #[test]
     fn other_text_does_not_change() {
         for sql in [
             "",
@@ -278,6 +321,7 @@ mod tests {
             "SELECT REPLACE('a', 'b', 'c')",
             "SELECT 'the password' 'b'",
             "SELECT identified AS 'x' FROM t",
+            "SELECT 'https://a@b', 'https://a:80/b', 'c@d', 'e:f@g'",
             "  UPDATE t\n\tSET a = 'ü' ;\r\n",
         ] {
             check(&Dialect::ALL, sql);

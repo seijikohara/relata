@@ -2,8 +2,10 @@
 
 use std::ops::Range;
 
+use yorozu_sql::mask_addresses;
+
 use super::scan::{Token, TokenKind, tokens, tokens_of_comment};
-use crate::store::mask::{MASK, mask_addresses};
+use crate::store::mask::MASK;
 
 /// The field with the password of a user.
 const PASSWORD_FIELD: &str = "pwd";

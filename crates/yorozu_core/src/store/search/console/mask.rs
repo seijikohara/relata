@@ -2,11 +2,13 @@
 
 use std::{borrow::Cow, ops::Range};
 
+use yorozu_sql::mask_addresses;
+
 use super::{
     super::access::decode,
     scan::{Kind, LONG_QUOTE, Token, text_end, token_after},
 };
-use crate::store::mask::{MASK, mask_addresses};
+use crate::store::mask::MASK;
 
 /// The names of the fields with a secret.
 const SECRETS: [&str; 5] = ["hash", "password", "password_hash", "secret", "token"];
