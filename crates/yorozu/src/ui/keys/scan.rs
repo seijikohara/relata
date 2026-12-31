@@ -236,7 +236,7 @@ impl KeysTab {
                 self.scan.reading = Reading::Done;
                 self.update_rows();
                 // A key that changed its name is still open.
-                if self.selection.len() == 0
+                if self.selection.is_empty()
                     && let Some(name) = self.open.as_ref().map(|open| open.name.clone())
                 {
                     self.select_name(&name);
