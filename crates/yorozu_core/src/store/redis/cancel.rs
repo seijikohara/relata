@@ -60,11 +60,12 @@ pub(super) enum End {
 /// The answers of a running command.
 pub(super) type Running<'a> = Pin<Box<dyn Future<Output = Result<Vec<Value>, Error>> + 'a>>;
 
-/// Ends a command, and waits for its answer.
+/// Ends a command or a transaction, and waits for its answer.
 pub(super) fn stop(
     hub: &Hub,
     wire: &Wire,
     kind: Kind,
+    is_transaction: bool,
     mut running: Running<'_>,
 ) -> Result<End, Error> {
     let mut result = None;
@@ -79,16 +80,25 @@ pub(super) fn stop(
         };
         result = Some(match interruption {
             Err(error) => Err(error),
-            Ok(is_ended) => running.await.map(|answers| {
-                if is_ended || answers.iter().any(is_killed) {
-                    End::Stopped
-                } else {
-                    End::Answered(answers)
-                }
-            }),
+            Ok(is_ended) => running
+                .await
+                .map(|answers| end(answers, is_ended, is_transaction)),
         });
     });
     result.unwrap_or_else(|| Err(failed("The server did not end the command in time.")))
+}
+
+/// Returns how a command ended. `is_ended` is `true` if the server confirmed the end of a
+/// waiting command.
+fn end(answers: Vec<Value>, is_ended: bool, is_transaction: bool) -> End {
+    // The end of a script does not end its transaction. The server performed the other
+    // commands, and the answer of `EXEC` contains their results.
+    let is_performed = is_transaction && matches!(answers.last(), Some(Value::Array(_)));
+    if !is_performed && (is_ended || answers.iter().any(is_killed)) {
+        End::Stopped
+    } else {
+        End::Answered(answers)
+    }
 }
 
 /// Asks the server to end the command of another connection. Returns whether the server
@@ -148,6 +158,19 @@ mod tests {
         assert_eq!(Kind::of(b"EvalSha_RO"), Kind::Script);
         assert_eq!(Kind::of(b"FCALL"), Kind::Function);
         assert_eq!(Kind::of(b"BLPOP"), Kind::Waiting);
+    }
+
+    #[test]
+    fn a_transaction_continues_after_the_end_of_its_script() {
+        let killed = b"-ERR Script killed by user with SCRIPT KILL.\r\n";
+        let killed = redis::parse_redis_value(killed).unwrap();
+        let queued = Value::SimpleString("QUEUED".to_owned());
+        let answers = vec![queued, Value::Array(vec![Value::Okay, killed.clone()])];
+        assert_eq!(end(answers.clone(), false, true), End::Answered(answers));
+        assert_eq!(end(vec![killed], false, false), End::Stopped);
+        assert_eq!(end(vec![Value::Nil], true, false), End::Stopped);
+        let answers = vec![Value::Int(1)];
+        assert_eq!(end(answers.clone(), false, false), End::Answered(answers));
     }
 
     #[test]

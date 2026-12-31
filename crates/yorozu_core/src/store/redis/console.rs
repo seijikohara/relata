@@ -12,9 +12,9 @@ use super::{
     Console, Permit, Place, RedisStore,
     cancel::{End, Kind, Running, stop},
     commands::Rating,
-    reply::{data, items, replies, table},
+    reply::{ERROR, data, error_text, items, replies, table},
     script::{Script, selected},
-    secrets::mask,
+    secrets::{hide, mask},
     suggest::suggest,
     wire::{Wire, command, convert},
     words::Word,
@@ -53,9 +53,12 @@ impl RedisStore {
         database: u32,
         control: &Control,
     ) -> Result<Vec<Value>, Error> {
-        let commands: Vec<Cmd> = script
+        // The transaction starts with a request of its own.
+        let lines = script
             .lines
             .iter()
+            .skip(usize::from(script.is_transaction()));
+        let commands: Vec<Cmd> = lines
             .map(|words| command(words.iter().map(|word| &word.bytes)))
             .collect();
         let mut is_retry = false;
@@ -96,6 +99,10 @@ impl RedisStore {
         script: &Script,
         control: &Control,
     ) -> Result<Vec<Value>, Error> {
+        if script.is_transaction() {
+            self.hub
+                .run(control, async |_| wire.start_transaction().await)?;
+        }
         let mut running: Running<'_> = Box::pin(wire.requests(commands));
         let mut is_sent = false;
         let result = self.hub.run(control, async |_| {
@@ -111,7 +118,7 @@ impl RedisStore {
                     .find(|kind| *kind != Kind::Waiting)
                     .unwrap_or(Kind::Waiting);
                 let is_reading = self.rate(script).access == Access::Read;
-                match stop(&self.hub, wire, kind, running)? {
+                match stop(&self.hub, wire, kind, script.is_transaction(), running)? {
                     // A change that ended before the cancellation is done.
                     End::Answered(answers) if !is_reading => Ok(answers),
                     _ => Err(reason),
@@ -178,9 +185,9 @@ impl Console for RedisStore {
                 on_reply(Reply::Message("The server stopped.".to_owned()));
                 return Ok(time);
             }
-            result => result?,
+            result => result.map_err(|error| hide_in(error, &script))?,
         };
-        for reply in results(&script, answers, limit)? {
+        for reply in results(&script, &command.text, answers, limit)? {
             on_reply(reply);
         }
         Ok(time)
@@ -208,18 +215,37 @@ fn is_command(words: &[Word], name: &str) -> bool {
     words.first().is_some_and(|word| word.is(name))
 }
 
-/// Converts the answers of a command or of a transaction.
-fn results(script: &Script, answers: Vec<Value>, limit: usize) -> Result<Vec<Reply>, Error> {
+/// Hides the passwords of the commands in an error. Some servers repeat the arguments.
+fn hide_in(error: Error, script: &Script) -> Error {
+    let hide = |text: &str| hide(text, script.lines.iter().map(Vec::as_slice));
+    match error {
+        Error::Server(error) => Error::Server(ServerError {
+            message: hide(&error.message),
+            ..error
+        }),
+        Error::CancelFailed(reason) => Error::CancelFailed(hide(&reason)),
+        error => error,
+    }
+}
+
+/// Converts the answers of a command, or of the lines of a transaction after `MULTI`.
+fn results(
+    script: &Script,
+    text: &str,
+    answers: Vec<Value>,
+    limit: usize,
+) -> Result<Vec<Reply>, Error> {
     // The commands before the last one answer only that they wait for `EXEC`.
-    for (line, answer) in answers.iter().enumerate() {
+    for (index, answer) in answers.iter().enumerate() {
         if let Value::ServerError(error) = answer {
-            return Err(match convert(error) {
+            let error = match convert(error) {
                 Error::Server(error) if script.is_transaction() => Error::Server(ServerError {
-                    line: Some(line),
+                    line: script.line_number(text, index + 1),
                     ..error
                 }),
                 error => error,
-            });
+            };
+            return Err(hide_in(error, script));
         }
     }
     let answer = answers.into_iter().next_back().unwrap_or_default();
@@ -229,7 +255,14 @@ fn results(script: &Script, answers: Vec<Value>, limit: usize) -> Result<Vec<Rep
     let commands = script.commands().iter().zip(items(answer));
     let rows = commands.map(|(words, answer)| {
         let text = super::words::join(words.iter().map(|word| word.bytes.as_slice()));
-        vec![Data::Text(mask(&text)), data(answer)]
+        let answer = match answer {
+            Value::ServerError(error) => {
+                let text = hide(&error_text(&error), [words.as_slice()]);
+                Data::typed(ERROR, [Data::Text(text)])
+            }
+            answer => data(answer),
+        };
+        vec![Data::Text(mask(&text)), answer]
     });
     Ok(table(ANSWERS, rows, limit))
 }
@@ -239,34 +272,37 @@ mod tests {
     use super::*;
 
     fn error() -> Value {
-        redis::parse_redis_value(b"-ERR unknown command\r\n").unwrap()
+        redis::parse_redis_value(b"-ERR wrong 'pw'\r\n").unwrap()
     }
 
     #[test]
     fn a_transaction_has_one_table() {
-        let script = Script::read("MULTI\nINCR a\nAUTH pw\nEXEC").unwrap();
+        let text = "MULTI\nINCR a\nAUTH pw\nEXEC";
+        let script = Script::read(text).unwrap();
         let queued = || Value::SimpleString("QUEUED".to_owned());
         let result = Value::Array(vec![Value::Int(2), error()]);
-        let answers = vec![Value::Okay, queued(), queued(), result];
-        let replies = results(&script, answers, 10).unwrap();
+        let answers = vec![queued(), queued(), result];
+        let replies = results(&script, text, answers, 10).unwrap();
         let [Reply::Rows { columns, rows }] = replies.as_slice() else {
             panic!("{replies:?} is not a table");
         };
         assert_eq!(**columns, ANSWERS);
         assert_eq!(rows[0], [Data::text("INCR a"), Data::integer(2)]);
         assert_eq!(rows[1][0], Data::text("AUTH ***"));
-        assert_eq!(rows[1][1].type_name(), "Error");
+        let hidden = Data::typed(ERROR, [Data::text("ERR wrong '***'")]);
+        assert_eq!(rows[1][1], hidden);
     }
 
     #[test]
     fn a_rejected_line_has_its_number() {
-        let script = Script::read("MULTI\nINCR a\nFOO\nEXEC").unwrap();
+        let text = "MULTI\r\nINCR a\n\n# comment\n  AUTH pw\nEXEC";
+        let script = Script::read(text).unwrap();
         let queued = Value::SimpleString("QUEUED".to_owned());
-        let answers = vec![Value::Okay, queued, error(), Value::Nil];
-        let Err(Error::Server(problem)) = results(&script, answers, 10) else {
+        let answers = vec![queued, error(), Value::Nil];
+        let Err(Error::Server(problem)) = results(&script, text, answers, 10) else {
             panic!("the transaction has an error");
         };
-        assert_eq!(problem.line, Some(2));
-        assert_eq!(problem.message, "unknown command");
+        assert_eq!(problem.line, Some(4));
+        assert_eq!(problem.message, "wrong '***'");
     }
 }

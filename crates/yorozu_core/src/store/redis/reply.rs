@@ -14,7 +14,7 @@ const ITEMS: [&str; 2] = ["#", "Value"];
 /// The type of bytes that are not a text. The argument has the escapes of `redis-cli`.
 const BYTES: &str = "Bytes";
 /// The type of an error in a list of answers.
-const ERROR: &str = "Error";
+pub(super) const ERROR: &str = "Error";
 
 /// Returns the text of an answer, or `None` for another type.
 pub(super) fn text(value: &Value) -> Option<String> {
@@ -104,13 +104,16 @@ pub(super) fn data(value: Value) -> Data {
         Value::Boolean(value) => Data::Bool(value),
         Value::BigNumber(digits) => Data::Number(String::from_utf8_lossy(&digits).into_owned()),
         Value::Push { data: items, .. } => Data::Array(items.into_iter().map(data).collect()),
-        Value::ServerError(error) => {
-            let detail = error.details().unwrap_or_default();
-            Data::typed(ERROR, [Data::text(format!("{} {detail}", error.code()))])
-        }
+        Value::ServerError(error) => Data::typed(ERROR, [Data::Text(error_text(&error))]),
         // The crate can add a type.
         value => Data::text(format!("{value:?}")),
     }
+}
+
+/// Returns the code and the text of an error.
+pub(super) fn error_text(error: &redis::ServerError) -> String {
+    let detail = error.details().unwrap_or_default();
+    format!("{} {detail}", error.code())
 }
 
 /// Converts named values. Names that are not texts stay in a list of pairs.

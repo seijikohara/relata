@@ -63,6 +63,13 @@ impl Script {
         self.lines.len() > 1
     }
 
+    /// Returns the line in the text of the command, starting at 0. The text can also contain
+    /// comments and empty lines. `index` is the position in [`Self::lines`].
+    pub fn line_number(&self, text: &str, index: usize) -> Option<usize> {
+        let start = self.lines.get(index)?.first()?.range.start;
+        Some(text.get(..start)?.matches('\n').count())
+    }
+
     /// Returns the lines without the start and the end of a transaction.
     pub fn commands(&self) -> &[Vec<Word>] {
         if self.is_transaction() {

@@ -406,20 +406,25 @@ fn wait_for(store: &DataStore, text: &str, fits: impl Fn(&[Reply]) -> bool) {
 }
 
 fn a_replica_of_a_cluster_shows_its_keys(product: Product) {
-    let start = || {
+    let start = |more: &[&str]| {
         let port = free_port().to_string();
-        // A cluster without encryption needs no common authority.
-        let arguments = [
-            "--cluster-enabled",
-            "yes",
-            "--tls-port",
-            "0",
-            "--cluster-port",
-            &port,
-        ];
+        let mut arguments = vec!["--cluster-enabled", "yes", "--tls-cluster", "yes"];
+        arguments.extend(["--cluster-port", &port]);
+        arguments.extend(more);
         (TestServer::start(product, &arguments), port)
     };
-    let ((first, port), (second, _)) = (start(), start());
+    let (first, port) = start(&[]);
+    // The servers of a cluster check the certificates of each other.
+    let file = |name: &str| first.files.text(name);
+    let (ca, certificate, key) = (file("ca.pem"), file("server.pem"), file("server.key"));
+    let (second, _) = start(&[
+        "--tls-ca-cert-file",
+        &ca,
+        "--tls-cert-file",
+        &certificate,
+        "--tls-key-file",
+        &key,
+    ]);
     let (primary, replica) = (first.open(), second.open());
     run(&primary, "CLUSTER ADDSLOTSRANGE 0 16383");
     run(&primary, "CONFIG SET repl-diskless-sync-delay 0");
@@ -427,7 +432,7 @@ fn a_replica_of_a_cluster_shows_its_keys(product: Product) {
     let id = id.as_text().unwrap();
     run(
         &replica,
-        &format!("CLUSTER MEET 127.0.0.1 {} {port}", first.port),
+        &format!("CLUSTER MEET 127.0.0.1 {} {port}", first.tls_port),
     );
     let text = format!("CLUSTER REPLICATE {id}");
     wait_for(&replica, &text, |_| true);

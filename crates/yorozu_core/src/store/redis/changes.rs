@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use super::{ChangePlan, KeyChange, words::join};
+use super::{ChangePlan, KeyChange, check::normal, words::join};
 use crate::{Data, KeyItems, StreamEntry};
 
 /// The words of a command.
@@ -96,7 +96,7 @@ pub(super) fn commands(change: &KeyChange) -> Vec<Words> {
             before,
             after,
         } => match (before, after) {
-            (_, Some(after)) => vec![words!["ZADD", name.0, after, member]],
+            (_, Some(after)) => vec![words!["ZADD", name.0, normal(after), member]],
             (Some(_), None) => vec![words!["ZREM", name.0, member]],
             (None, None) => Vec::new(),
         },
@@ -138,7 +138,7 @@ fn create(name: &[u8], items: &KeyItems, expires_in: Option<Duration>) -> Vec<Wo
         KeyItems::SortedSet(members) => {
             let mut words = words!["ZADD", name];
             for (member, score) in members {
-                words.push(score.clone().into_bytes());
+                words.push(normal(score).into_bytes());
                 words.push(member.clone());
             }
             vec![words]
@@ -232,7 +232,7 @@ mod tests {
             (KeyItems::Set(vec![b"1".into()]), r#"SADD "a key" 1"#),
             (KeyItems::Hash(vec![pair.clone()]), r#"HSET "a key" f v"#),
             (
-                KeyItems::SortedSet(vec![(b"m".into(), "1.5".to_owned())]),
+                KeyItems::SortedSet(vec![(b"m".into(), "1.50".to_owned())]),
                 r#"ZADD "a key" 1.5 m"#,
             ),
             (

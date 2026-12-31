@@ -7,33 +7,24 @@ use redis::Value;
 use super::{
     super::{
         changes::{Words, commands, words},
+        check::{check_entries, check_json, end, number},
         commands::CommandTable,
         read::{document, number_of},
-        reply::{bytes, integer, items, natural, score},
+        reply::{bytes, integer, items, natural, score, text},
         scan::{kind, length_command},
         wire::{Wire, command, convert},
     },
     Prepared,
-    check::{check_json, end, number},
-    state::{Item, State},
+    state::{Item, State, conflict, exists, is_missing, missing, require, taken},
+    undo::{Document, Undo},
 };
 use crate::{Error, KeyChange, KeyItems, KeyKind, KeyName};
 
 /// The memory for the deleted keys of one transaction. The user cannot undo the deletion
 /// of a larger key.
 const MAX_DUMPS: u64 = 16 * 1024 * 1024;
-
-/// How to undo a change.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Undo {
-    Change(KeyChange),
-    /// Removes the stream entry whose identifier is the answer of a command.
-    Entry {
-        name: KeyName,
-        command: usize,
-    },
-    Impossible,
-}
+/// The start of the text of a server that does not know a command.
+const UNKNOWN_COMMAND: &str = "unknown command";
 
 /// Collects the changes of a transaction.
 pub(super) struct Draft<'a> {
@@ -42,21 +33,28 @@ pub(super) struct Draft<'a> {
     /// Another connection for the dumps. A dump that is too large closes it.
     reader: Arc<Wire>,
     table: &'a CommandTable,
+    /// Whether the transaction ignores the end of a key.
+    misses_expiry: bool,
     states: HashMap<KeyName, State>,
     prepared: Prepared,
     dump_space: u64,
 }
 
 impl<'a> Draft<'a> {
-    pub fn new(wire: &'a Wire, reader: Arc<Wire>, table: &'a CommandTable) -> Self {
+    pub fn new(
+        wire: &'a Wire,
+        reader: Arc<Wire>,
+        table: &'a CommandTable,
+        misses_expiry: bool,
+    ) -> Self {
         Self {
             wire,
             reader,
             table,
+            misses_expiry,
             states: HashMap::new(),
             prepared: Prepared {
                 commands: Vec::new(),
-                ends: Vec::new(),
                 undo: Vec::new(),
             },
             dump_space: MAX_DUMPS,
@@ -72,7 +70,11 @@ impl<'a> Draft<'a> {
         let name = super::name(change);
         let mut state = match self.states.remove(name) {
             Some(state) => state,
-            None => self.load(name).await?,
+            None => {
+                let state = self.load(name).await?;
+                self.check_expiry(change, &state)?;
+                state
+            }
         };
         let mut more = Vec::new();
         let undo = match change {
@@ -152,17 +154,22 @@ impl<'a> Draft<'a> {
                 if current != *before {
                     return Err(conflict(name));
                 }
+                // The command for the document is the first one of the change.
+                let command = self.prepared.commands.len() + 1;
+                more.push(words!["JSON.GET", name.0]);
                 // The extension can remove the expiry together with the old document.
                 if let Some(end) = state.expires_at {
                     more.push(words!["PEXPIREAT", name.0, end.to_string()]);
                 }
                 state.document = Some(after.clone());
                 state.is_changed = true;
-                Some(Undo::Change(KeyChange::SetJson {
+                let earlier = state.document_command.replace(command);
+                Some(Undo::Document {
                     name: name.clone(),
-                    before: after.clone(),
-                    after: before.clone(),
-                }))
+                    before: command,
+                    after: earlier
+                        .map_or_else(|| Document::Known(before.clone()), Document::Stored),
+                })
             }
             KeyChange::AddEntry { fields, .. } => {
                 require(name, &state, KeyKind::Stream)?;
@@ -243,7 +250,6 @@ impl<'a> Draft<'a> {
         self.states.insert(name.clone(), state);
         self.prepared.commands.extend(commands(change));
         self.prepared.commands.extend(more);
-        self.prepared.ends.push(self.prepared.commands.len());
         self.prepared.undo.extend(undo);
         Ok(())
     }
@@ -265,7 +271,7 @@ impl<'a> Draft<'a> {
         if let Value::ServerError(error) = type_name {
             return Err(convert(error));
         }
-        let text = super::text(type_name).unwrap_or_default();
+        let text = text(type_name).unwrap_or_default();
         let Some(kind) = kind(&text) else {
             return Ok(State::default());
         };
@@ -285,6 +291,20 @@ impl<'a> Draft<'a> {
             length: length.unwrap_or_default(),
             ..State::default()
         })
+    }
+
+    /// Refuses the change of a key that can end during the transaction, if the server does
+    /// not notice the end. A command would then create a new key that never ends.
+    fn check_expiry(&self, change: &KeyChange, state: &State) -> Result<(), Error> {
+        let is_new = matches!(change, KeyChange::Create { .. } | KeyChange::Restore { .. });
+        if self.misses_expiry && state.expires_at.is_some() && !is_new {
+            return Err(Error::NotPossible(
+                "This version of Redis cannot protect a change of a key with an expiry. Use \
+                 Redis 6.0.9 or later."
+                    .to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     async fn ask(&self, words: Words) -> Result<Value, Error> {
@@ -401,14 +421,13 @@ impl<'a> Draft<'a> {
         after: Option<&Vec<u8>>,
     ) -> Result<(Option<Undo>, Option<Vec<Vec<u8>>>), Error> {
         require(name, state, KeyKind::Hash)?;
-        let mut end = None;
+        let mut end = state.field_ends.get(field).copied();
         let current = match (state.fields.get(field), &state.origin) {
             (Some(value), _) => value.clone(),
             (None, Some(origin)) => {
-                if self.table.has("hpexpiretime") == Some(true) {
-                    let request = words!["HPEXPIRETIME", origin.0, "FIELDS", "1", field];
-                    let times = items(self.wire.request(&command(request)).await?);
-                    end = times.first().and_then(integer).filter(|time| *time > 0);
+                // A new field has no expiry.
+                if before.is_some() {
+                    end = self.field_end(origin, field).await?;
                 }
                 bytes(self.ask(words!["HGET", origin.0, field]).await?)
             }
@@ -441,10 +460,35 @@ impl<'a> Draft<'a> {
         }
         state.fields.insert(field.clone(), after.cloned());
         state.is_changed = true;
-        let end = end
-            .filter(|_| after.is_some())
-            .map(|end| words!["HPEXPIREAT", name.0, end.to_string(), "FIELDS", "1", field]);
+        let end = end.filter(|_| after.is_some());
+        match end {
+            Some(end) => state.field_ends.insert(field.clone(), end),
+            None => state.field_ends.remove(field),
+        };
+        let end =
+            end.map(|end| words!["HPEXPIREAT", name.0, end.to_string(), "FIELDS", "1", field]);
         Ok((Some(undo), end))
+    }
+
+    /// Returns the end of a field in milliseconds since 1970, or `None` for a field that
+    /// stays.
+    async fn field_end(&self, name: &KeyName, field: &[u8]) -> Result<Option<i64>, Error> {
+        if self.table.has("hpexpiretime") == Some(false) {
+            return Ok(None);
+        }
+        let request = words!["HPEXPIRETIME", name.0, "FIELDS", "1", field];
+        match self.wire.request(&command(request)).await? {
+            Value::ServerError(error) if is_unknown(&error) => Ok(None),
+            Value::ServerError(error) => Err(Error::NotPossible(format!(
+                "Yorozu cannot read the expiry of the field, and the change would remove it: {}. \
+                 Yorozu changed nothing. Ask for the permission to use HPEXPIRETIME.",
+                convert(&error)
+            ))),
+            times => {
+                let end = items(times).first().and_then(integer);
+                Ok(end.filter(|time| *time > 0))
+            }
+        }
     }
 
     async fn set_member(
@@ -537,6 +581,7 @@ impl<'a> Draft<'a> {
             KeyItems::Stream(entries) if entries.iter().any(|entry| entry.fields.is_empty()) => {
                 Err(empty())
             }
+            KeyItems::Stream(entries) => check_entries(entries),
             KeyItems::Json(document) => {
                 if self.table.has("JSON.SET") == Some(false) {
                     let text = "The server has no extension for JSON documents. Create a text.";
@@ -549,42 +594,12 @@ impl<'a> Draft<'a> {
     }
 }
 
-/// The state of a key that an earlier change deleted.
-fn missing() -> State {
-    State {
-        is_changed: true,
-        ..State::default()
-    }
-}
-
-fn conflict(name: &KeyName) -> Error {
-    Error::Conflict(format!("the key {name}"))
-}
-
-fn taken(name: &KeyName) -> Error {
-    Error::NotPossible(format!(
-        "The key {name} exists already. Yorozu changed nothing. Choose another name."
-    ))
+fn is_unknown(error: &redis::ServerError) -> bool {
+    let text = error.details().unwrap_or_default();
+    text.get(..UNKNOWN_COMMAND.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(UNKNOWN_COMMAND))
 }
 
 fn empty() -> Error {
     Error::NotPossible("The server stores no empty value. Add at least one element.".to_owned())
-}
-
-fn is_missing(name: &KeyName, state: &State) -> Result<(), Error> {
-    state.kind.map_or(Ok(()), |_| Err(taken(name)))
-}
-
-fn exists(name: &KeyName, state: &State) -> Result<(), Error> {
-    state.kind.map_or_else(|| Err(conflict(name)), |_| Ok(()))
-}
-
-/// Checks the type. A command for another type would fail in the middle of the
-/// transaction.
-fn require(name: &KeyName, state: &State, kind: KeyKind) -> Result<(), Error> {
-    if state.kind == Some(kind) {
-        Ok(())
-    } else {
-        Err(conflict(name))
-    }
 }
