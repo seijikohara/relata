@@ -295,7 +295,7 @@ Yorozu opens network connections only to your databases and SSH servers.
 - **Passwords:** The macOS Keychain stores the passwords and the API keys. The files, the history, and the log of Yorozu do not contain the passwords that you enter in the password field.
 - **Connections:** `~/Library/Application Support/Yorozu/` contains the addresses, the user names, the startup SQL, and the password commands.
 - **History:** The same folder contains the last 1,000 commands from the editors. Yorozu replaces a password after words such as `IDENTIFIED BY`, `PASSWORD`, and `AUTH` with `<hidden>`. All other values stay in the command, for example a password in the values of an `INSERT`.
-- **History of requests:** In a request to a search engine, Yorozu also replaces the values of fields such as `password` and `api_key`.
+- **History of requests:** In a request to a search engine, Yorozu also replaces the values of fields such as `password` and `api_key`. The password in an address such as `https://user:password@host` also becomes `<hidden>`.
 - **Open editors:** The same folder contains the text of the open editors, including the passwords in the text.
 - **Settings:** The user defaults of macOS contain the settings of the app and the position of the window.
 - **Links:** The link **Yorozu on GitHub** opens your browser.

@@ -4,6 +4,7 @@ mod console;
 mod documents;
 mod executor;
 mod keys;
+mod mask;
 pub mod mongo;
 pub mod neo4j;
 mod place;

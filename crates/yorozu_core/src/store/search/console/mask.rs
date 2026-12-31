@@ -6,10 +6,8 @@ use super::{
     super::access::decode,
     scan::{Kind, LONG_QUOTE, Token, text_end, token_after},
 };
+use crate::store::mask::{MASK, mask_addresses};
 
-/// The same placeholder as in the SQL console. A text without quotation marks prevents
-/// that a request from the history sets the placeholder as the password.
-const MASK: &str = "<hidden>";
 /// The names of the fields with a secret.
 const SECRETS: [&str; 5] = ["hash", "password", "password_hash", "secret", "token"];
 /// The ends of more names, such as `new_password`, `openAI_key`, and `X-Api-Key`. A normal
@@ -37,6 +35,13 @@ const MAX_LEVELS: usize = 8;
 
 /// Replaces each password with a placeholder.
 pub(super) fn mask_secrets(text: &str) -> String {
+    // A secret parameter can contain the sign @, so its value has to go before the search for
+    // the end of a password in an address.
+    mask_addresses(&mask_values(text))
+}
+
+/// Hides the values of the fields and of the parameters with a secret.
+fn mask_values(text: &str) -> String {
     let mut parts = secrets_of_values(text);
     parts.extend(secrets_of_paths(text));
     parts.sort_by_key(|range| range.start);
@@ -371,6 +376,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_address_keeps_no_password() {
+        for (text, expected) in [
+            (
+                "GET https://elastic:x@es.example.com:9200/orders/_search\n{}",
+                "GET https://elastic:<hidden>@es.example.com:9200/orders/_search\n{}",
+            ),
+            (
+                "{\"remote\": {\"host\": \"http://a:x@b:9200\", \"username\": \"c\"}}",
+                "{\"remote\": {\"host\": \"http://a:<hidden>@b:9200\", \"username\": \"c\"}}",
+            ),
+            (
+                "PUT /_snapshot/b\n{\"settings\": {\"url\": \"https://a:x@y/z@b/c\"}}",
+                "PUT /_snapshot/b\n{\"settings\": {\"url\": \"https://a:<hidden>@b/c\"}}",
+            ),
+            // JSON permits other forms of two signs.
+            (
+                "{\"url\": \"https:\\/\\/a:x\\\"y@b\", \"c\": \"d@e\"}",
+                "{\"url\": \"https:\\/\\/a:<hidden>@b\", \"c\": \"d@e\"}",
+            ),
+            (
+                "# https://a:x@b\n{\"a\": \"\"\"[\"ftp://:y@c\"]\"\"\"}",
+                "# https://a:<hidden>@b\n{\"a\": \"\"\"[\"ftp://:<hidden>@c\"]\"\"\"}",
+            ),
+            (
+                "GET https://a:x@b/c?password=d@e",
+                "GET https://a:<hidden>@b/c?password=<hidden>",
+            ),
+        ] {
+            assert_eq!(mask_secrets(text), expected);
+        }
+        for text in [
+            "GET https://elastic@es.example.com:9200/orders/_search",
+            "{\"host\": \"http://b:9200\", \"mail\": \"user@example.com\"}",
+            "GET /users/_search?q=mail:user@example.com",
+            "{\"query\": {\"term\": {\"mail\": \"a:user@example.com\"}}}",
+        ] {
+            assert_eq!(mask_secrets(text), text);
+        }
+    }
+
     /// Creates a text with one megabyte.
     fn long(part: &str) -> String {
         part.repeat((1 << 20) / part.len())
@@ -411,6 +457,11 @@ mod tests {
             "/* \"token\": ",
             "\"\"\"password: a",
             "?password=a&",
+            "://",
+            "://a:b",
+            "://a@b",
+            "://a:b@c",
+            "://a:b@c ",
         ] {
             let text = long(part);
             let start = Instant::now();
