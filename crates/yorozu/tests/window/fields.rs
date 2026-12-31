@@ -78,6 +78,20 @@ fn an_unchanged_field_closes_without_a_change(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_text_of_an_open_field_is_unfinished_work(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "customers");
+    desk.type_into(6, CITY, "Osaka");
+    let work = desk.unfinished_work().unwrap();
+    assert!(work.contains("customers is not a change yet"), "{work}");
+    desk.press("cmd-a");
+    desk.write("Bremen");
+    assert_eq!(desk.unfinished_work(), None);
+    desk.press("escape");
+    assert_eq!(desk.unfinished_work(), None);
+}
+
+#[gpui_kit::test]
 fn a_refresh_accepts_the_field_for_its_own_row(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("staging", "customers");

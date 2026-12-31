@@ -202,7 +202,7 @@ impl Content {
     /// Explains what the user loses if the tab closes now.
     pub(super) fn unfinished_work(&self, cx: &App) -> Option<String> {
         match self {
-            Self::Table(tab) => tab.read(cx).unfinished_work(),
+            Self::Table(tab) => tab.read(cx).unfinished_work(cx),
             Self::Sql(tab) => tab.read(cx).unfinished_work().map(str::to_owned),
             Self::Compare(_) => None,
             Self::Documents(tab) => tab.read(cx).unfinished_work(),
