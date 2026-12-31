@@ -27,7 +27,7 @@ The tests in `crates/yorozu_core/tests/integration` also use real servers. The t
 The workflow [`servers.yml`](../.github/workflows/servers.yml) runs the tests on Linux for each pull request and for each commit on `develop`.
 
 - **Servers:** The workflow takes MySQL and PostgreSQL from the image of the runner, and the other servers from their official container images.
-- **SQL Server:** The workflow does not run the tests with SQL Server, because a person must accept the license terms.
+- **SQL Server and Elasticsearch:** The workflow does not start the two servers, because a person must accept the license terms. The repository contains no tests with a real Elasticsearch server.
 - **Speed:** The workflow does not run the measurements of the speed.
 
 ### Run the tests on your Mac
@@ -121,9 +121,9 @@ SQL Server runs only on Linux and Windows. Use a server for tests, for example i
 - **Permission:** The user needs the permission to create databases.
 - **Databases:** The tests create databases with names that start with `yorozu_test_`, and delete the databases.
 
-#### MongoDB, Neo4j, Redis, and Valkey
+#### MongoDB, Neo4j, Redis, Valkey, and OpenSearch
 
-Nobody has run the tests with the four servers on a Mac. The workflow `servers.yml` is the tested way.
+Nobody has run the tests with the five servers on a Mac. The workflow `servers.yml` is the tested way.
 
 ## Measure the speed
 
