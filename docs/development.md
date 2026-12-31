@@ -22,6 +22,7 @@ default, because they need programs that this repository does not contain.
 | --- | --- | --- |
 | `YOROZU_TEST_MYSQLD` | The path of `mysqld` or `mariadbd` | `mysql::` |
 | `YOROZU_TEST_POSTGRES` | The path of `postgres`. `initdb` must be in the same folder. | `postgres::`, `tunnel::`, `sign_in::` |
+| `YOROZU_TEST_MONGOD` | The path of `mongod` | `stores::mongo::` |
 | `YOROZU_TEST_SQL_SERVER_HOST`, `_PORT`, `_USER`, `_PASSWORD` | A running SQL Server | `sql_server::` |
 | `YOROZU_TEST_REDIS` | The path of `redis-server` with TLS | `stores::redis::` |
 | `YOROZU_TEST_REDIS_MODULES` | The folder with `rejson.so` for the same version | `stores::redis::` |
@@ -36,7 +37,7 @@ The tests `protection::` try to change data through a protected connection. The 
 `protection::of_my_server_stops_hidden_changes` needs MySQL, and
 `protection::of_postgre_server_stops_hidden_changes` needs PostgreSQL.
 
-The tests start their own MySQL and PostgreSQL servers. Each server listens on a free port of
+The tests start their own servers, except SQL Server. Each server listens on a free port of
 127.0.0.1, keeps its data in a temporary folder, and ends together with the tests.
 
 The tests of the SSH tunnel start `/usr/sbin/sshd` with temporary keys. They do not read `~/.ssh`,
