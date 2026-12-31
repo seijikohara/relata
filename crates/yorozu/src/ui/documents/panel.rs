@@ -18,6 +18,7 @@ use yorozu_core::{Data, PlaceKind};
 
 use super::{
     DocumentsTab,
+    edits::Origin,
     grid::{Body, Row},
     pending::{Key, with_fields},
     title,
@@ -35,11 +36,11 @@ use crate::{
 };
 
 /// The document of the text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub(super) enum Subject {
     /// A new document, which the table does not show yet.
     New,
-    Row(Key),
+    Row(Origin),
 }
 
 /// The state of the panel.
@@ -132,7 +133,8 @@ impl DocumentsTab {
             notices::inform(title, reason, window, cx);
             return;
         }
-        self.open_editor(Subject::Row(row.key), &row.value, window, cx);
+        let subject = Subject::Row(self.origin(&row));
+        self.open_editor(subject, &row.value, window, cx);
     }
 
     pub(super) fn open_editor(
@@ -162,7 +164,8 @@ impl DocumentsTab {
                     DataEditorEvent::Cancel => this.close_editor(window, cx),
                 },
             );
-        let needs_ends = subject == Subject::New && self.place.kind == PlaceKind::RelationshipType;
+        let needs_ends =
+            matches!(subject, Subject::New) && self.place.kind == PlaceKind::RelationshipType;
         let ends = needs_ends.then(|| {
             [(); 2].map(|()| {
                 cx.new(|cx| InputState::new(window, cx).placeholder("The elementId of a node"))
@@ -212,13 +215,10 @@ impl DocumentsTab {
     /// Creates the content of the open document from a text.
     fn text_content(&self, new: Data, cx: &App) -> Result<Data, String> {
         let editing = self.panel.editing.as_ref().ok_or("The text is closed.")?;
-        let base = match &editing.subject {
-            Subject::New => self.blank(),
-            Subject::Row(key) => self
-                .value_of(key)
-                .ok_or_else(|| format!("The {} is not in the table any more.", self.words.one))?,
+        let mut value = match &editing.subject {
+            Subject::New => with_fields(&self.blank(), new, self.words)?,
+            Subject::Row(origin) => with_fields(&origin.value, new, self.words)?,
         };
-        let mut value = with_fields(&base, new, self.words)?;
         if let (Data::Relationship(relationship), Some(ends)) = (&mut value, &editing.ends) {
             let [start, end] = ends
                 .each_ref()
@@ -241,7 +241,7 @@ impl DocumentsTab {
         let content = self.text_content(new, cx);
         let result = content.and_then(|content| match &subject {
             Subject::New => self.add(vec![content], window, cx),
-            Subject::Row(key) => self.replace(key, content, cx),
+            Subject::Row(origin) => self.replace(origin, content, window, cx),
         });
         match result {
             Ok(()) => {

@@ -162,7 +162,7 @@ impl DocumentsTab {
         cx.spawn_in(window, async move |this, cx| {
             let result = reading.await;
             // The tab can be closed.
-            let _ = this.update_in(cx, |this, _, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if this.request != request {
                     return;
                 }
@@ -176,6 +176,7 @@ impl DocumentsTab {
                         this.content.add(page);
                         this.find_refusals();
                         this.show_content(cx);
+                        this.leave_lost_field(window, cx);
                     }
                     Err(error) => this.fail(error, cx),
                 }

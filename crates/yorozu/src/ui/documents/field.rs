@@ -1,5 +1,7 @@
 //! The field that changes a value in its cell.
 
+use std::rc::Rc;
+
 use gpui_kit::{Context, SharedString, Window};
 use yorozu_core::{Data, Document, DocumentChange};
 
@@ -7,18 +9,19 @@ use super::{
     DocumentsTab,
     columns::Column,
     documents,
+    edits::Origin,
     grid::Row,
     pending::{Key, with_value},
     values,
 };
-use crate::ui::{grid::RowMark, notices};
+use crate::ui::{elements::copy, grid::RowMark, notices};
 
 /// The number of rows that decide the type of a field without a value.
 const EXAMINED_ROWS: usize = 1_000;
 
 /// The open field. It belongs to a document, and not to a position in the table.
 pub(super) struct Field {
-    pub key: Key,
+    pub origin: Origin,
     pub column: Column,
     /// The text without a change of the user.
     pub initial: SharedString,
@@ -63,7 +66,7 @@ impl DocumentsTab {
             .grid
             .update(cx, |grid, cx| grid.edit(row, column, text, window, cx));
         self.field = Some(Field {
-            key: content.key,
+            origin: self.origin(&content),
             column: column_of,
             initial,
         });
@@ -109,12 +112,11 @@ impl DocumentsTab {
     }
 
     /// Returns a value of a column that shows the type of the field.
-    fn model(&self, key: &Key, column: &Column, cx: &gpui_kit::App) -> Option<Data> {
-        let rows = self.grid.read(cx).rows(cx);
-        let present = rows.iter().filter(|row| row.key == *key);
-        let others = rows.iter().take(EXAMINED_ROWS);
-        present.chain(others).find_map(|row| {
-            let value = column.value(&row.value)?;
+    fn model(&self, origin: &Origin, column: &Column, cx: &gpui_kit::App) -> Option<Data> {
+        let rows = self.grid.read(cx).rows(cx).iter().take(EXAMINED_ROWS);
+        let others = rows.map(|row| &row.value);
+        [&origin.value].into_iter().chain(others).find_map(|value| {
+            let value = column.value(value)?;
             let is_model = *value != Data::Null && values::field_text(Some(&value)).is_some();
             is_model.then(|| value.into_owned())
         })
@@ -131,11 +133,11 @@ impl DocumentsTab {
             self.close_field(window, cx);
             return true;
         }
-        let (key, column) = (field.key.clone(), field.column.clone());
-        let model = self.model(&key, &column, cx);
+        let (origin, column) = (field.origin.clone(), field.column.clone());
+        let model = self.model(&origin, &column, cx);
         let result = values::read_field(&text, model.as_ref()).and_then(|value| {
             let name = column.sort_name().unwrap_or_default();
-            self.set_value(&key, name, Some(value), cx)
+            self.set_value(&origin, name, Some(value), window, cx)
         });
         match result {
             Ok(()) => {
@@ -196,7 +198,7 @@ impl DocumentsTab {
     /// Returns the cell of the field.
     pub(super) fn field_position(&self, cx: &gpui_kit::App) -> Option<(usize, usize)> {
         let field = self.field.as_ref()?;
-        let row = self.position(&field.key, cx)?;
+        let row = self.position(&field.origin.key, cx)?;
         let columns = self.content.columns.list();
         let column = columns.iter().position(|column| *column == field.column)?;
         Some((row, column))
@@ -204,18 +206,32 @@ impl DocumentsTab {
 
     /// Moves the field to its document after the rows changed.
     pub(super) fn place_field(&mut self, cx: &mut Context<Self>) {
-        if self.field.is_none() {
+        if let Some((row, _)) = self.field_position(cx) {
+            self.grid.update(cx, |grid, cx| grid.move_field(row, cx));
+        }
+    }
+
+    /// Closes the field if the table does not show its document or its column any more. The
+    /// text becomes a change, and the user can copy a text without a value.
+    pub(super) fn leave_lost_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.field.is_none() || self.field_position(cx).is_some() {
             return;
         }
-        match self.field_position(cx) {
-            Some((row, _)) => self.grid.update(cx, |grid, cx| grid.move_field(row, cx)),
-            // The document is not in the table any more.
-            None => {
-                self.field = None;
-                self.grid.update(cx, |grid, cx| {
-                    grid.remove_field(cx);
-                });
-            }
+        let text = self.grid.read(cx).field_text(cx).unwrap_or_default();
+        if self.settle_field(window, cx) {
+            return;
         }
+        let problem = self.grid.read(cx).problem(cx).unwrap_or_default();
+        self.cancel_field(window, cx);
+        let message = format!(
+            "The table does not show the {} or its field any more, and the text is not a valid \
+             value. {problem}",
+            self.words.one
+        );
+        let copy = move |window: &mut Window, cx: &mut gpui_kit::App| {
+            copy(text.to_string(), "the text", window, cx);
+        };
+        let command = Some(("Copy the text", Rc::new(copy) as _));
+        notices::warn("Yorozu closed the field", message, command, window, cx);
     }
 }

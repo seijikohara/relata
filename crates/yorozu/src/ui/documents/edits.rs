@@ -7,7 +7,7 @@ use yorozu_core::{Data, Document, DocumentChange};
 
 use super::{
     DocumentsTab, View, documents,
-    grid::Row,
+    grid::{Body, Row},
     panel::Subject,
     pending::{Change, Key, copy_of, with_value},
 };
@@ -17,7 +17,27 @@ use crate::ui::{
     notices,
 };
 
+/// A document as the user saw it at the start of an edit. The tab can read the documents again
+/// before the edit ends, so the edit keeps the content that the user saw.
+#[derive(Clone)]
+pub(super) struct Origin {
+    pub key: Key,
+    /// The content with the earlier changes of the user.
+    pub value: Body,
+    /// The document in the database, or `None` for a new one.
+    before: Option<Arc<Document>>,
+}
+
 impl DocumentsTab {
+    /// Returns the start of an edit.
+    pub(super) fn origin(&self, row: &Row) -> Origin {
+        Origin {
+            key: row.key.clone(),
+            value: row.value.clone(),
+            before: self.stored(&row.key),
+        }
+    }
+
     /// Accepts the open field and the open text. The function returns `false` if one of them is
     /// not valid. The user sees the reason, and the caller stops its command.
     pub(super) fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -37,10 +57,10 @@ impl DocumentsTab {
                 .update(cx, |grid, cx| grid.select(row, column, cx));
             return;
         }
-        let Some(Subject::Row(key)) = self.panel.subject().cloned() else {
+        let Some(Subject::Row(origin)) = self.panel.subject() else {
             return;
         };
-        let Some(row) = self.position(&key, cx) else {
+        let Some(row) = self.position(&origin.key, cx) else {
             return;
         };
         if selected.is_some_and(|(selected, _)| selected != row) && !self.settle_editor(window, cx)
@@ -63,16 +83,6 @@ impl DocumentsTab {
                 let stored = stored.find(|stored| stored.key == *key)?;
                 Some(stored.document.clone())
             }
-        }
-    }
-
-    /// Returns the content of a document with the changes of the user.
-    pub(super) fn value_of(&self, key: &Key) -> Option<Data> {
-        match self.pending.get(key) {
-            Some(Change::Added { value, .. } | Change::Updated { after: value, .. }) => {
-                Some((**value).clone())
-            }
-            _ => Some(self.stored(key)?.value.clone()),
         }
     }
 
@@ -107,31 +117,62 @@ impl DocumentsTab {
             .map_err(|error| error.to_string())
     }
 
-    /// Replaces the content of a document.
+    /// Replaces the content of a document. The user learns whether the document changed after
+    /// the start of the edit.
     ///
     /// # Errors
     ///
     /// Returns the reason if the place does not accept the content.
     pub(super) fn replace(
         &mut self,
-        key: &Key,
+        origin: &Origin,
         value: Data,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let value = Arc::new(self.settled(value, matches!(key, Key::New(_)))?);
-        let change = match key {
-            Key::New(number) => Change::Added {
+        let value = Arc::new(self.settled(value, matches!(origin.key, Key::New(_)))?);
+        let change = match (&origin.key, &origin.before) {
+            (Key::New(number), _) => Change::Added {
                 number: *number,
                 value,
             },
-            Key::Stored(_) => Change::Updated {
-                before: self.stored(key).ok_or_else(|| {
-                    format!("The {} is not in the table any more.", self.words.one)
-                })?,
+            (_, Some(before)) => Change::Updated {
+                before: before.clone(),
                 after: value,
             },
+            (_, None) => {
+                return Err(format!(
+                    "The {} is not in the table any more.",
+                    self.words.one
+                ));
+            }
         };
-        self.propose(vec![change], cx)
+        let news = self.news(origin);
+        self.propose(vec![change], cx)?;
+        if let Some((title, message)) = news
+            && self.pending.get(&origin.key).is_some()
+        {
+            notices::warn(title, message, None, window, cx);
+        }
+        Ok(())
+    }
+
+    /// Explains what happened to a document after the start of an edit.
+    fn news(&self, origin: &Origin) -> Option<(String, &'static str)> {
+        let before = origin.before.as_ref()?;
+        let one = self.words.one;
+        match self.stored(&origin.key) {
+            Some(present) if present.value == before.value => None,
+            Some(_) => Some((
+                format!("The {one} changed after you opened it"),
+                "Your change starts from the earlier content. The server refuses the change if \
+                 another user changed the same fields.",
+            )),
+            None => Some((
+                format!("The table does not show the {one} any more"),
+                "Your change is in the list. Select “Review…” to see it.",
+            )),
+        }
     }
 
     /// Replaces one value of a document. `None` removes the field.
@@ -141,13 +182,14 @@ impl DocumentsTab {
     /// Returns the reason if the place does not accept the value.
     pub(super) fn set_value(
         &mut self,
-        key: &Key,
+        origin: &Origin,
         name: &str,
         value: Option<Data>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let content = self.value_of(key).unwrap_or(Data::Null);
-        self.replace(key, with_value(&content, name, value), cx)
+        let value = with_value(&origin.value, name, value);
+        self.replace(origin, value, window, cx)
     }
 
     /// Adds new documents, and selects the first one.
