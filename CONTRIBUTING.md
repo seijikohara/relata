@@ -1,6 +1,6 @@
-# Contribute to Relata
+# Contribute to Yorozu
 
-This document is for Rust developers who want to change Relata.
+This document is for Rust developers who want to change Yorozu.
 
 ## Build from source
 
@@ -10,7 +10,7 @@ You need [rustup](https://rustup.rs) and the Xcode Command Line Tools.
 | Task | Command |
 | --- | --- |
 | Run the app | `cargo run --release` |
-| Build `target/bundle/Relata.app` | `script/bundle` |
+| Build `target/bundle/Yorozu.app` | `script/bundle` |
 | Run the tests | `cargo test --workspace` |
 | Format the code | `cargo fmt --all` |
 
@@ -24,11 +24,11 @@ It also describes the tests with real servers, the measurements, and the images.
 
 | Path | Content |
 | --- | --- |
-| `crates/relata_sql` | Reads SQL text: statements, dangers, secrets, completion, and format. It opens no connection. |
-| `crates/relata_core` | The database engine: connections, structure, statements, edits, comparison, and files. It does not depend on GPUI. |
-| `crates/relata_macos` | All calls to the frameworks of macOS, and all `unsafe` code of the app. It does not depend on GPUI. |
-| `crates/relata` | The app: window, tabs, dialogs, menus, and settings |
-| `crates/webpki_roots` | An empty replacement for a dependency with a license that Relata does not accept |
+| `crates/yorozu_sql` | Reads SQL text: statements, dangers, secrets, completion, and format. It opens no connection. |
+| `crates/yorozu_core` | The database engine: connections, structure, statements, edits, comparison, and files. It does not depend on GPUI. |
+| `crates/yorozu_macos` | All calls to the frameworks of macOS, and all `unsafe` code of the app. It does not depend on GPUI. |
+| `crates/yorozu` | The app: window, tabs, dialogs, menus, and settings |
+| `crates/webpki_roots` | An empty replacement for a dependency with a license that Yorozu does not accept |
 | `script/bundle` | Creates and signs the app bundle |
 | `script/third-party-licenses` | Collects the licenses of the dependencies for the app bundle |
 | `.github/workflows/ci.yml` | Checks each pull request and each commit on `develop` |
@@ -40,27 +40,27 @@ These modules contain the most important decisions:
 
 | Module | Content |
 | --- | --- |
-| `relata_sql/src/classify.rs` | Decides whether a statement changes data |
-| `relata_sql/src/danger.rs` | Finds statements that can remove or change much more than the user wants |
-| `relata_sql/src/secret.rs` | Hides the passwords of a statement before the app stores it |
-| `relata_core/src/script.rs` | Decides which statements run, and whether a protected connection refuses them |
-| `relata_core/src/link.rs` | Separates the databases from the rest of the engine |
-| `relata_core/src/worker.rs` | Owns the connection of a session, and stops changes in a protected connection |
-| `relata_core/src/changes.rs` | Collects the edits of a table |
-| `relata_core/src/changes/apply.rs` | Applies the edits, and finds the statements that revert them |
-| `relata_core/src/compare.rs` | Compares two results and the definitions of two tables |
-| `relata/src/secrets.rs` | Separates the window from the Keychain, so the tests can replace the Keychain |
-| `relata/src/store.rs` | Reads and writes the files of the app |
-| `relata/src/actions.rs` | Lists the commands, the keyboard shortcuts, and the menus |
-| `relata/src/ui` | Draws the window |
+| `yorozu_sql/src/classify.rs` | Decides whether a statement changes data |
+| `yorozu_sql/src/danger.rs` | Finds statements that can remove or change much more than the user wants |
+| `yorozu_sql/src/secret.rs` | Hides the passwords of a statement before the app stores it |
+| `yorozu_core/src/script.rs` | Decides which statements run, and whether a protected connection refuses them |
+| `yorozu_core/src/link.rs` | Separates the databases from the rest of the engine |
+| `yorozu_core/src/worker.rs` | Owns the connection of a session, and stops changes in a protected connection |
+| `yorozu_core/src/changes.rs` | Collects the edits of a table |
+| `yorozu_core/src/changes/apply.rs` | Applies the edits, and finds the statements that revert them |
+| `yorozu_core/src/compare.rs` | Compares two results and the definitions of two tables |
+| `yorozu/src/secrets.rs` | Separates the window from the Keychain, so the tests can replace the Keychain |
+| `yorozu/src/store.rs` | Reads and writes the files of the app |
+| `yorozu/src/actions.rs` | Lists the commands, the keyboard shortcuts, and the menus |
+| `yorozu/src/ui` | Draws the window |
 
 ### Rules for a change
 
 - **Protection first:** If the check cannot recognize a statement, it must treat the statement as a change.
-- **No silent write:** Show the SQL of an edit before it runs. Tell the user if Relata cannot undo an operation.
+- **No silent write:** Show the SQL of an edit before it runs. Tell the user if Yorozu cannot undo an operation.
 - **One transaction:** Apply the edits of a table completely, or not at all.
 - **No secrets in files:** Never write a password to a file, to the log, or into an error message.
-- **No blocked window:** Call the functions of `relata_core` that wait for a server only in a background thread.
+- **No blocked window:** Call the functions of `yorozu_core` that wait for a server only in a background thread.
 - **A next step in each error:** Describe the cause in plain words, and tell the user what to do.
 - **Invented data in tests and images:** Never add real names, servers, or data to the repository.
 - **A reason for each `unsafe` block:** Describe in a `SAFETY` comment why the call is correct.
@@ -72,12 +72,12 @@ macOS then cannot recognize a new build as the same app, so each build can ask f
 A certificate from your own keychain solves this problem on your own Mac:
 
 1. Open **Keychain Access**, and select **Keychain Access** > **Certificate Assistant** > **Create a Certificate**.
-2. Enter a name, such as `Relata Development`.
+2. Enter a name, such as `Yorozu Development`.
 3. Select the identity type **Self Signed Root** and the certificate type **Code Signing**.
 4. Run the script with the name of the certificate:
 
    ```sh
-   CODESIGN_IDENTITY="Relata Development" script/bundle
+   CODESIGN_IDENTITY="Yorozu Development" script/bundle
    ```
 
 Never add a certificate or its private key to the repository.
@@ -121,7 +121,7 @@ If the nightly workflow fails, the previous nightly build stays available.
 
 ## Protected branches and tags
 
-[Rulesets](https://github.com/seijikohara/relata/rules) protect the branches and the release tags.
+[Rulesets](https://github.com/seijikohara/yorozu/rules) protect the branches and the release tags.
 They apply to everyone, including administrators.
 
 | Ruleset | Target | Rules |

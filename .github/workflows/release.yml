@@ -21,7 +21,7 @@ defaults:
     shell: bash
 
 env:
-  ARCHIVE: Relata-arm64.zip
+  ARCHIVE: Yorozu-arm64.zip
 
 jobs:
   version:
@@ -88,7 +88,7 @@ jobs:
           For the installation steps, read the
           [README]($GITHUB_SERVER_URL/$GH_REPO#install).
           NOTES
-          options=(--target "$GITHUB_SHA" --title "Relata $VERSION" --latest
+          options=(--target "$GITHUB_SHA" --title "Yorozu $VERSION" --latest
             --notes-file notes.md --generate-notes)
           # Without this option, the notes can start at the nightly prerelease.
           previous="$(gh release list --exclude-pre-releases --exclude-drafts \
