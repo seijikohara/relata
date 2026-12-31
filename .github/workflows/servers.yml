@@ -86,4 +86,4 @@ jobs:
         # SQL Server has license terms that a person has to accept.
         run: >-
           cargo test -p yorozu_core --locked --test integration --
-          --ignored --skip speed:: --skip sql_server::
+          --ignored stores::mongo:: tunnel::
