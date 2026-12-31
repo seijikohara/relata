@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui_kit::{App, Context, SharedString, Window};
 use yorozu_core::{KeyChange, KeyKind, KeyName};
 
-use super::{KeysTab, elements::Source, scan::now};
+use super::{KeysTab, elements::Source, scan::now, value::OpenKey};
 use crate::{
     format,
     ui::changes::{self, KeyChanges, ReviewEvent},
@@ -245,6 +245,14 @@ impl KeysTab {
             return;
         };
         let name = name.clone();
+        let is_open = |open: &OpenKey| open.name == name;
+        if self.open.as_ref().is_some_and(is_open) {
+            // The right side still shows the end of an earlier key with the name.
+            if !self.settle(window, cx) {
+                return;
+            }
+            self.close_key(window, cx);
+        }
         self.pending.add(change);
         self.update_rows();
         if self.open_key(name.clone(), window, cx) {

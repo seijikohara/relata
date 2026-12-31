@@ -134,3 +134,26 @@ fn another_time_has_its_own_end(cx: &mut TestAppContext) {
     desk.wait(6);
     assert!(desk.has("read-list"));
 }
+
+#[gpui_kit::test]
+fn a_new_key_can_have_the_name_of_an_ended_key(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_key("page:home");
+    server.delete("page:home");
+    desk.press("cmd-r");
+    assert!(desk.has("read-list"));
+    desk.click("new-key");
+    desk.write("page:home");
+    desk.press("tab");
+    desk.press("tab");
+    desk.write("new");
+    desk.click("perform");
+    assert!(!desk.has("read-list"));
+    desk.edit_text("newer");
+    desk.apply();
+    assert_eq!(
+        server.items("page:home"),
+        Some(KeyItems::Text(b"newer".into()))
+    );
+}
