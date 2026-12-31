@@ -85,6 +85,9 @@ const KEYWORDS: [&str; 68] = [
     "XOR",
 ];
 
+/// The words before the block of a subquery.
+const SUBQUERIES: [&str; 4] = ["call", "collect", "count", "exists"];
+
 /// The names that the store read, for each database.
 #[derive(Debug, Default)]
 pub(super) struct Names(Mutex<HashMap<String, Known>>);
@@ -202,14 +205,14 @@ fn context(text: &str, offset: usize) -> (Range<usize>, Context) {
     if text[start..].starts_with('`') && text[end..].starts_with('`') {
         end += 1;
     }
-    (start..end, context_after(tokens))
+    (start..end, context_after(text, tokens))
 }
 
-fn context_after(tokens: &[Token]) -> Context {
+fn context_after(text: &str, tokens: &[Token]) -> Context {
     let Some(last) = tokens.last() else {
         return Context::Keywords;
     };
-    let is_in = innermost(tokens);
+    let is_in = innermost(text, tokens);
     match last.kind {
         Kind::Sign('.') => Context::Properties,
         Kind::Sign('{' | ',') if is_in == Some('{') => Context::Properties,
@@ -223,14 +226,20 @@ fn context_after(tokens: &[Token]) -> Context {
     }
 }
 
-/// Returns the last bracket without an end.
-fn innermost(tokens: &[Token]) -> Option<char> {
+/// Returns the last bracket without an end, or nothing in the block of a subquery.
+fn innermost(text: &str, tokens: &[Token]) -> Option<char> {
     let mut closed = 0;
-    for token in tokens.iter().rev() {
+    for (index, token) in tokens.iter().enumerate().rev() {
         match token.kind {
             Kind::Sign(')' | ']' | '}') => closed += 1,
             Kind::Sign('(' | '[' | '{') if closed > 0 => closed -= 1,
-            Kind::Sign(sign @ ('(' | '[' | '{')) => return Some(sign),
+            Kind::Sign(sign @ ('(' | '[' | '{')) => {
+                // `CALL (n) { … }` has a list of variables before its block.
+                let is_block = tokens[..index].last().is_some_and(|before| {
+                    before.is_sign(')') || SUBQUERIES.iter().any(|word| before.is(text, word))
+                });
+                return (sign != '{' || !is_block).then_some(sign);
+            }
             _ => {}
         }
     }
@@ -324,6 +333,9 @@ mod tests {
         check("MATCH (n {na^: 1})", "na", &["name"]);
         check("RETURN n:^", "", &["`Big Order`", "Customer", "BOUGHT"]);
         check("MATCH (n) RETUR^", "RETUR", &["RETURN"]);
+        // The braces of a subquery contain clauses.
+        check("CALL (n) { RETUR^", "RETUR", &["RETURN"]);
+        check("RETURN EXISTS { unwin^ }", "unwin", &["UNWIND"]);
     }
 
     #[test]
