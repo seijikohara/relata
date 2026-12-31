@@ -138,13 +138,13 @@ impl Client {
                 Err(mut failure) => match failure.take_message() {
                     // The server closed the connection before the request started.
                     Some(unsent) => message = unsent,
-                    None => return Err(self.explain(failure.error())),
+                    None => return Err(lost(failure.error())),
                 },
             }
         }
         let mut sender = self.connect(token).await?;
         let response = sender.send_request(message).await;
-        let response = response.map_err(|error| self.explain(&error))?;
+        let response = response.map_err(|error| lost(&error))?;
         self.response(response, sender)
     }
 
@@ -235,9 +235,7 @@ impl Client {
         &self,
         stream: impl Read + Write + Send + Unpin + 'static,
     ) -> Result<Sender, Error> {
-        let (sender, connection) = handshake(stream)
-            .await
-            .map_err(|error| self.explain(&error))?;
+        let (sender, connection) = handshake(stream).await.map_err(|error| lost(&error))?;
         // The task ends after the sender and the body are dropped.
         tokio::spawn(async move {
             if let Err(error) = connection.await {
@@ -245,13 +243,6 @@ impl Client {
             }
         });
         Ok(sender)
-    }
-
-    fn explain(&self, error: &hyper::Error) -> Error {
-        if error.is_parse() {
-            return self.connector.unreachable(NOT_HTTP.to_owned());
-        }
-        lost(error)
     }
 }
 
@@ -332,8 +323,12 @@ impl Pool {
     }
 }
 
-/// Creates the error for a connection that ended too early.
+/// Creates the error for a connection that ended too early, or for an answer that nobody
+/// can read. The server can have received the request in both cases.
 fn lost(error: &hyper::Error) -> Error {
+    if error.is_parse() {
+        return Error::ConnectionLost(NOT_HTTP.to_owned());
+    }
     let mut text = error.to_string();
     // The first error names only the step, and the next one contains the reason.
     if let Some(source) = error.source() {

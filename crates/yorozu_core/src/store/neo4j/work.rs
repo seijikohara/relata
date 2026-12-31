@@ -1,14 +1,14 @@
 //! Sends the statements of one operation of the user.
 
-use std::{ops::ControlFlow, sync::Arc};
+use std::{cell::Cell, ops::ControlFlow, sync::Arc};
 
 use hyper::{Method, StatusCode, header::HeaderValue};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    answer::{Splitter, Summary},
+    answer::{Splitter, Summary, is_stop},
     api::Api,
-    message::{AFFINITY, Reply, Request, Settings, Statement, Version, path},
+    message::{AFFINITY, Effect, Reply, Request, Settings, Statement, Version, path},
 };
 use crate::{Access, Data, Error, connection::lock, http::Authorization};
 
@@ -26,6 +26,9 @@ pub(super) struct Work<'a> {
     pub tag: String,
     /// Prevents new requests.
     pub token: CancellationToken,
+    /// Whether an answer was missing or had no explanation. The server can still run the
+    /// statement of the request.
+    pub is_unclear: Cell<bool>,
 }
 
 impl Work<'_> {
@@ -76,16 +79,35 @@ impl Work<'_> {
                 can_repeat = false;
                 continue;
             }
-            let reply = reply?;
+            let reply = reply.map_err(|error| match statement.effect {
+                Effect::Parts => self.incomplete(error),
+                _ => error,
+            })?;
             if let Some(summary) = &reply.summary {
                 self.remember(database, statement.access, summary);
             } else {
                 // The server notices the closed connection only when it sends more rows.
                 let other = self.api.background();
                 let end = Box::pin(other.terminate(&self.tag)).await;
-                end.unwrap_or_else(|error| log::debug!("The result stays open: {error}"));
+                if let Err(error) = end {
+                    log::debug!("The result stays open: {error}");
+                }
             }
             return Ok(reply.summary);
+        }
+    }
+
+    /// Adds to an explanation of the server that a part of the changes can be there.
+    fn incomplete(&self, error: Error) -> Error {
+        match &error {
+            _ if is_stop(&error) && self.token.is_cancelled() => {
+                Error::Incomplete(Error::Canceled.to_string())
+            }
+            Error::Server(problem) => {
+                let text = problem.to_string();
+                Error::Incomplete(format!("{}.", text.trim_end_matches('.')))
+            }
+            _ => error,
         }
     }
 
@@ -93,9 +115,13 @@ impl Work<'_> {
     pub fn request(&self, database: &str, statement: &Statement) -> Request {
         let bookmarks = self.bookmarks(database);
         let settings = self.settings(&bookmarks);
-        Request::new(Method::POST, path(database), self.version())
+        let request = Request::new(Method::POST, path(database), self.version())
             .starting(statement.access, &settings)
-            .running(statement, &settings)
+            .running(statement, &settings);
+        Request {
+            effect: statement.effect,
+            ..request
+        }
     }
 
     pub fn settings<'b>(&'b self, bookmarks: &'b [String]) -> Settings<'b> {
@@ -166,12 +192,18 @@ impl Work<'_> {
             return Err(Error::Canceled);
         }
         let http = request.to_http(authorization);
-        let response = self.api.client.send(&http, &self.token).await?;
+        let response = self.api.client.send(&http, &self.token).await;
+        let response = response.map_err(|error| match error {
+            Error::ConnectionLost(_) => self.cut(request, error),
+            error => error,
+        })?;
         let status = response.status;
         let affinity: Option<HeaderValue> = response.headers.get(AFFINITY).cloned();
         let mut body = response.body;
         if !status.is_success() {
-            return Err(rejection(status, &body.bytes().await?, request));
+            let body = body.bytes().await;
+            let body = body.map_err(|error| self.cut(request, error))?;
+            return Err(self.rejection(status, &body, request));
         }
         let mut splitter = Splitter::default();
         let mut reply = Reply {
@@ -179,8 +211,13 @@ impl Work<'_> {
             ..Reply::default()
         };
         let mut has_columns = false;
-        while let Some(chunk) = body.chunk().await? {
-            let rows = splitter.push(&chunk)?;
+        loop {
+            let chunk = body.chunk().await;
+            let Some(chunk) = chunk.map_err(|error| self.cut(request, error))? else {
+                break;
+            };
+            let rows = splitter.push(&chunk);
+            let rows = rows.map_err(|error| self.unreadable(request, error))?;
             let Some(columns) = splitter.fields() else {
                 continue;
             };
@@ -190,12 +227,38 @@ impl Work<'_> {
             has_columns = true;
             reply.columns = columns;
         }
-        let summary = splitter.finish()?;
+        let summary = splitter.finish();
+        let summary = summary.map_err(|error| self.unreadable(request, error))?;
         if let Some(problem) = summary.errors.first() {
             return Err(problem.explain(&request.text, &request.origin));
         }
         reply.summary = Some(summary);
         Ok(reply)
+    }
+
+    /// Creates the error for a request without the end of its answer.
+    fn cut(&self, request: &Request, error: Error) -> Error {
+        self.is_unclear.set(true);
+        request.effect.cut(error)
+    }
+
+    /// Creates the error for an answer in another format.
+    fn unreadable(&self, request: &Request, error: Error) -> Error {
+        self.is_unclear.set(true);
+        request.effect.unclear(error.to_string(), error)
+    }
+
+    /// Creates the error for an answer with the status of a failure.
+    fn rejection(&self, status: StatusCode, body: &[u8], request: &Request) -> Error {
+        let error = rejection(status, body, request);
+        // A server between Yorozu and Neo4j can stop to wait for the answer.
+        if status.is_server_error() && matches!(error, Error::NotPossible(_)) {
+            self.is_unclear.set(true);
+            let status = status.as_u16();
+            let reason = format!("The server answered with the status {status}.");
+            return request.effect.unclear(reason, error);
+        }
+        error
     }
 }
 

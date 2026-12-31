@@ -9,7 +9,7 @@ use std::{
 use super::{
     Console, Neo4jStore, Permit, Place,
     answer::Summary,
-    message::Statement,
+    message::{Effect, Statement},
     script::{Rating, rate, selected, without_mode},
     secrets::mask,
 };
@@ -91,7 +91,7 @@ impl Console for Neo4jStore {
         ranges
             .map(|range| {
                 let text = &text[range.clone()];
-                let Rating { access, danger } = rate(text);
+                let Rating { access, danger, .. } = rate(text);
                 store::Command {
                     range,
                     text: text.to_owned(),
@@ -112,12 +112,19 @@ impl Console for Neo4jStore {
         on_reply: &mut dyn FnMut(Reply),
     ) -> Result<Duration, Error> {
         // The text decides, because the caller can have changed the other fields.
-        let access = rate(&command.text).access;
+        let Rating {
+            access, has_parts, ..
+        } = rate(&command.text);
         if permit.is_none() && access == Access::Write {
             return Err(Error::Protected);
         }
         let statement = Statement {
             access,
+            effect: match access {
+                Access::Read => Effect::Nothing,
+                Access::Write if has_parts => Effect::Parts,
+                Access::Write => Effect::Change,
+            },
             ..Statement::read(&command.text)
         };
         let database = self.database(place);

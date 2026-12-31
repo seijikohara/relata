@@ -6,7 +6,7 @@ use super::{
     ChangeReport, DocumentChange, Neo4jStore, Place,
     answer::plural,
     changes::{Draft, drafts, undo},
-    message::Statement,
+    message::{Effect, Statement},
     transaction::Transaction,
     work::Work,
 };
@@ -80,7 +80,10 @@ async fn send(
             && locked.insert(target.id.as_str())
         {
             // The mode for changes selects the server of a cluster with the last changes.
-            let check = target.check.statement()?;
+            let check = Statement {
+                effect: Effect::Nothing,
+                ..target.check.statement()?
+            };
             if work.rows(transaction.database, &check).await?.is_empty() {
                 return Err(draft.on_missing.clone());
             }

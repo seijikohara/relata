@@ -15,6 +15,7 @@ use tokio::{select, time::sleep};
 use tokio_util::sync::CancellationToken;
 
 use super::{
+    answer::is_stop,
     message::{Reply, Statement, Version},
     work::Work,
 };
@@ -99,6 +100,7 @@ impl Api {
     /// transactions of the work.
     ///
     /// A change that ended before the cancellation is done, so its result is not an error.
+    /// A change without a clear end keeps its error.
     pub fn run<T>(
         &self,
         control: &Control,
@@ -113,6 +115,7 @@ impl Api {
             // The sign at the end separates the numbers 1 and 12.
             tag: format!("{}-{count}.", self.tag),
             token: token.clone(),
+            is_unclear: Cell::default(),
         };
         let is_running = Cell::new(false);
         let mut running = Box::pin(async {
@@ -138,34 +141,52 @@ impl Api {
         let Err(reason @ (Error::Canceled | Error::Closed)) = result else {
             return result;
         };
+        token.cancel();
         // The store can be closed before the work starts, and the work can end with this
         // reason by itself.
-        if !is_running.get() {
-            return Err(reason);
-        }
-        token.cancel();
-        let mut end = None;
+        let mut end = (!is_running.get()).then(|| Err(reason.clone()));
         let mut failure = None;
-        self.context.executor.finish(CANCEL_TIMEOUT, async {
-            select! {
-                biased;
-                result = &mut running => end = Some(result),
-                error = self.stop(&handle.tag) => failure = Some(error),
-            }
-        });
+        if end.is_none() {
+            self.context.executor.finish(CANCEL_TIMEOUT, async {
+                select! {
+                    biased;
+                    result = &mut running => end = Some(result),
+                    error = self.stop(&handle.tag) => failure = Some(error),
+                }
+            });
+        }
         match end {
-            Some(Ok(value)) if access == Access::Write => Ok(value),
-            // The server can have performed the change.
-            Some(Err(error @ (Error::ConnectionLost(_) | Error::CommitUnknown)))
-                if access == Access::Write =>
+            Some(Ok(value)) if access == Access::Write => return Ok(value),
+            // Only the server knows whether the change is there.
+            Some(Err(error))
+                if access == Access::Write
+                    && !matches!(error, Error::Canceled | Error::Closed)
+                    && !is_stop(&error) =>
             {
-                Err(error)
+                return Err(error);
             }
-            Some(_) => Err(reason),
-            None => Err(Error::CancelFailed(failure.map_or_else(
-                || "The server did not end the statement in time.".to_owned(),
-                |error| error.to_string(),
-            ))),
+            Some(_) => {}
+            None => return Err(cancel_failed(failure)),
+        }
+        // Before the sign-in, only the short question for the version runs.
+        if handle.is_unclear.get() && self.version.get().is_some() {
+            let mut result = Err(None);
+            self.context.executor.finish(CANCEL_TIMEOUT, async {
+                result = self.confirm_end(&handle.tag).await.map_err(Some);
+            });
+            result.map_err(cancel_failed)?;
+        }
+        Err(reason)
+    }
+
+    /// Waits until the server has no transaction of an operation.
+    async fn confirm_end(&self, tag: &str) -> Result<(), Error> {
+        let work = self.background();
+        loop {
+            sleep(STOP_INTERVAL).await;
+            if work.terminate(tag).await? == 0 {
+                return Ok(());
+            }
         }
     }
 
@@ -186,6 +207,7 @@ impl Api {
             api: self,
             tag: format!("{}-end.", self.tag),
             token: CancellationToken::new(),
+            is_unclear: Cell::default(),
         }
     }
 
@@ -232,8 +254,8 @@ impl Work<'_> {
         Ok(info)
     }
 
-    /// Asks the server to end the running transactions with a tag.
-    pub async fn terminate(&self, tag: &str) -> Result<(), Error> {
+    /// Asks the server to end the running transactions with a tag. Returns their number.
+    pub async fn terminate(&self, tag: &str) -> Result<usize, Error> {
         let condition = match self.version().has_metadata() {
             true => "metaData.yorozu = $tag",
             false => "currentQuery CONTAINS $tag",
@@ -244,14 +266,23 @@ impl Work<'_> {
              RETURN transactionId"
         );
         let statement = Statement::read(&text).with("tag", tag);
-        for row in self.rows(SYSTEM, &statement).await? {
+        let rows = self.rows(SYSTEM, &statement).await?;
+        for row in &rows {
             if let Some(id) = row.first().and_then(|id| id.as_text()) {
                 let statement = Statement::read("TERMINATE TRANSACTIONS $id").with("id", id);
                 self.rows(SYSTEM, &statement).await?;
             }
         }
-        Ok(())
+        Ok(rows.len())
     }
+}
+
+/// Creates the error for a statement that can still run. Without a cause, the time is over.
+fn cancel_failed(cause: Option<Error>) -> Error {
+    Error::CancelFailed(cause.map_or_else(
+        || "The server did not end the statement in time.".to_owned(),
+        |error| error.to_string(),
+    ))
 }
 
 /// Finds the database of a user who did not choose one.

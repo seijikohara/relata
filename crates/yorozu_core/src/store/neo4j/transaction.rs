@@ -8,7 +8,7 @@ use hyper::{
 };
 
 use super::{
-    message::{AFFINITY, Request, Statement, path},
+    message::{AFFINITY, Effect, Request, Statement, path},
     work::Work,
 };
 use crate::{Access, Data, Error};
@@ -78,15 +78,14 @@ impl<'a> Transaction<'a> {
             self.roll_back().await;
             return Err(Error::Canceled);
         }
-        let request = self.request(Method::POST, "/commit");
+        let request = Request {
+            effect: Effect::Commit,
+            ..self.request(Method::POST, "/commit")
+        };
         let work = self.work.api.background();
         let reply = work
             .send(&request, &mut |_, _| ControlFlow::Continue(()))
-            .await
-            .map_err(|error| match error {
-                Error::ConnectionLost(_) => Error::CommitUnknown,
-                error => error,
-            })?;
+            .await?;
         if let Some(summary) = &reply.summary {
             self.work.remember(self.database, Access::Write, summary);
         }

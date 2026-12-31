@@ -10,7 +10,7 @@ use hyper::{
 use serde_json::{Map, Value as Json, json};
 
 use super::answer::Summary;
-use crate::{Access, Data, http};
+use crate::{Access, Data, Error, http};
 
 /// The formats of the values, and the first version with each of them. The format for
 /// older versions has no vectors and no UUIDs.
@@ -66,6 +66,45 @@ impl Version {
     }
 }
 
+/// What a request can leave on the server if its answer is missing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Effect {
+    /// Nothing. The request reads, or the server discards its open transaction.
+    #[default]
+    Nothing,
+    /// The changes of a statement, because the server saves them at its end.
+    Change,
+    /// A part of the changes, because the statement saves them in several transactions.
+    Parts,
+    /// The changes of an open transaction.
+    Commit,
+}
+
+impl Effect {
+    /// Selects the error for an answer that explains nothing. `reason` describes the
+    /// answer for a change, and `error` is the explanation if nothing can be there.
+    pub fn unclear(self, reason: String, error: Error) -> Error {
+        match self {
+            Self::Nothing => error,
+            Self::Change | Self::Parts => Error::Incomplete(reason),
+            Self::Commit => Error::CommitUnknown,
+        }
+    }
+
+    /// Selects the error for an answer without an end. The text of `error` already tells
+    /// the user to check the data.
+    pub fn cut(self, error: Error) -> Error {
+        match (self, error) {
+            (Self::Nothing | Self::Change, error) => error,
+            (Self::Parts, Error::ConnectionLost(reason)) => {
+                Error::Incomplete(format!("The connection to the server was lost: {reason}"))
+            }
+            (Self::Parts, error) => Error::Incomplete(error.to_string()),
+            (Self::Commit, _) => Error::CommitUnknown,
+        }
+    }
+}
+
 /// A statement with its parameters.
 #[derive(Clone, Debug)]
 pub(super) struct Statement {
@@ -74,6 +113,8 @@ pub(super) struct Statement {
     pub origin: Range<usize>,
     pub parameters: Map<String, Json>,
     pub access: Access,
+    /// The effect in a transaction of its own.
+    pub effect: Effect,
 }
 
 impl Statement {
@@ -84,12 +125,14 @@ impl Statement {
             text,
             parameters: Map::new(),
             access: Access::Read,
+            effect: Effect::Nothing,
         }
     }
 
     pub fn write(text: impl Into<String>) -> Self {
         Self {
             access: Access::Write,
+            effect: Effect::Change,
             ..Self::read(text)
         }
     }
@@ -118,6 +161,7 @@ pub(super) struct Request {
     pub body: Option<Json>,
     pub text: String,
     pub origin: Range<usize>,
+    pub effect: Effect,
 }
 
 /// What a request for a statement needs besides the statement.
@@ -139,6 +183,7 @@ impl Request {
             body: None,
             text: String::new(),
             origin: 0..0,
+            effect: Effect::Nothing,
         }
     }
 

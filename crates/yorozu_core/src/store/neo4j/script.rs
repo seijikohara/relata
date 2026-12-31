@@ -71,6 +71,8 @@ const READING: [&str; 22] = [
 pub(super) struct Rating {
     pub access: Access,
     pub danger: Option<String>,
+    /// Whether the statement saves its changes in several transactions.
+    pub has_parts: bool,
 }
 
 /// The words before the first clause that select how the server runs a statement.
@@ -166,6 +168,7 @@ pub(super) fn rate(text: &str) -> Rating {
         return Rating {
             access: Access::Read,
             danger: None,
+            has_parts: false,
         };
     }
     let is_command = tokens
@@ -177,6 +180,7 @@ pub(super) fn rate(text: &str) -> Rating {
     Rating {
         access: if changes { Access::Write } else { Access::Read },
         danger: danger(text, tokens),
+        has_parts: (start..tokens.len()).any(|index| saves_parts(text, tokens, index)),
     }
 }
 
@@ -200,14 +204,23 @@ fn is_change(text: &str, tokens: &[Token], index: usize) -> bool {
     if token.is(text, "call") {
         return !calls_reading(text, &tokens[index + 1..]);
     }
-    // `CALL { … } IN TRANSACTIONS`, also with a number and `CONCURRENT`.
-    if token.is(text, "in") {
-        let is_after_block = index > 0 && tokens[index - 1].is_sign('}');
-        let mut next = tokens[index + 1..].iter().take(3);
-        return is_after_block && next.any(|token| token.is(text, "transactions"));
-    }
     // `NODETACH DELETE` contains `DELETE`.
-    CHANGES.iter().any(|word| token.is(text, word))
+    saves_parts(text, tokens, index) || CHANGES.iter().any(|word| token.is(text, word))
+}
+
+/// Returns whether the token is the start of `IN TRANSACTIONS` after a subquery. A number
+/// or another expression and `CONCURRENT` can stand between the words.
+fn saves_parts(text: &str, tokens: &[Token], index: usize) -> bool {
+    let is_after_block = index > 0 && tokens[index - 1].is_sign('}');
+    if !is_after_block || !tokens[index].is(text, "in") {
+        return false;
+    }
+    let next = &tokens[index + 1..];
+    let is_transactions = |token: &Token| token.is(text, "transactions");
+    next.iter().take(3).any(is_transactions)
+        || next
+            .windows(2)
+            .any(|pair| pair[0].is(text, "concurrent") && is_transactions(&pair[1]))
 }
 
 /// Returns whether the tokens after `CALL` start a subquery or a procedure that reads.

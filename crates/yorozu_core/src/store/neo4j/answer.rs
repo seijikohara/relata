@@ -17,6 +17,12 @@ const SIGN_IN_CODES: [&str; 5] = [
     "Neo.ClientError.Security.TokenExpired",
     "Neo.ClientError.Security.Unauthorized",
 ];
+/// The codes of a transaction that a user ended with `TERMINATE TRANSACTIONS`. The server
+/// uses the second one for a statement that waited for another transaction.
+const STOP_CODES: [&str; 2] = [
+    "Neo.ClientError.Transaction.Terminated",
+    "Neo.ClientError.Transaction.LockClientStopped",
+];
 /// The severity of a notification that the user has to see.
 const WARNING: &str = "WARNING";
 /// The nesting of the list with the rows, in `{"data": {"values": [`.
@@ -221,6 +227,11 @@ impl Problem {
             line: before.map(|text| text.matches('\n').count()),
         })
     }
+}
+
+/// Returns whether the server confirms that it ended a transaction before its end.
+pub(super) fn is_stop(error: &Error) -> bool {
+    matches!(error, Error::Server(error) if STOP_CODES.contains(&error.code.as_str()))
 }
 
 /// Separates a position such as `(line 1, column 8 (offset: 7))` from a message. The

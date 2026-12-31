@@ -215,11 +215,18 @@ fn a_large_body_has_a_limit() {
 }
 
 #[test]
-fn another_protocol_is_an_error_of_the_address() {
+fn an_answer_that_is_not_http_leaves_the_result_open() {
+    // The server received the request, so it can have performed it.
     let host = Host::start(vec![b"SSH-2.0-OpenSSH_10.0\r\n".to_vec()]);
     let error = run(text(&host.client(Tls::Off), "")).unwrap_err();
-    assert!(matches!(error, Error::Connect { .. }), "{error:?}");
+    let Error::ConnectionLost(reason) = error else {
+        panic!("{error:?} does not say that the result is open");
+    };
+    assert!(reason.contains("not HTTP"), "{reason}");
+}
 
+#[test]
+fn a_connection_that_does_not_start_is_an_error_of_the_address() {
     // The first message of TLS has no answer, because it is not a request.
     let host = Host::start(vec![EMPTY.as_bytes().to_vec()]);
     let error = run(text(&host.client(Tls::Unverified), "")).unwrap_err();

@@ -88,3 +88,6 @@ impl Backend for Neo4jStore {
         self.api.close();
     }
 }
+
+#[cfg(test)]
+mod tests;

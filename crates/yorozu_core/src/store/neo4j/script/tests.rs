@@ -93,6 +93,27 @@ fn a_statement_that_is_not_certain_to_read() {
 }
 
 #[test]
+fn a_statement_can_save_its_changes_in_parts() {
+    for (text, has_parts) in [
+        ("CALL { CREATE (n) } IN TRANSACTIONS", true),
+        ("CALL () { CREATE (n) } in 3 concurrent transactions", true),
+        (
+            "CALL () { CREATE (n) } IN $count CONCURRENT TRANSACTIONS OF 5 ROWS",
+            true,
+        ),
+        (
+            "CALL () { CREATE (n) } IN (1 + $count) CONCURRENT TRANSACTIONS",
+            true,
+        ),
+        ("CREATE (n) // CALL { } IN TRANSACTIONS", false),
+        ("CREATE (n {a: '} IN TRANSACTIONS'})", false),
+        ("EXPLAIN CALL { CREATE (n) } IN TRANSACTIONS", false),
+    ] {
+        assert_eq!(rate(text).has_parts, has_parts, "{text}");
+    }
+}
+
+#[test]
 fn a_danger_has_a_sentence() {
     let danger = |text: &str| rate(text).danger;
     for (text, part) in [
