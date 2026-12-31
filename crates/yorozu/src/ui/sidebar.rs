@@ -415,9 +415,8 @@ impl Sidebar {
             }
             let has_header = !is_flat || entry.is_system;
             let is_toggled = self.toggled.contains(&place_key(id, &entry.place));
-            let is_open = !query.is_empty()
-                || !has_header
-                || (Some(&entry.place) == first) != is_toggled;
+            let is_open =
+                !query.is_empty() || !has_header || (Some(&entry.place) == first) != is_toggled;
             let mut inner = Vec::new();
             if is_open {
                 let depth = if has_header { 2 } else { 1 };

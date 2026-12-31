@@ -286,7 +286,11 @@ mod tests {
 
     #[test]
     fn the_order_of_the_encryption_options_has_no_influence() {
-        let tls = |options: &str| parse_address(&format!("mongodb://db/?{options}")).unwrap().tls;
+        let tls = |options: &str| {
+            parse_address(&format!("mongodb://db/?{options}"))
+                .unwrap()
+                .tls
+        };
         let ca_file = Some(PathBuf::from("/ca.pem"));
         let verified = Some(Tls::Verified { ca_file });
         assert_eq!(tls("tlsCAFile=/ca.pem&tls=true"), verified);
