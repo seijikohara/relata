@@ -10,7 +10,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, FocusableExt as _, Icon, Sizable as _, Size, StyledExt as _, h_flex,
         input::{Input, InputState},
-        menu::PopupMenu,
+        menu::{ContextMenuExt as _, PopupMenu},
         table::{
             Column, ColumnFixed, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
         },
@@ -19,6 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
+use unicode_width::UnicodeWidthChar as _;
 use yorozu_core::{Direction, Kind, Value};
 
 use crate::{
@@ -35,6 +36,10 @@ const DOUBLE_ROW_HEIGHT: f32 = 46.;
 const HEADER_HEIGHT: f32 = 32.;
 /// The average width of a character in the size of the body.
 const CHARACTER_WIDTH: f32 = 7.2;
+/// The average width of a capital letter or a digit in the size of the body.
+const LARGE_CHARACTER_WIDTH: f32 = 8.2;
+/// The width of a Japanese, Chinese, or Korean character in the size of the body.
+const WIDE_CHARACTER_WIDTH: f32 = 13.;
 const CELL_PADDING: f32 = 10.;
 /// The space for the padding and the sort control of a header.
 const HEADER_EXTRA: f32 = 46.;
@@ -193,6 +198,17 @@ fn is_numeric(kind: Kind) -> bool {
 /// Returns digits with the same width.
 pub fn tabular_figures() -> FontFeatures {
     FontFeatures(std::sync::Arc::new(vec![("tnum".to_owned(), 1)]))
+}
+
+/// Returns about the width of a text in the size of the body.
+fn text_width(text: &str) -> f32 {
+    text.chars()
+        .map(|character| match character {
+            '0'..='9' | 'A'..='Z' => LARGE_CHARACTER_WIDTH,
+            _ if character.width() == Some(2) => WIDE_CHARACTER_WIDTH,
+            _ => CHARACTER_WIDTH,
+        })
+        .sum()
 }
 
 /// Returns the text of a value in one line.
@@ -464,7 +480,6 @@ impl Grid {
 
 /// Returns the width that shows the header and most of the values.
 fn widths(columns: &[GridColumn], rows: &[GridRow], scale: f32) -> Vec<Pixels> {
-    let width = |characters: usize| characters as f32 * CHARACTER_WIDTH;
     columns
         .iter()
         .enumerate()
@@ -474,21 +489,32 @@ fn widths(columns: &[GridColumn], rows: &[GridRow], scale: f32) -> Vec<Pixels> {
             } else {
                 0.
             };
-            let header = width(column.name.chars().count())
-                + width(column.type_name.chars().count()) * TYPE_SCALE
+            let header = text_width(&column.name)
+                + text_width(&column.type_name) * TYPE_SCALE
                 + mark
                 + HEADER_EXTRA;
             let content = rows
                 .iter()
                 .take(MEASURED_ROWS)
                 .filter_map(|row| row.values.get(index))
-                .map(|value| cell_text(value).chars().count())
-                .max()
-                .unwrap_or_default();
-            let content = width(content) + 2. * CELL_PADDING;
+                .map(|value| text_width(&cell_text(value)))
+                .fold(0., f32::max);
+            let content = content + 2. * CELL_PADDING;
             px(header.max(content).clamp(COLUMN_WIDTHS.0, COLUMN_WIDTHS.1) * scale)
         })
         .collect()
+}
+
+/// Returns a function that creates the menu for the pointed cell of a row.
+fn cell_menu(
+    table: Entity<TableState<Delegate>>,
+    row: usize,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |menu, window, cx| {
+        table.update(cx, |table, cx| {
+            table.delegate_mut().context_menu(row, menu, window, cx)
+        })
+    }
 }
 
 impl Delegate {
@@ -812,6 +838,8 @@ impl TableDelegate for Delegate {
                     }
                 })
             })
+            // The table does not open its own menu for a cell that the user can select.
+            .context_menu(cell_menu(cx.entity(), row))
             .into_any_element()
     }
 
@@ -893,8 +921,11 @@ impl Render for Grid {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let grid = cx.weak_entity();
         // A selected cell has a border that shows the focus.
-        let has_ring = self.selected_cell(cx).is_none();
+        let selected = self.selected_cell(cx);
+        let has_ring = selected.is_none();
+        let table = self.table.clone();
         div()
+            .id("grid")
             .size_full()
             .min_h_0()
             .on_action(move |_: &FollowReference, _, cx| {
@@ -914,6 +945,13 @@ impl Render for Grid {
                     .bordered(false)
                     .focus_ring(has_ring),
             )
+            // The cells have a menu for the pointer, and Shift-F10 opens the menu here.
+            .context_menu(move |menu, window, cx| match selected {
+                Some((row, _)) if window.last_input_was_keyboard() => {
+                    cell_menu(table.clone(), row)(menu, window, cx)
+                }
+                _ => menu,
+            })
     }
 }
 
@@ -943,6 +981,9 @@ mod tests {
         let width = |name: &str, text: &str| widths(&[column(name)], &[row(text)], 1.)[0];
         assert_eq!(width("a", "b"), px(COLUMN_WIDTHS.0));
         assert!(width("a", &"b".repeat(20)) > width("a", &"b".repeat(15)));
+        // A digit is wider than a letter, and a Japanese character is even wider.
+        assert!(width("a", &"8".repeat(20)) > width("a", &"b".repeat(20)));
+        assert!(width("a", &"港".repeat(20)) > width("a", &"8".repeat(20)));
         assert_eq!(width("a", &"b".repeat(400)), px(COLUMN_WIDTHS.1));
     }
 }
