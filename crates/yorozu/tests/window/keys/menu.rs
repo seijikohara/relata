@@ -96,3 +96,22 @@ fn the_keys_of_the_menu_change_no_selected_key(cx: &mut TestAppContext) {
     assert_eq!(desk.label("key-name").as_deref(), Some("m:1"));
     assert!(!desk.has_dialog());
 }
+
+#[gpui_kit::test]
+fn the_selected_key_stays_after_a_refresh(cx: &mut TestAppContext) {
+    let (mut desk, server) = select_another_key(cx);
+    let row = desk.key_row("m:1");
+    desk.click(("key", row));
+    server.put("m:0", KeyItems::Text(b"0".into()));
+    desk.press("cmd-r");
+    assert_ne!(desk.key_row("m:1"), row);
+    desk.press("cmd-backspace");
+    assert_eq!(desk.pending(), ["UNLINK m:1"]);
+    desk.press("cmd-z");
+
+    // Without the key, the next command concerns no other key.
+    server.delete("m:1");
+    desk.press("cmd-r");
+    desk.press("cmd-backspace");
+    assert!(desk.pending().is_empty(), "{:?}", desk.pending());
+}
