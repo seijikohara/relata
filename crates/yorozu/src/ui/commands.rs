@@ -1,12 +1,12 @@
 //! The palette with the tables, the connections, and the commands.
 
 use gpui_kit::{Context, Window};
-use yorozu_core::{PlaceKind, RelationKind};
+use yorozu_core::RelationKind;
 
 use super::{
     Shell,
     palette::{self, Entry},
-    sidebar::{place_icon, place_name},
+    sidebar::{place_group, place_icon, place_name},
 };
 use crate::{
     actions::{
@@ -107,7 +107,7 @@ impl Shell {
                 let (shell, id) = (shell.clone(), entry.saved.id.clone());
                 let (name, icon) = (place_name(place), place_icon(place.kind));
                 let place = place.clone();
-                let group = group_name(place.kind);
+                let group = place_group(place.kind);
                 let run = move |window: &mut Window, cx: &mut gpui_kit::App| {
                     let _ = shell.update(cx, |shell, cx| {
                         shell.open_place(&id, &place, window, cx);
@@ -209,19 +209,5 @@ impl Shell {
             Vec::new()
         };
         [of_tab, of_app.to_vec()].concat()
-    }
-}
-
-/// Returns the title of a group of places in the palette.
-fn group_name(kind: PlaceKind) -> &'static str {
-    match kind {
-        PlaceKind::Database | PlaceKind::KeySpace => "Databases",
-        PlaceKind::Collection | PlaceKind::TimeSeries => "Collections",
-        PlaceKind::View => "Views",
-        PlaceKind::Label => "Labels",
-        PlaceKind::RelationshipType => "Relationships",
-        PlaceKind::Index => "Indexes",
-        PlaceKind::Alias => "Aliases",
-        PlaceKind::DataStream => "Data streams",
     }
 }

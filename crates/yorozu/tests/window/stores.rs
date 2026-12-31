@@ -4,14 +4,15 @@ mod console;
 mod documents;
 mod graph;
 mod keys;
+mod search;
 
 use yorozu::model::{ConnectionId, Connections};
 use yorozu_core::{Access, Backend, Command, Console, DataStore, Error, Place, PlaceKind, Reply};
 
 use super::{
     demo::stores::{
-        CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, Request, SESSIONS,
-        Sample, connections,
+        CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, Request, SEARCH,
+        SESSIONS, Sample, SearchServer, connections,
     },
     *,
 };
@@ -48,6 +49,13 @@ impl Desk<'_> {
     pub(super) fn open_sessions(&mut self) -> KeyServer {
         let server = KeyServer::new();
         self.show_store(SESSIONS, &server);
+        server
+    }
+
+    /// Connects to the OpenSearch server of the shop.
+    pub(super) fn open_search(&mut self) -> SearchServer {
+        let server = SearchServer::new();
+        self.show_store(SEARCH, &server);
         server
     }
 
