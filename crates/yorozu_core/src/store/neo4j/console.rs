@@ -168,7 +168,13 @@ impl Console for Neo4jStore {
         let (_, text) = without_mode(&command.text);
         let mut statement = Statement::read(format!("{EXPLAIN}{text}"));
         statement.origin.start = EXPLAIN.len();
-        debug_assert_eq!(rate(&statement.text).access, Access::Read);
+        if rate(&statement.text).access == Access::Write {
+            return Err(Error::NotPossible(
+                "Yorozu cannot find the start of the statement, so the server could run it. \
+                 Write the first words without codes such as \\u0041."
+                    .to_owned(),
+            ));
+        }
         let database = self.database(place);
         let summary = self.api.run(control, Access::Read, async |work| {
             let on_rows = &mut |_: &_, _| ControlFlow::Continue(());

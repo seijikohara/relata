@@ -53,6 +53,10 @@ fn a_statement_that_reads() {
         "CYPHER 25 EXPLAIN MERGE (n)",
         "PROFILE MATCH (n) RETURN n",
         "WITH $create AS x RETURN x",
+        "USE shop MATCH (start) RETURN start.name",
+        "USE stop RETURN 1",
+        "USE graph.byName('start') MATCH (n) RETURN n",
+        "USE system SHOW USERS",
         "",
     ] {
         assert_eq!(access(text), Access::Read, "{text}");
@@ -86,7 +90,23 @@ fn a_statement_that_is_not_certain_to_read() {
         "CALL { RETURN 1 AS n } IN 3 CONCURRENT TRANSACTIONS RETURN 1",
         "CALL (n) { CREATE (m) } RETURN 1",
         "RETURN '\\u0027 CREATE (n) //'",
+        // Some versions of Cypher do not replace the code before they look for texts.
+        "RETURN '\\u0027' CREATE (n) //'",
         "RETURN 'not finished",
+        "USE system STOP DATABASE shop",
+        "USE `sys``tem` START DATABASE shop",
+        "CYPHER 25 USE system GRANT ROLE a TO b",
+        "PROFILE USE system ALTER DATABASE a WAIT",
+        "USE GRAPH system STOP DATABASE shop",
+        "USE graph STOP DATABASE shop",
+        "USE (system) RENAME USER a TO b",
+        "USE shop.eu DENY ACCESS ON DATABASE x TO y",
+        "USE graph.byName('system') REVOKE ROLE a FROM b",
+        "USE graph.byElementId(start) ENABLE SERVER 'x'",
+        "USE system DRYRUN REALLOCATE DATABASES",
+        "SHOW TRANSACTIONS YIELD transactionId AS a$ TERMINATE TRANSACTIONS a$",
+        "PROFILE EXPLAIN TERMINATE TRANSACTIONS 'neo4j-transaction-1'",
+        "EXPLAIN CYPHER 25 PROFILE MATCH (n) RETURN n",
     ] {
         assert_eq!(access(text), Access::Write, "{text}");
     }
@@ -196,4 +216,6 @@ fn a_problem_of_a_condition_has_a_position() {
     }
     let text = "n.x = '\\u0027) RETURN n //'";
     assert_eq!(check(text).unwrap_err().range, 0..text.len());
+    let text = "n.x = '\\u0027' DELETE n //'";
+    assert_eq!(&text[check(text).unwrap_err().range], "DELETE");
 }

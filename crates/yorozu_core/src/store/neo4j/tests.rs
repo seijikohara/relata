@@ -407,3 +407,23 @@ fn a_statement_that_does_not_end_is_a_failure() {
     let is_explained = matches!(&error, Error::CancelFailed(text) if text.contains("Forbidden"));
     assert!(is_explained, "{error:?}");
 }
+
+#[test]
+fn a_protected_store_does_not_send_a_command_after_use() {
+    let host = Host::start(|_, _| no_transactions());
+    host.store.set_allows_changes(false);
+    let result = host.run("USE system STOP DATABASE neo4j", &Control::default());
+    assert_eq!(result, Err(Error::Protected));
+    assert_eq!(host.count("STOP"), 0);
+}
+
+#[test]
+fn a_statement_with_a_hidden_mode_has_no_plan() {
+    let host = Host::start(|_, _| no_transactions());
+    let text = "\\u0050ROFILE CREATE (n)";
+    let console = host.store.console();
+    let command = &console.plan(text, 0..text.len())[0];
+    let error = console.explain(command, None, &Control::default());
+    assert!(matches!(error, Err(Error::NotPossible(_))), "{error:?}");
+    assert_eq!(host.count("CREATE"), 0);
+}

@@ -1,6 +1,6 @@
 //! Finds the statements in a text, and what they change.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use super::words::{Kind, Token, decode, split};
 use crate::{Access, SyntaxProblem};
@@ -83,6 +83,8 @@ pub(super) enum Mode {
     Explain,
     /// The server runs the statement and describes the plan.
     Profile,
+    /// The statement has both words, so only the server knows whether it runs.
+    Both,
 }
 
 /// Finds the statements for a selection. An empty selection gives the statement at the
@@ -125,9 +127,15 @@ fn prefix(text: &str, tokens: &[Token]) -> (Mode, usize) {
     while let Some(token) = tokens.get(start) {
         start += 1;
         if token.is(text, "explain") {
-            mode = Mode::Explain;
+            mode = match mode {
+                Mode::Run | Mode::Explain => Mode::Explain,
+                Mode::Profile | Mode::Both => Mode::Both,
+            };
         } else if token.is(text, "profile") {
-            mode = Mode::Profile;
+            mode = match mode {
+                Mode::Run | Mode::Profile => Mode::Profile,
+                Mode::Explain | Mode::Both => Mode::Both,
+            };
         } else if token.is(text, "cypher") {
             let is_version = |token: &Token| {
                 let first = text[token.range.clone()].chars().next();
@@ -159,8 +167,26 @@ pub(super) fn without_mode(text: &str) -> (Mode, String) {
 }
 
 /// Returns what a statement does. A statement that is not certain to read is a change.
+///
+/// The version of Cypher decides whether a code such as `\u0027` can end a text, so both
+/// forms of the statement count.
 pub(super) fn rate(text: &str) -> Rating {
-    let text = &*decode(text);
+    let rating = rate_form(text);
+    let Cow::Owned(decoded) = decode(text) else {
+        return rating;
+    };
+    let other = rate_form(&decoded);
+    Rating {
+        access: match (rating.access, other.access) {
+            (Access::Read, Access::Read) => Access::Read,
+            _ => Access::Write,
+        },
+        danger: other.danger.or(rating.danger),
+        has_parts: rating.has_parts || other.has_parts,
+    }
+}
+
+fn rate_form(text: &str) -> Rating {
     let split = split(text);
     let tokens = &split.tokens;
     let (mode, start) = prefix(text, tokens);
@@ -171,10 +197,8 @@ pub(super) fn rate(text: &str) -> Rating {
             has_parts: false,
         };
     }
-    let is_command = tokens
-        .get(start)
-        .is_some_and(|first| COMMANDS.iter().any(|word| first.is(text, word)));
-    let changes = is_command
+    let changes = mode == Mode::Both
+        || is_command(text, &tokens[start..])
         || split.problem.is_some()
         || (start..tokens.len()).any(|index| is_change(text, tokens, index));
     Rating {
@@ -182,6 +206,37 @@ pub(super) fn rate(text: &str) -> Rating {
         danger: danger(text, tokens),
         has_parts: (start..tokens.len()).any(|index| saves_parts(text, tokens, index)),
     }
+}
+
+/// Returns whether a statement without its options is a command that manages the server.
+/// `USE` and a database can stand before the command.
+fn is_command(text: &str, tokens: &[Token]) -> bool {
+    let is_command = |token: &Token| COMMANDS.iter().any(|word| token.is(text, word));
+    let Some(first) = tokens.first() else {
+        return false;
+    };
+    if !first.is(text, "use") {
+        return is_command(first);
+    }
+    // The database has several forms, for example `a`, `GRAPH a.b`, and `graph.byName('a')`.
+    // So each word counts between the start of its name and the first clause.
+    let mut depth = 0_usize;
+    for (index, token) in tokens.iter().enumerate().skip(1) {
+        match token.kind {
+            Kind::Sign('(') => depth += 1,
+            Kind::Sign(')') => depth = depth.saturating_sub(1),
+            Kind::Word if depth == 0 && index > 1 && is_keyword(tokens, index) => {
+                if is_command(token) {
+                    return true;
+                }
+                if token.is(text, "show") || CLAUSES.iter().any(|word| token.is(text, word)) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Returns whether the token is a keyword at this place, not the name of a property, of a
@@ -193,7 +248,10 @@ fn is_keyword(tokens: &[Token], index: usize) -> bool {
     };
     let before = index.checked_sub(1);
     let is_field = sign(before, &['{', ',']) && sign(Some(index + 1), &[':']);
-    !sign(before, &['.', ':', '$']) && !is_field
+    // A name can end with `$`, so only the next character starts a parameter.
+    let is_parameter = sign(before, &['$'])
+        && before.is_some_and(|before| tokens[before].range.end == tokens[index].range.start);
+    !sign(before, &['.', ':']) && !is_parameter && !is_field
 }
 
 fn is_change(text: &str, tokens: &[Token], index: usize) -> bool {
@@ -292,30 +350,30 @@ fn danger(text: &str, tokens: &[Token]) -> Option<String> {
         .then(|| "The statement has no WHERE, so it deletes everything that it matches.".to_owned())
 }
 
-/// Checks that a text is one condition, so it cannot add a clause to a statement.
+/// Checks that a text is one condition, so it cannot add a clause to a statement. Both
+/// forms of a text with codes count, see [`rate`].
 pub(super) fn check(filter: &str) -> Result<(), SyntaxProblem> {
-    let decoded = decode(filter);
-    let text = &*decoded;
-    // A decoded text has other positions.
-    let range = |range: Range<usize>| {
-        if text == filter {
-            range
-        } else {
-            0..filter.len()
-        }
-    };
+    check_form(filter)?;
+    match decode(filter) {
+        Cow::Borrowed(_) => Ok(()),
+        // A decoded text has other positions.
+        Cow::Owned(decoded) => check_form(&decoded).map_err(|problem| SyntaxProblem {
+            range: 0..filter.len(),
+            ..problem
+        }),
+    }
+}
+
+fn check_form(text: &str) -> Result<(), SyntaxProblem> {
     let problem = |message: String, token: &Token| {
         Err(SyntaxProblem {
             message,
-            range: range(token.range.clone()),
+            range: token.range.clone(),
         })
     };
     let split = split(text);
     if let Some(problem) = split.problem {
-        return Err(SyntaxProblem {
-            range: range(problem.range),
-            ..problem
-        });
+        return Err(problem);
     }
     let tokens = &split.tokens;
     let mut open: Vec<(char, &Token)> = Vec::new();
