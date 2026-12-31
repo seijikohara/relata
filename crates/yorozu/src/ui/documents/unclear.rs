@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{Context, Window};
-use yorozu_core::{Data, Document, StoreKind, field};
+use yorozu_core::{Data, Document, PlaceKind, StoreKind, field};
 
 use super::{
     DocumentsTab,
@@ -163,16 +163,30 @@ fn content_of(value: &Data) -> Vec<&(String, Data)> {
         .collect()
 }
 
+/// Returns a part of the address of a document.
+fn part<'a>(value: &'a Data, name: &str) -> Option<&'a str> {
+    value.get(name).and_then(Data::as_text)
+}
+
 /// Returns the document that a search engine stored for a new one. The new document does not
-/// always tell its index, because an alias or a data stream can choose the index. Several indexes
-/// can contain the same `_id`, so the content decides. The function returns `None` if the content
-/// also permits several documents.
-fn find_added<'a>(value: &Data, documents: &'a [Stored]) -> Option<&'a Stored> {
-    let part = |data: &Data, name: &str| {
-        let part = data.get(name).filter(|part| **part != Data::Null);
-        part.and_then(Data::as_text).map(str::to_owned)
-    };
+/// always tell its index and its routing, because an alias can add both. A data stream always
+/// chooses the index. Several indexes can contain the same `_id`, so the content decides.
+///
+/// `earlier` contains the documents from before the request, so none of them is the new one.
+/// The function returns `None` if several other documents fit.
+fn find_added<'a>(
+    value: &Data,
+    place: PlaceKind,
+    earlier: &[Arc<Document>],
+    documents: &'a [Stored],
+) -> Option<&'a Stored> {
     let [index, id, routing] = ADDRESS.map(|name| part(value, name));
+    let index = index.filter(|_| place != PlaceKind::DataStream);
+    // A document with another version replaced the earlier one.
+    let is_earlier = |document: &Document| {
+        let mut earlier = earlier.iter();
+        earlier.any(|known| known.id == document.id && known.version == document.version)
+    };
     let mut found = documents.iter().filter(|stored| {
         let document = &stored.document.value;
         let other = part(document, INDEX);
@@ -181,8 +195,9 @@ fn find_added<'a>(value: &Data, documents: &'a [Stored]) -> Option<&'a Stored> {
         has_index
             && id.is_some()
             && part(document, ID) == id
-            && part(document, ROUTING) == routing
+            && (routing.is_none() || part(document, ROUTING) == routing)
             && content_of(document) == content_of(value)
+            && !is_earlier(&stored.document)
     });
     found.next().filter(|_| found.next().is_none())
 }
@@ -208,6 +223,23 @@ fn describe(found: usize, remaining: usize) -> (String, String) {
 }
 
 impl DocumentsTab {
+    /// Remembers the documents that the table has before the server gets the changes. The other
+    /// databases find a new document by its complete identifier.
+    pub(super) fn remember_earlier(&mut self) {
+        if self.store.kind() != StoreKind::Search {
+            return;
+        }
+        let documents = &self.content.documents;
+        self.pending.remember_earlier(|value| {
+            let id = part(value, ID);
+            let documents = documents.iter().map(|stored| &stored.document);
+            documents
+                .filter(|document| part(&document.value, ID) == id)
+                .cloned()
+                .collect()
+        });
+    }
+
     /// Compares the changes with the documents after an answer without a clear end. The function
     /// removes the changes that the server has, and informs the user.
     pub(super) fn resolve_unclear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -221,14 +253,15 @@ impl DocumentsTab {
             .iter()
             .map(|stored| (&stored.key, stored))
             .collect();
-        let present = |change: &Change| match change {
+        let place = self.place.kind;
+        let present = |change: &Change, earlier: &[Arc<Document>]| match change {
             Change::Added { value, .. } if kind == StoreKind::Search => {
-                find_added(value, documents)
+                find_added(value, place, earlier, documents)
             }
             _ => stored_key(change).and_then(|key| rows.get(&key).copied()),
         };
-        let found = self.pending.resolve(|change| {
-            let document = present(change).map(|stored| &*stored.document);
+        let found = self.pending.resolve(|change, earlier| {
+            let document = present(change, earlier).map(|stored| &*stored.document);
             find(kind, change, document)
         });
         if found.is_empty() {
@@ -236,7 +269,7 @@ impl DocumentsTab {
         }
         let rows: Vec<Option<Stored>> = found
             .iter()
-            .map(|change| present(change).cloned())
+            .map(|change| present(change, self.pending.earlier(change)).cloned())
             .collect();
         for (change, stored) in found.iter().zip(rows) {
             if let Some(stored) = stored {
@@ -366,7 +399,11 @@ mod tests {
     #[test]
     fn a_search_engine_adds_parts_of_the_address() {
         let stored = |text: &str| {
-            let document = Arc::new(document(text));
+            // The address identifies the document.
+            let document = Arc::new(Document {
+                id: data(text),
+                ..document(text)
+            });
             Stored {
                 key: Key::of(&document),
                 document,
@@ -381,20 +418,33 @@ mod tests {
             r#"{_index: "two", _id: "8", _routing: "r", a: 3}"#,
         ]
         .map(stored);
-        let of = |text: &str| {
-            let found = find_added(&data(text), &documents)?;
+        let find = |text: &str, place, earlier: &[usize]| {
+            let earlier: Vec<Arc<Document>> = earlier
+                .iter()
+                .map(|position| documents[*position].document.clone())
+                .collect();
+            let found = find_added(&data(text), place, &earlier, &documents)?;
             documents
                 .iter()
                 .position(|stored| std::ptr::eq(stored, found))
         };
+        let of = |text: &str| find(text, PlaceKind::Alias, &[]);
         assert_eq!(of(r#"{_id: "8", a: 1}"#), Some(2));
         assert_eq!(of(r#"{a: 2, _id: "8", _routing: null}"#), Some(3));
         assert_eq!(of(r#"{_id: "8", _routing: "r", a: 3}"#), Some(4));
         assert_eq!(of(r#"{_index: "two", _id: "7", a: 1}"#), Some(1));
+        // An alias can add a routing.
+        assert_eq!(of(r#"{_id: "8", a: 3}"#), Some(4));
+        // Only a data stream selects another index than the change.
+        let other = r#"{_index: "three", _id: "8", a: 1}"#;
+        assert_eq!(find(other, PlaceKind::DataStream, &[]), Some(2));
+        // The table had one of the documents before the request.
+        let seven = r#"{_id: "7", a: 1}"#;
+        assert_eq!(find(seven, PlaceKind::Alias, &[0]), Some(1));
+        assert_eq!(find(seven, PlaceKind::Alias, &[0, 1]), None);
         // Two documents fit, or none does.
         for text in [
             r#"{_id: "7", a: 1}"#,
-            r#"{_id: "8", a: 3}"#,
             r#"{_id: "8", _routing: "q", a: 3}"#,
             r#"{_index: "three", _id: "7", a: 1}"#,
             r#"{_id: "7", a: 5}"#,

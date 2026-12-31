@@ -4,7 +4,10 @@ use std::{collections::HashMap, sync::Arc};
 
 use yorozu_core::{Data, Document, DocumentChange};
 
-use super::{columns::Words, unclear::Finding};
+use super::{
+    columns::{ID, Words},
+    unclear::Finding,
+};
 use crate::format;
 
 /// Identifies a row of the table. The identifier stays after the table reads the documents
@@ -70,6 +73,10 @@ struct State {
     is_unclear: bool,
 }
 
+/// The documents that the table had before the server got a new document with the same
+/// identifier. The key is the number and the identifier of the new document.
+type Earlier = HashMap<(u64, String), Vec<Arc<Document>>>;
+
 /// The changes in the order of the user, with the earlier states for "Undo".
 #[derive(Default)]
 pub struct Pending {
@@ -81,6 +88,7 @@ pub struct Pending {
     next: u64,
     /// Whether the server possibly has the changes, because it did not answer.
     is_unclear: bool,
+    earlier: Earlier,
 }
 
 impl Pending {
@@ -106,6 +114,25 @@ impl Pending {
         }
     }
 
+    /// Remembers the documents with the identifiers of the new ones, before the server gets the
+    /// changes. After an attempt without a clear end, such a document can be the new one, so
+    /// the function keeps the documents from before the first attempt.
+    pub(super) fn remember_earlier(&mut self, find: impl Fn(&Data) -> Vec<Arc<Document>>) {
+        for change in &self.changes {
+            let (Some(name), Change::Added { value, .. }) = (name_of(change), change) else {
+                continue;
+            };
+            if !self.is_unclear || !self.earlier.contains_key(&name) {
+                self.earlier.insert(name, find(value));
+            }
+        }
+    }
+
+    /// Returns the documents that the table had before the server got a new one.
+    pub(super) fn earlier(&self, change: &Change) -> &[Arc<Document>] {
+        earlier_of(&self.earlier, change)
+    }
+
     /// Returns whether the server possibly has the changes. An empty list has nothing to send.
     pub(super) fn is_unclear(&self) -> bool {
         self.is_unclear && !self.changes.is_empty()
@@ -113,12 +140,16 @@ impl Pending {
 
     /// Removes and returns the changes that the server has. "Undo" cannot use the earlier states
     /// after that. The list is clear again if the server has none of the remaining changes. The
-    /// other states keep their doubt, because the function does not compare them.
-    pub(super) fn resolve(&mut self, find: impl Fn(&Change) -> Finding) -> Vec<Change> {
+    /// other states keep their doubt, because the function does not compare them. `find` also
+    /// receives the documents of [`Self::earlier`].
+    pub(super) fn resolve(
+        &mut self,
+        find: impl Fn(&Change, &[Arc<Document>]) -> Finding,
+    ) -> Vec<Change> {
         let mut found = Vec::new();
         let mut is_unclear = false;
         for change in std::mem::take(&mut self.changes) {
-            match find(&change) {
+            match find(&change, earlier_of(&self.earlier, &change)) {
                 Finding::Present => {
                     found.push(change);
                     continue;
@@ -281,11 +312,24 @@ impl Pending {
     }
 }
 
+/// Returns the number and the identifier of a new document.
+fn name_of(change: &Change) -> Option<(u64, String)> {
+    match change {
+        Change::Added { number, value } => Some((*number, value.get(ID)?.to_text())),
+        _ => None,
+    }
+}
+
+fn earlier_of<'a>(earlier: &'a Earlier, change: &Change) -> &'a [Arc<Document>] {
+    let documents = name_of(change).and_then(|name| earlier.get(&name));
+    documents.map_or(&[], Vec::as_slice)
+}
+
 /// Returns the content of a copy without the identifier. The copy gets one of its own.
 pub fn copy_of(value: &Data) -> Data {
     match value {
         Data::Object(fields) => {
-            let fields = fields.iter().filter(|(name, _)| name != super::columns::ID);
+            let fields = fields.iter().filter(|(name, _)| name != ID);
             Data::Object(fields.cloned().collect())
         }
         Data::Node(node) => {
@@ -447,6 +491,30 @@ mod tests {
         assert!(pending.is_empty() && !pending.is_unclear());
         assert!(pending.redo());
         assert_eq!((pending.changes().len(), pending.explain()), (1, ABSENT));
+    }
+
+    #[test]
+    fn the_documents_from_before_the_first_attempt_stay() {
+        let new = |id: i64| Change::Added {
+            number: 1,
+            value: document(id).value.clone().into(),
+        };
+        let count = |pending: &Pending, id| pending.earlier(&new(id)).len();
+        let mut pending = Pending::default();
+        pending.put([new(1), update(2, 5)]);
+        pending.remember_earlier(|_| Vec::new());
+        // The server refused the first attempt.
+        pending.remember_earlier(|_| vec![document(1)]);
+        assert_eq!(count(&pending, 1), 1);
+        pending.doubt();
+        pending.remember_earlier(|_| Vec::new());
+        assert_eq!(count(&pending, 1), 1);
+        assert!(pending.earlier(&update(2, 5)).is_empty());
+        // The server never received the other identifier.
+        pending.put([new(3)]);
+        assert_eq!(count(&pending, 3), 0);
+        pending.remember_earlier(|_| vec![document(3), document(3)]);
+        assert_eq!(count(&pending, 3), 2);
     }
 
     #[test]
