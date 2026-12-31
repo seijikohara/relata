@@ -10,6 +10,8 @@ const VERSION_CONFLICT: &str = "version_conflict_engine_exception";
 /// The code for a point in time that ended.
 const MISSING_POINT: &str = "search_context_missing_exception";
 const CLOSED_INDEX: &str = "index_closed_exception";
+/// The code for an operation that the server stopped after a cancellation.
+const CANCELED: &str = "task_cancelled_exception";
 
 /// Returns whether an answer contains an error.
 pub(super) fn has_error(answer: &Data) -> bool {
@@ -45,6 +47,10 @@ pub(super) fn explain(status: StatusCode, body: &[u8], access: Access) -> Error 
             let text = "The server needs a user name with a password, or an API key.";
             Error::Authentication(error.map_or(text.to_owned(), |error| error.message))
         }
+        // The server can stop a change such as `_update_by_query` after a part of the documents.
+        Some(_) if access == Access::Write && answer.get("error").is_some_and(is_canceled) => {
+            Error::Incomplete(Error::Canceled.to_string())
+        }
         Some(error) => Error::Server(error),
         // A server between Yorozu and the database can stop to wait for the answer.
         None if access == Access::Write && status.is_server_error() => {
@@ -54,6 +60,16 @@ pub(super) fn explain(status: StatusCode, body: &[u8], access: Access) -> Error 
             "The server did not accept the request. Its status is {status}."
         )),
     }
+}
+
+/// Returns whether a cancellation caused an error. A shard of the search inside a change can
+/// have the code.
+fn is_canceled(error: &Data) -> bool {
+    let shards = json::list_at(error, &["failed_shards"]).iter();
+    let mut causes = shards.filter_map(|shard| shard.get("reason"));
+    json::text_at(error, &["type"]) == Some(CANCELED)
+        || causes.any(is_canceled)
+        || error.get("caused_by").is_some_and(is_canceled)
 }
 
 /// Reads the error of a search. Every shard has its own explanation, and the first text says

@@ -360,8 +360,8 @@ fn a_canceled_statement_needs_several_confirmations() {
     }
 }
 
-/// Starts a server with a change that runs until its cancellation.
-fn host_with_change(updated: usize) -> Host {
+/// Starts a server with a change that runs until its cancellation, and then has an answer.
+fn host_with_change(status: u16, answer: String) -> Host {
     let is_canceled = AtomicBool::new(false);
     let tag = Mutex::new(String::new());
     Host::start_with(
@@ -377,10 +377,7 @@ fn host_with_change(updated: usize) -> Host {
                 while !is_canceled.load(SeqCst) {
                     thread::sleep(PAUSE);
                 }
-                ok(format!(
-                    r#"{{"took": 5, "total": 5000, "updated": {updated}, "deleted": 0,
-                    "canceled": "by user request", "failures": []}}"#
-                ))
+                Answer::Json(status, answer.clone())
             }
             "GET /_tasks?group_by=none" => {
                 let tag = lock(&tag).clone();
@@ -402,6 +399,13 @@ fn host_with_change(updated: usize) -> Host {
 
 #[test]
 fn a_canceled_change_tells_what_the_server_did() {
+    let host_with_change = |updated: usize| {
+        let answer = format!(
+            r#"{{"took": 5, "total": 5000, "updated": {updated}, "deleted": 0,
+            "canceled": "by user request", "failures": []}}"#
+        );
+        host_with_change(200, answer)
+    };
     let host = host_with_change(0);
     let text = "POST /orders/_update_by_query";
     assert_eq!(cancel(&host, text), Err(Error::Canceled));
@@ -411,6 +415,29 @@ fn a_canceled_change_tells_what_the_server_did() {
     let start = "The server stopped the request after 2,000 of 5,000 documents.";
     assert!(matches!(error, Error::Incomplete(_)), "{error:?}");
     assert!(error.to_string().starts_with(start), "{error}");
+}
+
+/// The server can stop the search inside a change first. Its answer then has no numbers.
+#[test]
+fn a_canceled_change_without_numbers_is_not_complete() {
+    let cause = r#"{"type": "task_cancelled_exception", "reason": "by user request"}"#;
+    let search = r#""type": "search_phase_execution_exception", "reason": "all shards failed""#;
+    for error in [
+        cause.to_owned(),
+        format!(r#"{{{search}, "failed_shards": [{{"shard": 0, "reason": {cause}}}]}}"#),
+        format!(r#"{{{search}, "failed_shards": [], "caused_by": {cause}}}"#),
+    ] {
+        for status in [400, 500] {
+            let answer = format!(r#"{{"error": {error}, "status": {status}}}"#);
+            let host = host_with_change(status, answer);
+            assert_eq!(
+                cancel(&host, "POST /orders/_update_by_query"),
+                Err(Error::Incomplete("The operation was canceled.".to_owned())),
+                "{error} {status}"
+            );
+            assert_eq!(host.requests("_update_by_query").len(), 1);
+        }
+    }
 }
 
 #[test]

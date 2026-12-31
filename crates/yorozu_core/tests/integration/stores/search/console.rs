@@ -361,11 +361,13 @@ fn a_canceled_change_ends_on_the_server() {
     let Error::Incomplete(text) = &error else {
         panic!("{error:?}");
     };
-    // The message contains the number of the changed documents, with commas.
+    // The server can also stop the search inside the change, and then answers without the
+    // numbers. The other message contains the number of the changed documents, with commas.
     let text = text.replace(',', "");
-    assert_eq!(
-        text,
-        format!("The server stopped the request after {count} of {COUNT} documents.")
+    let counted = format!("The server stopped the request after {count} of {COUNT} documents.");
+    assert!(
+        text == counted || text == "The operation was canceled.",
+        "{text}"
     );
     thread::sleep(Duration::from_millis(500));
     assert_eq!(changed(), count);
