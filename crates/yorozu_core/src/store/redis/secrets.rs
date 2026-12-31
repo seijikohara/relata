@@ -50,13 +50,9 @@ pub(super) fn mask(text: &str) -> String {
         masked.push_str(&line[..start]);
         match split(command) {
             Ok(words) => {
+                let ranges = secrets(&words).into_iter().map(|word| word.range.clone());
                 let mut position = 0;
-                for range in merged(
-                    secrets(&words)
-                        .into_iter()
-                        .map(|word| word.range.clone())
-                        .collect(),
-                ) {
+                for range in merged(ranges.collect()) {
                     masked.push_str(&command[position..range.start]);
                     masked.push_str(HIDDEN);
                     position = range.end;

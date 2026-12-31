@@ -299,8 +299,8 @@ impl<'a> Draft<'a> {
         let is_new = matches!(change, KeyChange::Create { .. } | KeyChange::Restore { .. });
         if self.misses_expiry && state.expires_at.is_some() && !is_new {
             return Err(Error::NotPossible(
-                "This version of Redis cannot protect a change of a key with an expiry. Use \
-                 Redis 6.0.9 or later."
+                "Redis before version 6.0.9 cannot protect the change of a key with an expiry, so \
+                 Yorozu changed nothing. Update the server."
                     .to_owned(),
             ));
         }
