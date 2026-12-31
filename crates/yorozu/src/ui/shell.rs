@@ -25,8 +25,9 @@ use yorozu_core::{Opens, Place, TableName, Target};
 
 pub(super) use self::tabs::{Content, Tab};
 use super::{
+    console,
     dialogs::{self, Dialog},
-    documents::DocumentsTab,
+    documents::{DocumentsEvent, DocumentsTab},
     keys::KeysTab,
     notices,
     sidebar::{Sidebar, SidebarEvent},
@@ -425,6 +426,19 @@ impl Shell {
         self.add_tab(Content::Table(tab), window, cx);
     }
 
+    /// Opens a console for a command of a tab with documents.
+    fn handle_documents(
+        &mut self,
+        tab: &Entity<DocumentsTab>,
+        event: &DocumentsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let DocumentsEvent::RunText { place, text } = event;
+        let id = tab.read(cx).connection().clone();
+        console::open_and_run(self, id, Some(place.clone()), text.clone(), window, cx);
+    }
+
     /// Shows the documents or the keys of a place. A place that a tab shows already gets no
     /// second tab.
     pub fn open_place(
@@ -449,6 +463,8 @@ impl Shell {
             Opens::Documents => {
                 let tab = cx.new(|cx| DocumentsTab::new(connections, id, store, place, window, cx));
                 cx.observe(&tab, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(&tab, window, Self::handle_documents)
+                    .detach();
                 Content::Documents(tab)
             }
             Opens::Keys => {

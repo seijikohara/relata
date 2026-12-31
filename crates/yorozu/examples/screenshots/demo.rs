@@ -1,5 +1,9 @@
 //! The databases of an invented shop. The pictures and the tests use them.
 
+#[allow(dead_code, reason = "The pictures change no data in the stores.")]
+#[path = "stores.rs"]
+pub mod stores;
+
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
@@ -144,8 +148,9 @@ pub fn create_shop(file: &Path, is_staging: bool) -> Result<()> {
     Ok(())
 }
 
-fn customer(id: usize) -> String {
-    let (name, email) = match id {
+/// Returns the name and the first part of the mail address of a customer.
+fn identity(id: usize) -> (String, String) {
+    match id {
         CUSTOMER => (PEOPLE[0].0.to_owned(), PEOPLE[0].1.to_owned()),
         7 => (PEOPLE[1].0.to_owned(), PEOPLE[1].1.to_owned()),
         19 => (PEOPLE[2].0.to_owned(), PEOPLE[2].1.to_owned()),
@@ -156,12 +161,17 @@ fn customer(id: usize) -> String {
                 format!("{}.{id}", shop.to_lowercase().replace(' ', ".")),
             )
         }
-    };
-    let city = if id % 11 == 0 {
-        "NULL".to_owned()
-    } else {
-        format!("'{}'", CITIES[id % CITIES.len()])
-    };
+    }
+}
+
+/// Returns the city of a customer. Some customers did not give it.
+fn city(id: usize) -> Option<&'static str> {
+    (id % 11 != 0).then(|| CITIES[id % CITIES.len()])
+}
+
+fn customer(id: usize) -> String {
+    let (name, email) = identity(id);
+    let city = city(id).map_or("NULL".to_owned(), |city| format!("'{city}'"));
     let preferences = if id % 4 == 0 {
         "NULL".to_owned()
     } else {
@@ -257,6 +267,7 @@ pub fn create(folder: &Path) -> Result<Store> {
     ];
     connections[1].profile.is_protected = true;
     connections[2].profile.is_protected = true;
+    connections.extend(stores::connections());
     let store = Store::in_folder(&folder.join("settings"));
     store.write("connections.json", &connections)?;
     Ok(store)

@@ -22,6 +22,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 jiff.workspace = true
 log.workspace = true
+mongodb.workspace = true
 mysql_async.workspace = true
 postgres-protocol.workspace = true
 yorozu_sql.workspace = true

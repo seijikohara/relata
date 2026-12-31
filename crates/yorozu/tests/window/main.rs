@@ -6,10 +6,16 @@ mod demo;
 mod changes;
 mod compare;
 mod connections;
+mod console;
+mod data_editor;
+mod data_tree;
 mod fields;
 mod files;
 mod quit;
+mod review;
 mod sql;
+mod stage;
+mod stores;
 
 use std::{sync::Arc, time::Duration};
 
@@ -76,17 +82,27 @@ impl<'a> Desk<'a> {
 
     /// Draws the window, performs a step, and waits for its results.
     fn act<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
-        let result = self
-            .cx
+        let result = self.begin(act);
+        self.finish();
+        result
+    }
+
+    /// Draws the window, and performs a step without its results. The databases answer
+    /// after [`Self::finish`], so a test can check the window while it waits.
+    fn begin<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        self.cx
             .update_window(self.window, |_, window, cx| {
                 window.render_frame(cx);
                 act(window, cx)
             })
-            .unwrap();
+            .unwrap()
+    }
+
+    /// Waits for the answers of the databases and for the delays of the window.
+    fn finish(&mut self) {
         self.cx.run_until_parked();
         self.cx.executor().advance_clock(DELAY);
         self.cx.run_until_parked();
-        result
     }
 
     fn press(&mut self, key: &str) {

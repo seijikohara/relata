@@ -9,6 +9,8 @@ use crate::Error;
 
 /// The first supported version. It has the option `KEEPTTL` and the filter for types.
 const FIRST_VERSION: u32 = 6;
+/// The first version whose transactions fail after the end of a key that they watch.
+const FIRST_EXPIRY_VERSION: [u32; 3] = [6, 0, 9];
 /// The names of the products, and the lines of `INFO` with their versions.
 const PRODUCTS: [(&str, &str); 3] = [
     ("Dragonfly", "dragonfly_version"),
@@ -46,6 +48,31 @@ impl Info {
 
     pub fn get(&self, name: &str) -> Option<&str> {
         self.0.get(name).map(String::as_str)
+    }
+
+    /// Returns whether a transaction also runs after the server deleted a watched key at the
+    /// end of its time. `greeting` is the answer of `HELLO`, for a server that forbids `INFO`.
+    pub fn misses_expiry(&self, greeting: Option<&Value>) -> bool {
+        let greeted = || greeting.and_then(|greeting| text(field(greeting, "version")?));
+        let version = self.get("redis_version").map(str::to_owned);
+        let Some(version) = version.or_else(greeted) else {
+            return false;
+        };
+        let mut numbers = version.split('.').map(str::parse);
+        let mut number = || numbers.next().and_then(Result::ok);
+        let version = (number(), number(), number());
+        matches!(version, (Some(major), Some(minor), Some(patch))
+            if [major, minor, patch] < FIRST_EXPIRY_VERSION)
+    }
+
+    /// Returns whether the server is a replica in a cluster. It answers with the address of
+    /// another server until the connection asks for reading.
+    pub fn is_cluster_replica(&self, greeting: Option<&Value>) -> bool {
+        let greeted = |name| greeting.and_then(|greeting| text(field(greeting, name)?));
+        let role = self.get("role").map(str::to_owned);
+        let role = role.or_else(|| greeted("role"));
+        let is_cluster = self.is_cluster() || greeted("mode").is_some_and(|mode| mode == "cluster");
+        is_cluster && role.is_some_and(|role| role == "slave" || role == "replica")
     }
 
     pub fn is_cluster(&self) -> bool {
@@ -165,6 +192,48 @@ mod tests {
         let (product, version) = Info::default().product(Some(&greeting)).unwrap();
         assert_eq!((product.as_str(), version.as_str()), ("Valkey", "8.1.0"));
         assert_eq!(Info::default().product(None).unwrap().0, "Redis");
+    }
+
+    #[test]
+    fn an_old_version_misses_the_end_of_a_key() {
+        for (version, expected) in [
+            ("6.0.0", true),
+            ("6.0.8", true),
+            ("6.0.9", false),
+            ("6.0.20", false),
+            ("6.2.0", false),
+            ("7.2.4", false),
+            ("x", false),
+        ] {
+            let info = info(&format!("redis_version:{version}"));
+            assert_eq!(info.misses_expiry(None), expected, "{version}");
+        }
+        assert!(!Info::default().misses_expiry(None));
+        let greeting = Value::Map(vec![(
+            Value::BulkString("version".into()),
+            Value::BulkString("6.0.8".into()),
+        )]);
+        assert!(Info::default().misses_expiry(Some(&greeting)));
+    }
+
+    #[test]
+    fn only_a_replica_of_a_cluster_needs_the_permission_to_read() {
+        for (text, expected) in [
+            ("cluster_enabled:1\r\nrole:slave", true),
+            ("cluster_enabled:1\r\nrole:master", false),
+            ("cluster_enabled:0\r\nrole:slave", false),
+            ("", false),
+        ] {
+            assert_eq!(info(text).is_cluster_replica(None), expected, "{text}");
+        }
+        let pair = |name: &str, value: &str| {
+            (
+                Value::BulkString(name.into()),
+                Value::BulkString(value.into()),
+            )
+        };
+        let greeting = Value::Map(vec![pair("mode", "cluster"), pair("role", "replica")]);
+        assert!(Info::default().is_cluster_replica(Some(&greeting)));
     }
 
     #[test]

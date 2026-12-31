@@ -112,7 +112,8 @@ pub struct StreamEntry {
 /// A change of one key.
 ///
 /// A change with an earlier value fails if another client changed the value after the
-/// user read it.
+/// user read it. The undo of [`Self::Create`] is [`Self::Delete`], which has no earlier
+/// value, so it also removes the later changes of other clients.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyChange {
     /// Adds a key. The change fails if the key exists.
@@ -275,7 +276,8 @@ pub trait Keys: Send + Sync {
     /// # Errors
     ///
     /// Returns an error if no change reached the server. A failure after the first change
-    /// is a part of the report.
+    /// is a part of the report. Returns [`Error::Incomplete`] if the server performed other
+    /// changes after the failure.
     fn apply(
         &self,
         place: &Place,

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{Data, KeyItems, KeyKind, KeyName};
+use crate::{Data, Error, KeyItems, KeyKind, KeyName};
 
 /// The state of a key. A missing part of the state is in the key on the server.
 #[derive(Debug, Default)]
@@ -20,6 +20,10 @@ pub(super) struct State {
     pub length: u64,
     pub text: Option<Vec<u8>>,
     pub document: Option<Data>,
+    /// The command of the transaction that reads the document after the last change.
+    pub document_command: Option<usize>,
+    /// The ends of changed fields in milliseconds since 1970.
+    pub field_ends: HashMap<Vec<u8>, i64>,
     /// The fields of a hash. `None` is a removed field.
     pub fields: HashMap<Vec<u8>, Option<Vec<u8>>>,
     pub scores: HashMap<Vec<u8>, Option<f64>>,
@@ -66,6 +70,42 @@ impl State {
             KeyItems::Unknown => {}
         }
         state
+    }
+}
+
+/// The state of a key that an earlier change deleted.
+pub(super) fn missing() -> State {
+    State {
+        is_changed: true,
+        ..State::default()
+    }
+}
+
+pub(super) fn conflict(name: &KeyName) -> Error {
+    Error::Conflict(format!("the key {name}"))
+}
+
+pub(super) fn taken(name: &KeyName) -> Error {
+    Error::NotPossible(format!(
+        "The key {name} exists already. Yorozu changed nothing. Choose another name."
+    ))
+}
+
+pub(super) fn is_missing(name: &KeyName, state: &State) -> Result<(), Error> {
+    state.kind.map_or(Ok(()), |_| Err(taken(name)))
+}
+
+pub(super) fn exists(name: &KeyName, state: &State) -> Result<(), Error> {
+    state.kind.map_or_else(|| Err(conflict(name)), |_| Ok(()))
+}
+
+/// Checks the type. A command for another type would fail in the middle of the
+/// transaction.
+pub(super) fn require(name: &KeyName, state: &State, kind: KeyKind) -> Result<(), Error> {
+    if state.kind == Some(kind) {
+        Ok(())
+    } else {
+        Err(conflict(name))
     }
 }
 

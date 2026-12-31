@@ -19,7 +19,7 @@ yorozu_sql = { path = "crates/yorozu_sql" }
 gpui-kit = { version = "1.2.0", features = ["syntect"] }
 
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 encoding_rs = "0.8"
 env_logger = "0.11"
@@ -34,6 +34,8 @@ jiff = "1"
 log = "0.4"
 # The editor of gpui-kit uses the types of this version.
 lsp-types = "0.97"
+# The name of a server can stand for a list in the DNS. An SSH tunnel is a SOCKS5 proxy.
+mongodb = { version = "3.11", default-features = false, features = ["bson-3", "compat-3-3-0", "dns-resolver", "rustls-tls", "socks5-proxy"] }
 mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "rustls-tls", "tls12", "aws-lc-rs"] }
 objc2 = "0.6"
 objc2-app-kit = "0.3"

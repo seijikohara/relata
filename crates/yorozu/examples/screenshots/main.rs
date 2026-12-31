@@ -12,6 +12,9 @@
 //! show.
 
 mod demo;
+mod parts;
+
+use demo::stores::{CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, SESSIONS};
 
 use std::{fs::File, io::BufWriter, path::Path, sync::Arc, time::Duration};
 
@@ -36,7 +39,7 @@ use yorozu::{
         table::{TableTab, View},
     },
 };
-use yorozu_core::TableName;
+use yorozu_core::{Backend, DataStore, Place, PlaceKind, TableName};
 
 const WINDOW: Size<Pixels> = size(px(1_280.), px(800.));
 
@@ -69,6 +72,39 @@ impl Scene<'_> {
             self.shell(|shell, window, cx| shell.connect(&id.into(), window, cx))?;
         }
         Ok(())
+    }
+
+    /// Shows the servers without SQL as if the user connected to them, and opens a tab
+    /// with a place of each one.
+    fn open_stores(&mut self) -> Result<()> {
+        let products = Place::new(PlaceKind::Collection, ["shop", "products"]);
+        self.open_store(CATALOG, DocumentServer::new(), &products)?;
+        let customers = Place::new(PlaceKind::Label, ["neo4j", "Customer"]);
+        self.open_store(RECOMMENDATIONS, GraphServer::new(), &customers)?;
+        let keys = Place::new(PlaceKind::KeySpace, ["0"]);
+        self.open_store(SESSIONS, KeyServer::new(), &keys)
+    }
+
+    fn open_store(
+        &mut self,
+        id: &str,
+        backend: impl Backend + 'static,
+        place: &Place,
+    ) -> Result<()> {
+        let connections = self
+            .cx
+            .update(|cx| self.shell.read(cx).connections().clone());
+        self.update(|_, cx| {
+            connections.update(cx, |connections, cx| {
+                let entry = connections.entry(id).context("The connection is missing")?;
+                let profile = entry.saved.profile.clone();
+                let store = DataStore::with_backend(profile, Box::new(backend))?;
+                connections.show_store(id, store, cx);
+                anyhow::Ok(())
+            })
+        })??;
+        let id = id.to_owned().into();
+        self.shell(|shell, window, cx| shell.open_place(&id, place, window, cx))
     }
 
     fn open(&mut self, connection: &str, table: &str) -> Result<()> {
@@ -191,13 +227,13 @@ impl Scene<'_> {
         self.update(|window, cx| window.input(text, cx))
     }
 
-    fn update(&mut self, act: impl FnOnce(&mut Window, &mut gpui_kit::App)) -> Result<()> {
-        self.cx.update_window(self.window, |_, window, cx| {
+    fn update<R>(&mut self, act: impl FnOnce(&mut Window, &mut gpui_kit::App) -> R) -> Result<R> {
+        let result = self.cx.update_window(self.window, |_, window, cx| {
             window.draw(cx).clear(cx);
-            act(window, cx);
+            act(window, cx)
         })?;
         self.cx.run_until_parked();
-        Ok(())
+        Ok(result)
     }
 }
 
@@ -313,6 +349,13 @@ const OTHER: &[(&str, Act)] = &[
         scene.sql("staging", REPORT, "shift-cmd-enter cmd-y")
     }),
     ("other-no-tab", |scene| scene.connect()),
+    ("other-part-trees", |scene| scene.show_trees()),
+    ("other-part-editors", |scene| scene.show_editors()),
+    ("other-part-documents", |scene| {
+        scene.show_document_changes()
+    }),
+    ("other-part-keys", |scene| scene.show_key_changes()),
+    ("other-stores", |scene| scene.open_stores()),
     ("other-commands", |scene| {
         scene.connect()?;
         scene.press("cmd-k")

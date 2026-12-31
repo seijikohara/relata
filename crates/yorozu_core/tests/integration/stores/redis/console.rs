@@ -5,29 +5,50 @@ use std::{
     time::{Duration, Instant},
 };
 
-use yorozu_core::{Access, Control, Data, DataStore, Error, KeyKind, KeyName, Reply};
+use yorozu_core::{Access, Control, Data, DataStore, Error, KeyKind, KeyName, KeyQuery, Reply};
 
-use super::{Product, TestServer, content, for_both, place, run, try_run, value};
-use crate::servers::free_port;
+use super::{
+    Product, TestServer, changes::set_text, content, for_both, place, run, try_apply, try_run,
+    value,
+};
+use crate::servers::{free_port, program};
 
 /// The time after which another connection can end a script, in milliseconds.
-const SCRIPT_LIMIT: &[&str] = &["--lua-time-limit", "100"];
+pub const SCRIPT_LIMIT: &[&str] = &["--lua-time-limit", "100"];
 
 for_both!(
     an_answer_has_a_fitting_form,
     a_transaction_has_one_result,
     a_protected_connection_only_reads,
     a_refused_command_explains_the_reason,
+    an_error_does_not_show_a_password,
     a_cancellation_ends_a_waiting_command,
     a_cancellation_ends_a_script,
     a_script_with_a_change_does_not_stop,
     a_large_answer_is_an_error,
     the_suggestions_have_descriptions,
     a_cluster_shows_the_keys_of_one_server,
+    a_replica_of_a_cluster_shows_its_keys,
 );
 
-/// Runs a text in another thread, and cancels it.
-fn cancel(store: &DataStore, text: &str) -> (Result<Vec<Reply>, Error>, Duration) {
+/// Waits until a command of another connection waits, or until a script runs.
+pub fn wait_until_busy(observer: &DataStore) {
+    let start = Instant::now();
+    loop {
+        match try_run(observer, "INFO clients").as_deref() {
+            Ok([Reply::Value(info)]) if info.to_text().contains("blocked_clients:1") => return,
+            // The server answers in this way while a script runs.
+            Err(Error::Server(error)) if error.code == "BUSY" => return,
+            _ => {}
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "nothing runs");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Runs a text in another thread, and cancels it as soon as the server performs it.
+pub fn cancel(server: &TestServer, store: &DataStore, text: &str) -> Result<Vec<Reply>, Error> {
+    let observer = server.open();
     let control = Control::default();
     let command = store.console().plan(text, 0..text.len()).remove(0);
     thread::scope(|scope| {
@@ -43,11 +64,10 @@ fn cancel(store: &DataStore, text: &str) -> (Result<Vec<Reply>, Error>, Duration
             );
             result.map(|_| replies)
         });
-        thread::sleep(Duration::from_millis(500));
+        wait_until_busy(&observer);
         assert!(!running.is_finished(), "{text}");
-        let start = Instant::now();
         control.cancel();
-        (running.join().unwrap(), start.elapsed())
+        running.join().unwrap()
     })
 }
 
@@ -128,10 +148,10 @@ fn a_transaction_has_one_result(product: Product) {
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[1], [Data::text("INCR a"), Data::integer(2)]);
     assert_eq!(rows[2][1].type_name(), "Error");
-    let Err(Error::Server(error)) = try_run(&store, "MULTI\nSET a 5\nSET a\nEXEC") else {
+    let Err(Error::Server(error)) = try_run(&store, "MULTI\nSET a 5\n\n# more\nSET a\nEXEC") else {
         panic!("the transaction has an error");
     };
-    assert_eq!(error.line, Some(2));
+    assert_eq!(error.line, Some(4));
     assert_eq!(value(&store, "GET a"), Data::text("2"));
     // The connection of the failed transaction has no open transaction.
     run(&store, "MULTI\nSET a 7\nDISCARD");
@@ -148,6 +168,9 @@ fn a_protected_connection_only_reads(product: Product) {
         "GETDEL a",
         "GETEX a EX 10",
         "EVAL \"return 1\" 0",
+        // The server does not stop a script that changes its settings or its statistics.
+        "EVAL_RO \"return redis.call('SLOWLOG', 'RESET')\" 0",
+        "FCALL_RO name 0",
         "UNKNOWN",
         "FLUSHALL",
         "CONFIG SET maxmemory 0",
@@ -169,17 +192,10 @@ fn a_protected_connection_only_reads(product: Product) {
         "MEMORY USAGE a",
         "OBJECT ENCODING a",
         "ACL WHOAMI",
-        "EVAL_RO \"return redis.call('GET', KEYS[1])\" 1 a",
         "MULTI\nGET a\nTTL a\nEXEC",
     ] {
         assert!(try_run(&store, text).is_ok(), "{text}");
     }
-    // The server stops a script that hides a change.
-    let error = try_run(
-        &store,
-        "EVAL_RO \"return redis.call('SET', KEYS[1], 2)\" 1 a",
-    );
-    assert!(matches!(error, Err(Error::Server(_))), "{error:?}");
     assert_eq!(value(&store, "GET a"), Data::text("1"));
 
     // The field of the caller does not decide.
@@ -193,6 +209,57 @@ fn a_protected_connection_only_reads(product: Product) {
     assert_eq!(result, Err(Error::Protected));
 }
 
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_protected_connection_only_reads_with_extensions() {
+    let folder = program("YOROZU_TEST_REDIS_MODULES");
+    let modules = [
+        "redisearch.so",
+        "rejson.so",
+        "redistimeseries.so",
+        "redisbloom.so",
+    ];
+    let modules = modules.map(|name| folder.join(name).to_str().unwrap().to_owned());
+    let arguments = modules
+        .iter()
+        .flat_map(|path| ["--loadmodule", path.as_str()]);
+    let server = TestServer::start(Product::Redis, &arguments.collect::<Vec<&str>>());
+    let store = server.open();
+    for text in [
+        "FT.CREATE index SCHEMA name TEXT",
+        "JSON.SET doc $ [1]",
+        "TS.ADD series 1 2",
+        "BF.ADD bloom a",
+    ] {
+        run(&store, text);
+    }
+    store.set_allows_changes(false);
+    for text in [
+        "FT.CONFIG SET TIMEOUT 100",
+        "FT.DICTADD words a",
+        "FT.DICTDEL words a",
+        "FT.DROPINDEX index",
+        "JSON.DEL doc",
+        "TS.DEL series 0 5",
+        "BF.ADD bloom b",
+    ] {
+        assert_eq!(try_run(&store, text), Err(Error::Protected), "{text}");
+    }
+    for text in [
+        "FT.SEARCH index *",
+        "FT.INFO index",
+        "FT.CONFIG GET TIMEOUT",
+        "JSON.GET doc",
+        "JSON.ARRLEN doc $",
+        "TS.RANGE series - +",
+        "TS.INFO series",
+        "BF.EXISTS bloom a",
+    ] {
+        let result = try_run(&store, text);
+        assert!(result.is_ok(), "{text} {result:?}");
+    }
+}
+
 fn a_refused_command_explains_the_reason(product: Product) {
     let server = TestServer::start(product, &[]);
     let store = server.open();
@@ -204,6 +271,7 @@ fn a_refused_command_explains_the_reason(product: Product) {
         "HELLO 3",
         "RESET",
         "CLIENT REPLY OFF",
+        "SCRIPT DEBUG YES",
         "MULTI\nSELECT 1\nEXEC",
     ] {
         let error = try_run(&store, text).unwrap_err();
@@ -215,23 +283,45 @@ fn a_refused_command_explains_the_reason(product: Product) {
     assert_eq!(dangers.collect::<Vec<bool>>(), [true, false, true]);
 }
 
+fn an_error_does_not_show_a_password(product: Product) {
+    let server = TestServer::start(product, &["--rename-command", "CONFIG", ""]);
+    let store = server.open();
+    // The server repeats only the start of a long command.
+    let long = "hunter2-".repeat(30);
+    for (text, secret) in [
+        ("CONFIG SET requirepass hunter2-pw".to_owned(), "hunter2"),
+        (format!("CONFIG SET requirepass {long}"), "hunter2"),
+        (
+            "MULTI\nCONFIG SET requirepass hunter2-pw\nEXEC".to_owned(),
+            "hunter2",
+        ),
+        ("ACL SETUSER user on #hunter2".to_owned(), "hunter2"),
+    ] {
+        let error = try_run(&store, &text).unwrap_err();
+        assert!(matches!(error, Error::Server(_)), "{error:?}");
+        assert!(!format!("{error:?}").contains(secret), "{error:?}");
+    }
+    let replies = run(&store, "MULTI\nACL SETUSER user on #hunter2\nEXEC");
+    assert!(!format!("{replies:?}").contains("hunter2"), "{replies:?}");
+}
+
 fn a_cancellation_ends_a_waiting_command(product: Product) {
     let server = TestServer::start(product, &[]);
     let store = server.open();
     for text in ["BLPOP queue 0", "XREAD BLOCK 0 STREAMS stream $"] {
-        let (result, time) = cancel(&store, text);
-        assert_eq!(result, Err(Error::Canceled));
-        assert!(time < Duration::from_secs(2), "{time:?}");
+        // The commands have no end of their own.
+        assert_eq!(cancel(&server, &store, text), Err(Error::Canceled));
         // No waiting command takes the new element.
         run(&store, "RPUSH queue x");
         assert_eq!(value(&store, "LLEN queue"), Data::integer(1));
         run(&store, "DEL queue");
     }
+    let other = server.open();
     // Other reads continue during the wait, and the end of the store ends the wait.
     run(&store, "SET a 1");
     let result = thread::scope(|scope| {
         let waiting = scope.spawn(|| try_run(&store, "BLPOP queue 0"));
-        thread::sleep(Duration::from_millis(300));
+        wait_until_busy(&other);
         let entry = content(&store, &KeyName::new("a")).unwrap().entry;
         assert_eq!(entry.kind, KeyKind::Text);
         assert!(!waiting.is_finished());
@@ -239,7 +329,6 @@ fn a_cancellation_ends_a_waiting_command(product: Product) {
         waiting.join().unwrap()
     });
     assert_eq!(result, Err(Error::Closed));
-    let other = server.open();
     run(&other, "RPUSH queue x");
     assert_eq!(value(&other, "LLEN queue"), Data::integer(1));
 }
@@ -255,9 +344,8 @@ fn a_cancellation_ends_a_script(product: Product) {
         "EVAL_RO \"while true do end\" 0",
         "FCALL endless 0",
     ] {
-        let (result, time) = cancel(&store, text);
+        let result = cancel(&server, &store, text);
         assert_eq!(result, Err(Error::Canceled), "{text}");
-        assert!(time < Duration::from_secs(3), "{time:?}");
         assert_eq!(value(&store, "PING"), Data::text("PONG"));
     }
 }
@@ -269,7 +357,7 @@ fn a_script_with_a_change_does_not_stop(product: Product) {
     let text = "EVAL \"redis.call('SET', 'a', 1) \
                 local t = redis.call('TIME') \
                 while redis.call('TIME')[1] - t[1] < 3 do end\" 0";
-    let (result, _) = cancel(&store, text);
+    let result = cancel(&server, &store, text);
     let Err(Error::CancelFailed(reason)) = result else {
         panic!("{result:?} is no failure");
     };
@@ -315,6 +403,77 @@ fn the_suggestions_have_descriptions(product: Product) {
     content(&store, &KeyName::new("user:1"));
     let found = store.console().suggest("GET us", 6, Some(&place(0)));
     assert_eq!(found.candidates[0].label, "user:1");
+}
+
+/// Repeats a command until its result fits, because a cluster needs some time.
+fn wait_for(store: &DataStore, text: &str, fits: impl Fn(&[Reply]) -> bool) {
+    let start = Instant::now();
+    loop {
+        let result = try_run(store, text);
+        if result.as_deref().is_ok_and(&fits) {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{result:?}");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn a_replica_of_a_cluster_shows_its_keys(product: Product) {
+    let start = |more: &[&str]| {
+        let port = free_port().to_string();
+        let mut arguments = vec!["--cluster-enabled", "yes", "--tls-cluster", "yes"];
+        arguments.extend(["--cluster-port", &port]);
+        arguments.extend(more);
+        (TestServer::start(product, &arguments), port)
+    };
+    let (first, port) = start(&[]);
+    // The servers of a cluster check the certificates of each other.
+    let file = |name: &str| first.files.text(name);
+    let (ca, certificate, key) = (file("ca.pem"), file("server.pem"), file("server.key"));
+    let (second, _) = start(&[
+        "--tls-ca-cert-file",
+        &ca,
+        "--tls-cert-file",
+        &certificate,
+        "--tls-key-file",
+        &key,
+    ]);
+    let (primary, replica) = (first.open(), second.open());
+    run(&primary, "CLUSTER ADDSLOTSRANGE 0 16383");
+    run(&primary, "CONFIG SET repl-diskless-sync-delay 0");
+    let id = value(&primary, "CLUSTER MYID");
+    let id = id.as_text().unwrap();
+    run(
+        &replica,
+        &format!("CLUSTER MEET 127.0.0.1 {} {port}", first.tls_port),
+    );
+    let text = format!("CLUSTER REPLICATE {id}");
+    wait_for(&replica, &text, |_| true);
+    wait_for(&primary, "SET a 1", |_| true);
+    wait_for(&replica, "DBSIZE", |replies| {
+        replies == [Reply::Value(Data::integer(1))]
+    });
+
+    let store = second.open();
+    assert_eq!(value(&store, "GET a"), Data::text("1"));
+    let entry = content(&store, &KeyName::new("a")).unwrap().entry;
+    assert_eq!(entry.kind, KeyKind::Text);
+    let query = KeyQuery {
+        pattern: String::new(),
+        kind: None,
+        page_size: 10,
+    };
+    let keys = store.keys().unwrap();
+    let page = keys.scan(&place(0), &query, None, &Control::default());
+    assert_eq!(page.unwrap().entries.len(), 1);
+    let change = set_text("a", "1", "2");
+    for error in [
+        try_apply(&store, &[change]).unwrap_err(),
+        try_run(&store, "SET a 2").unwrap_err(),
+    ] {
+        let expected = format!("Connect to 127.0.0.1:{}", first.port);
+        assert!(error.to_string().contains(&expected), "{error}");
+    }
 }
 
 fn a_cluster_shows_the_keys_of_one_server(product: Product) {

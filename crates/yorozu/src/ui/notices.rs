@@ -1,6 +1,6 @@
 //! Messages in the corner of the window.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{
     App, SharedString, Window,
@@ -67,6 +67,27 @@ pub fn inform(
     );
 }
 
+/// A command in a message, with the label of its button.
+pub type Command = (&'static str, Rc<dyn Fn(&mut Window, &mut App)>);
+
+/// Informs the user about a finished operation that needs attention. The complete message
+/// stays until the user closes it.
+pub fn warn(
+    title: impl Into<SharedString>,
+    message: impl Into<SharedString>,
+    command: Option<Command>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let message = message.into().to_string();
+    let notice = notice(NotificationType::Warning, title, message).autohide(false);
+    let notice = match command {
+        Some((label, run)) => with_command(notice, label, move |window, cx| run(window, cx)),
+        None => notice,
+    };
+    window.push_notification(notice, cx);
+}
+
 /// Informs the user about a finished operation, with a command that continues
 /// it.
 pub fn offer(
@@ -76,21 +97,29 @@ pub fn offer(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let notice = notice(NotificationType::Success, title, String::new())
-        .action(move |_, _, cx| {
-            let run = run.clone();
-            Button::new("continue")
-                .outline()
-                .small()
-                .label(label)
-                .on_click(cx.listener(move |notice, _, window, cx| {
-                    notice.dismiss(window, cx);
-                    let run = run.clone();
-                    window.defer(cx, move |window, cx| run(window, cx));
-                }))
-        })
-        .timeout(Some(COMMAND_TIME));
+    let notice = notice(NotificationType::Success, title, String::new());
+    let notice = with_command(notice, label, run).timeout(Some(COMMAND_TIME));
     window.push_notification(notice, cx);
+}
+
+/// Adds a button that closes the message and performs a command.
+fn with_command(
+    notice: Notification,
+    label: &'static str,
+    run: impl Fn(&mut Window, &mut App) + Clone + 'static,
+) -> Notification {
+    notice.action(move |_, _, cx| {
+        let run = run.clone();
+        Button::new("continue")
+            .outline()
+            .small()
+            .label(label)
+            .on_click(cx.listener(move |notice, _, window, cx| {
+                notice.dismiss(window, cx);
+                let run = run.clone();
+                window.defer(cx, move |window, cx| run(window, cx));
+            }))
+    })
 }
 
 fn notice(kind: NotificationType, title: impl Into<SharedString>, message: String) -> Notification {

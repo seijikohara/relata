@@ -5,6 +5,7 @@ mod write;
 
 use crate::Value;
 
+pub(crate) use parse::Reader;
 pub use parse::SyntaxProblem;
 
 /// The named values of a document, in the order of the database.

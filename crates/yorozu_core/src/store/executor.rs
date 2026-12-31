@@ -29,7 +29,6 @@ pub(crate) struct Executor {
     shutdown: CancellationToken,
 }
 
-#[allow(dead_code, reason = "The implementations follow in the next commits.")]
 impl Executor {
     /// Starts the runtime. The token ends all operations.
     pub fn start(shutdown: CancellationToken) -> Result<Self, Error> {

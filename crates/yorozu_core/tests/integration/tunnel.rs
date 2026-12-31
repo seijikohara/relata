@@ -22,7 +22,7 @@ const HELPER_PROFILE: &str = "YOROZU_TEST_HELPER_PROFILE";
 const HELPER_READY: &str = "the tunnel is open";
 
 /// An SSH server that only forwards connections.
-struct SshServer {
+pub struct SshServer {
     port: u16,
     folder: Files,
     process: Child,
@@ -36,7 +36,7 @@ impl Drop for SshServer {
 }
 
 impl SshServer {
-    fn start() -> Self {
+    pub fn start() -> Self {
         let folder = Files::new();
         for name in ["host", "client", "stranger"] {
             let status = Command::new("/usr/bin/ssh-keygen")
@@ -76,7 +76,8 @@ impl SshServer {
         }
     }
 
-    fn tunnel(&self, key: &str) -> Tunnel {
+    /// Returns the settings for a tunnel with the key `client` or `stranger`.
+    pub fn tunnel(&self, key: &str) -> Tunnel {
         let key = self.folder.path(key);
         let arguments = [
             "-F",
@@ -106,7 +107,7 @@ impl SshServer {
     }
 
     /// Returns the processes of the tunnels through this server.
-    fn tunnels(&self) -> Vec<u32> {
+    pub fn tunnels(&self) -> Vec<u32> {
         let output = Command::new("/bin/ps")
             .args(["-axww", "-o", "pid=,command="])
             .output()
@@ -114,7 +115,7 @@ impl SshServer {
         let key = self.folder.path("client");
         String::from_utf8_lossy(&output.stdout)
             .lines()
-            .filter(|line| line.contains(key.to_str().unwrap()) && line.contains(" -L "))
+            .filter(|line| line.contains(&format!("-i {}", key.display())))
             .filter_map(|line| line.split_whitespace().next()?.parse().ok())
             .collect()
     }
