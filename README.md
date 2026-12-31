@@ -37,13 +37,14 @@ The Japanese word *yorozu* means "all kinds of things".
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 14 or later.
-Yorozu does not support Macs with an Intel processor.
-Development and tests use macOS 26 on an Apple M2 Pro. Earlier versions are untested.
+| Requirement | Value |
+| --- | --- |
+| Mac | Apple silicon. Yorozu does not support an Intel processor. |
+| macOS | 14 or later. Development and tests use macOS 26, and earlier versions are untested. |
 
 ### Install with Homebrew
 
-1. Run this command:
+1. Run the command:
 
    ```sh
    brew install --cask seijikohara/tap/yorozu
@@ -51,29 +52,33 @@ Development and tests use macOS 26 on an Apple M2 Pro. Earlier versions are unte
 
 2. [Approve the app](#approve-the-app).
 
-To update the app, run `brew upgrade --cask yorozu`.
-The cask contains a new release within one day.
+| Task | Command |
+| --- | --- |
+| Update the app | `brew upgrade --cask yorozu` |
+| Remove the app | `brew uninstall --cask yorozu` |
+| Remove the app, your connections, your history, and your settings | `brew uninstall --zap --cask yorozu` |
+| Install the nightly build | `brew install --cask seijikohara/tap/yorozu@nightly` |
+| Update the nightly build | `brew upgrade --cask yorozu@nightly` |
 
-To remove the app, run `brew uninstall --cask yorozu`.
-
-For the nightly build, use the cask `seijikohara/tap/yorozu@nightly` instead.
-It contains the latest commit of the `develop` branch.
-A nightly build has no version for Homebrew, so `brew upgrade` skips it unless you name the cask.
-You can install only one of the two casks.
+- **Release:** The cask contains a new release within one day.
+- **Nightly build:** The build contains the latest commit of the `develop` branch. `brew upgrade` skips the build unless you name the cask, because the build has no version.
+- **One cask:** You can install only one of the two casks at the same time.
 
 ### Install without Homebrew
 
-1. Download one of these builds:
+1. Download a build:
 
    | Build | Content | Download |
    | --- | --- | --- |
    | Release | The latest release, from the `main` branch | [`Yorozu-arm64.zip`](https://github.com/seijikohara/yorozu/releases/latest/download/Yorozu-arm64.zip) |
    | Nightly | The latest commit of the `develop` branch | [`Yorozu-nightly-arm64.zip`](https://github.com/seijikohara/yorozu/releases/download/nightly/Yorozu-nightly-arm64.zip) |
 
-2. Open the archive, and move **Yorozu** to the **Applications** folder.
-3. [Approve the app](#approve-the-app).
+2. Open the archive.
+3. Move **Yorozu** to the **Applications** folder.
+4. [Approve the app](#approve-the-app).
 
-To update the app, repeat these steps. Yorozu does not update itself.
+> [!NOTE]
+> Yorozu does not update itself. To update the app, repeat the steps.
 
 ### Change from Relata
 
@@ -81,41 +86,51 @@ Relata is the earlier name of Yorozu.
 
 1. Quit Relata.
 2. Install Yorozu:
-   - **With Homebrew:** Run `brew update`, and then `brew upgrade --cask yorozu`. Homebrew replaces the cask `relata`.
-   - **With Homebrew, nightly build:** Run `brew update`, and then `brew upgrade --cask yorozu@nightly`. Homebrew replaces the cask `relata@nightly`.
-   - **Without Homebrew:** Download Yorozu, and move **Relata** to the Trash.
+
+   | Installation of Relata | Action |
+   | --- | --- |
+   | The cask `relata` | Run `brew trust --cask seijikohara/tap/yorozu`, and then `brew upgrade --cask yorozu`. |
+   | The cask `relata@nightly` | Run `brew trust --cask seijikohara/tap/yorozu@nightly`, and then `brew upgrade --cask yorozu@nightly`. |
+   | Without Homebrew | Download Yorozu, and move **Relata** to the Trash. |
+
 3. [Approve the app](#approve-the-app).
+
+Homebrew needs the trust of the new cask, because you trusted only the old name. The upgrade replaces the old app.
 
 Yorozu takes over the data of Relata:
 
-- **Connections, history, and settings:** Yorozu copies them at its first start. The old files stay in `~/Library/Application Support/Relata/`.
+- **Connections, history, and settings:** Yorozu copies the data at the first start. The old files stay in `~/Library/Application Support/Relata/`.
 - **Passwords:** At the first connection, macOS asks whether Yorozu can read the password of Relata. Select **Allow**.
 
 ### Approve the app
 
-Apple has not notarized Yorozu, so macOS blocks the first start.
-Notarization needs a paid Apple Developer account, which this project does not have.
-Approve the app only if you trust this repository:
+macOS blocks the first start of Yorozu, because Apple has not notarized the app.
 
-1. Open **Yorozu**. In the warning, select **Done**, not **Move to Trash**.
-2. Open **System Settings**, and select **Privacy & Security**.
-3. Scroll down to **Security**, and select **Open Anyway** next to the message about Yorozu. The button disappears about one hour after step 1.
-4. Enter your login password.
+- **Reason:** The notarization needs a paid Apple Developer account, which the project does not have.
+- **Repetition:** macOS asks again after each update, because macOS cannot recognize two builds as the same app.
 
-macOS asks again after each update, because it cannot recognize two builds as the same app.
-[Apple describes these steps](https://support.apple.com/en-us/102445) in more detail.
+> [!IMPORTANT]
+> Approve the app only if you trust the repository.
+
+1. Open **Yorozu**. macOS shows a warning.
+2. In the warning, select **Done**, not **Move to Trash**.
+3. Open **System Settings** > **Privacy & Security**.
+4. Under **Security**, select **Open Anyway** next to the message about Yorozu. The button disappears about one hour after step 1.
+5. Enter your login password.
+
+Apple describes the steps in [Safely open apps on your Mac](https://support.apple.com/en-us/102445).
 
 ### Verify the download
 
 GitHub signs a record of the origin of each build.
-To make sure that this repository produced your download, run this command before you open the archive:
+Before you open the archive, run the command to make sure that the repository produced your download:
 
 ```sh
 gh attestation verify Yorozu-arm64.zip --repo seijikohara/yorozu
 ```
 
-For the nightly build, use the name of its archive.
-If the command reports an error, delete the archive and download it again.
+- **Nightly build:** Use the name of the nightly archive, `Yorozu-nightly-arm64.zip`.
+- **Error:** If the command reports an error, delete the archive, and download the archive again.
 
 ## First steps
 
@@ -204,5 +219,5 @@ Yorozu is an independent project. It contains no code from these products.
 
 ## License
 
-Yorozu uses the [MIT license](LICENSE).
-The app bundle contains the licenses of all dependencies in `Contents/Resources/ThirdPartyLicenses.txt`.
+- **Yorozu:** [MIT license](LICENSE)
+- **Dependencies:** The app contains the licenses in `Contents/Resources/ThirdPartyLicenses.txt`.
