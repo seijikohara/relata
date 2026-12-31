@@ -12,7 +12,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         dialog::{DialogEntrance, DialogId},
         h_flex,
-        input::{Editor, EditorState},
+        input::EditorState,
         tab::{Tab, TabBar},
         v_flex,
     },
@@ -34,7 +34,7 @@ use crate::{
     theme::{BODY, CAPTION, pending_color},
     ui::{
         dialogs::{keep_open, protection, review_height},
-        elements::{alert, caption, tag},
+        elements::{alert, caption, code_editor, tag},
         grid::cell_text,
         notices,
     },
@@ -564,9 +564,8 @@ impl Review {
             })
             .child(
                 div().flex_1().min_h_0().child(
-                    Editor::new(&self.editor)
+                    code_editor(&self.editor)
                         .readonly(true)
-                        .h_full()
                         .appearance(false)
                         .aria_label("Statements"),
                 ),

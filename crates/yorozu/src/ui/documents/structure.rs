@@ -8,7 +8,7 @@ use gpui_kit::{
         button::Button,
         empty::EmptyContent,
         h_flex,
-        input::{Editor, EditorState},
+        input::EditorState,
         scroll::ScrollableElement as _,
         table::{TableHead, TableHeader, TableRow},
         v_flex,
@@ -26,7 +26,9 @@ use crate::{
     theme::BODY,
     ui::{
         console::highlight,
-        elements::{caption, copy, empty, fact, facts, icon_button, readable, reading},
+        elements::{
+            caption, code_editor, copy, empty, fact, facts, icon_button, readable, reading,
+        },
     },
 };
 
@@ -124,7 +126,7 @@ impl DocumentsTab {
         cx.notify();
     }
 
-    pub(super) fn render_structure(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_structure(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (structure, editor) = match &self.description.state {
             State::Unknown => return div().into_any_element(),
             State::Reading(control) => {
@@ -166,7 +168,10 @@ impl DocumentsTab {
                     .p_4()
                     .gap_5()
                     .children(listings.map(|(index, listing)| render_listing(index, listing, cx)))
-                    .children(definition.map(|(text, editor)| render_definition(text, editor, cx))),
+                    .children(
+                        definition
+                            .map(|(text, editor)| render_definition(text, editor, window, cx)),
+                    ),
             )
             .into_any_element()
     }
@@ -220,11 +225,17 @@ fn render_listing(index: usize, listing: &Listing, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn render_definition(text: &str, editor: &Entity<EditorState>, cx: &App) -> AnyElement {
+fn render_definition(
+    text: &str,
+    editor: &Entity<EditorState>,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
+    let text_size = BODY.to_pixels(window.rem_size());
     let copied = text.to_owned();
     let lines = text.lines().count() as f32;
-    let height = lines * LINE_HEIGHT * f32::from(theme.mono_font_size) + DEFINITION_PADDING;
+    let height = lines * LINE_HEIGHT * f32::from(text_size) + DEFINITION_PADDING;
     v_flex()
         .gap_1p5()
         .child(
@@ -242,9 +253,8 @@ fn render_definition(text: &str, editor: &Entity<EditorState>, cx: &App) -> AnyE
                 .rounded(theme.radius)
                 .bg(theme.muted)
                 .child(
-                    Editor::new(editor)
+                    code_editor(editor)
                         .readonly(true)
-                        .h_full()
                         .appearance(false)
                         .aria_label("Definition"),
                 ),
