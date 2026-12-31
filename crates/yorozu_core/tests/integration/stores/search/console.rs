@@ -95,7 +95,7 @@ fn each_request_has_its_result() {
         "GET /asked/_search\n{\"query\": {\"range\": {\"n\": {\"lt\": 3}}}, # few\n\
          \"aggs\": {\"most\": {\"max\": {\"field\": \"n\"}}}}",
     );
-    let expected = r#"[{"_id": "a/注", "n": 1.10, "text": "one\n\"two\\"}]"#;
+    let expected = r#"[{"_id": "a/注", "n": 1.10, "text": "one\n\"two\\\""}]"#;
     assert_eq!(documents(&replies), expected);
     let [_, Reply::Value(most), Reply::Message(text)] = replies.as_slice() else {
         panic!("{replies:?}");
@@ -168,7 +168,8 @@ fn the_next_page_needs_no_permission() {
     };
     let id = scroll.get("_scroll_id").unwrap().to_text();
     let next = format!("POST /_search/scroll\n{{\"scroll\": \"1m\", \"scroll_id\": {id}}}");
-    let expected = r#"[{"_id": "3", "n": 3, "name": "n3"}]"#;
+    // The path contains no index, so the documents name it.
+    let expected = r#"[{"_index": "paged", "_id": "3", "n": 3, "name": "n3"}]"#;
     assert_eq!(documents(&run(&store, &next)), expected);
 
     let point = value(&store, "POST /paged/_search/point_in_time?keep_alive=1m");
