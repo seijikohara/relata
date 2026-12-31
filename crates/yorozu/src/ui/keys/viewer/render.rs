@@ -104,6 +104,7 @@ impl Viewer {
             .into_any_element()
     }
 
+    /// Shows the bytes in lines. GPUI Kit has no component for bytes.
     fn render_hex(&self, lines: usize, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         div()
