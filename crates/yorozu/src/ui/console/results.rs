@@ -6,7 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
-        empty::EmptyContent,
+        empty::{Empty, EmptyContent, EmptyHeader},
         h_flex,
         tab::{Tab, TabBar},
         tooltip::Tooltip,
@@ -29,13 +29,11 @@ use crate::{
     model::State,
     theme::BODY,
     ui::{
-        elements::{caption, code, copy, empty, icon_button, reading},
-        grid::tabular_figures,
+        elements::{caption, code, copy, empty, empty_title, icon_button, reading, status_bar},
         sql::log::render_line,
     },
 };
 
-const FOOTER_HEIGHT: f32 = 28.;
 /// The largest number of characters of a text on the screen. A longer text makes the
 /// layout slow. The copy has all characters.
 const TEXT_LIMIT: usize = 20_000;
@@ -178,7 +176,6 @@ impl ConsoleTab {
     }
 
     fn render_footer(&self, answer: &Answer, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         // A text can have many megabytes, so only a click copies it.
         let text = match &answer.content {
             Content::Value(value) if value.as_text().is_some() => Some(value.clone()),
@@ -190,16 +187,7 @@ impl ConsoleTab {
             (View::Elements, Some(graph)) => Some(graph.read(cx).size()),
             _ => answer.content.count_text(),
         };
-        h_flex()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY)
-            .font_features(tabular_figures())
+        let state = h_flex()
             .children(count.map(|text| caption(text, cx).flex_none()))
             .children(answer.note().map(|note| {
                 h_flex()
@@ -208,11 +196,11 @@ impl ConsoleTab {
                     .child(
                         Icon::new(IconName::TriangleAlert)
                             .xsmall()
-                            .text_color(theme.yellow),
+                            .text_color(cx.theme().yellow),
                     )
                     .child(caption(note, cx).truncate())
-            }))
-            .child(div().flex_1())
+            }));
+        let end = h_flex()
             .when(!is_plan, |this| {
                 this.child(caption(format::duration(answer.elapsed), cx).flex_none())
             })
@@ -229,8 +217,8 @@ impl ConsoleTab {
                     .xsmall()
                     .tooltip_with_action("Export the result…", &Export, Some(WINDOW_CONTEXT))
                     .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
-            )
-            .into_any_element()
+            );
+        status_bar(state, end).into_any_element()
     }
 }
 
@@ -318,12 +306,19 @@ fn render_examples(examples: [Example; 3], cx: &mut Context<ConsoleTab>) -> AnyE
                     .update(cx, |editor, cx| editor.focus(window, cx));
             }))
     });
-    empty(IconName::SquareTerminal, "Start with an example", None)
+    let page = Empty::new()
+        .header(EmptyHeader::new().title(empty_title("Start with an example")))
         .content(
             EmptyContent::new()
                 .max_w(EXAMPLES_WIDTH)
                 .gap_1()
                 .children(buttons),
-        )
+        );
+    // The examples are higher than a small area for the results.
+    div()
+        .id("examples")
+        .size_full()
+        .overflow_y_scroll()
+        .child(v_flex().min_h_full().child(page))
         .into_any_element()
 }

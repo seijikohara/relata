@@ -1,8 +1,8 @@
 //! The layout of a tab with a table.
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window,
+    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         alert::AlertVariant,
@@ -24,24 +24,18 @@ use super::{Count, Reading, TableTab, View, edits};
 use crate::{
     actions::{
         DeleteRows, DuplicateRows, EditCell, Export, GoBack, InsertRow, ROWS_CONTEXT, RedoChange,
-        Refresh, ReviewChanges, SetNull, ToggleInspector, UndoChange, WINDOW_CONTEXT, dispatch,
+        Refresh, SetNull, ToggleInspector, UndoChange, WINDOW_CONTEXT, dispatch,
     },
     assets::IconName,
     format,
     settings::Settings,
-    theme::{BODY, TITLE, pending_color},
-    ui::{
-        elements::{alert, caption, empty, empty_rows, note, reading},
-        grid::tabular_figures,
-    },
+    theme::TITLE,
+    ui::elements::{alert, caption, changes_bar, empty, empty_rows, note, reading, status_bar},
 };
 
 const INSPECTOR_WIDTH: f32 = 300.;
 const INSPECTOR_WIDTHS: (f32, f32) = (220., 560.);
 const HEADER_HEIGHT: f32 = 44.;
-const FOOTER_HEIGHT: f32 = 28.;
-/// The height of the band with the changes.
-const CHANGES_HEIGHT: f32 = 44.;
 
 impl TableTab {
     /// Adds a condition for the rows.
@@ -240,55 +234,16 @@ impl TableTab {
     fn render_changes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let changes = self.pending()?;
         let table = changes.table().name.clone();
-        let color = pending_color(cx);
-        Some(
-            h_flex()
-                .id("pending-changes")
-                .flex_none()
-                .h(px(CHANGES_HEIGHT))
-                .gap_2()
-                .px_4()
-                .border_t_1()
-                .border_color(color.opacity(0.5))
-                .bg(color.opacity(0.13))
-                .text_size(BODY)
-                .child(div().flex_none().size_2().rounded_full().bg(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_medium()
-                        .child(edits::describe(&table, changes.summary())),
-                )
-                .child(
-                    Button::new("discard")
-                        .ghost()
-                        .small()
-                        .label("Discard")
-                        .tooltip("Discard the changes. ⌘Z returns them.")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.discard(&table, window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("review")
-                        .primary()
-                        .small()
-                        .label("Review…")
-                        .tooltip_with_action(
-                            "See the statements before they run",
-                            &ReviewChanges,
-                            Some(WINDOW_CONTEXT),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.review(window, cx))),
-                )
-                .into_any_element(),
-        )
+        let text = edits::describe(&table, changes.summary());
+        let discard = cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.discard(&table, window, cx);
+        });
+        let review = cx.listener(|this, _: &ClickEvent, window, cx| this.review(window, cx));
+        let hint = "See the statements before they run";
+        Some(changes_bar(text, hint, discard, review, cx))
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let shown = self.content.rows.len();
         let suffix = if self.content.next.is_some() {
             " shown, more below"
@@ -318,16 +273,7 @@ impl TableTab {
             )
             .into_any_element(),
         };
-        h_flex()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY)
-            .font_features(tabular_figures())
+        let state = h_flex()
             .child(caption(
                 format!("{}{suffix}", format::count(shown, "row")),
                 cx,
@@ -344,10 +290,9 @@ impl TableTab {
             })
             .when(matches!(self.reading, Reading::More(_)), |this| {
                 this.child(Spinner::new().xsmall())
-            })
-            .child(div().flex_1())
-            .child(caption(format::duration(self.content.elapsed), cx))
-            .into_any_element()
+            });
+        let time = caption(format::duration(self.content.elapsed), cx);
+        status_bar(state, h_flex().child(time)).into_any_element()
     }
 }
 

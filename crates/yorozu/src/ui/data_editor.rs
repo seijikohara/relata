@@ -15,7 +15,6 @@ use gpui_kit::{
         v_flex,
     },
     div,
-    prelude::FluentBuilder as _,
 };
 use yorozu_core::Data;
 
@@ -23,6 +22,7 @@ use crate::{
     actions::{AcceptCell, CancelCell, LINES_CONTEXT},
     assets::IconName,
     theme::CAPTION,
+    ui::elements::{NARROW_BAR_PADDING, command_bar},
 };
 
 /// The syntax of the values comes from JavaScript.
@@ -235,40 +235,40 @@ impl Render for DataEditor {
                 ),
             )
             .child(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .when(problem.is_none(), |this| this.child(div().flex_1()))
-                    .children(problem)
-                    .child(
-                        Button::new("cancel-value")
-                            .ghost()
-                            .small()
-                            .label("Cancel")
-                            .tooltip_with_action(
-                                "Close the editor without a change",
-                                &CancelCell,
-                                Some(LINES_CONTEXT),
-                            )
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DataEditorEvent::Cancel))),
-                    )
-                    .child(
-                        Button::new("accept-value")
-                            .primary()
-                            .small()
-                            .label("Done")
-                            .disabled(!is_ready)
-                            .tooltip_with_action(
-                                "Accept the value",
-                                &AcceptCell,
-                                Some(LINES_CONTEXT),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
-                    ),
+                command_bar(
+                    h_flex().children(problem),
+                    h_flex()
+                        .child(
+                            Button::new("cancel-value")
+                                .ghost()
+                                .small()
+                                .label("Cancel")
+                                .tooltip_with_action(
+                                    "Close the editor without a change",
+                                    &CancelCell,
+                                    Some(LINES_CONTEXT),
+                                )
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(DataEditorEvent::Cancel)),
+                                ),
+                        )
+                        .child(
+                            Button::new("accept-value")
+                                .primary()
+                                .small()
+                                .label("Done")
+                                .disabled(!is_ready)
+                                .tooltip_with_action(
+                                    "Accept the value",
+                                    &AcceptCell,
+                                    Some(LINES_CONTEXT),
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.accept(window, cx)),
+                                ),
+                        ),
+                )
+                .px(NARROW_BAR_PADDING),
             )
     }
 }

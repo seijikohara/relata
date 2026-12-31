@@ -19,14 +19,17 @@ use gpui_kit::{
 };
 use yorozu_core::{KeyItems, KeyKind};
 
-use super::{FOOTER_HEIGHT, HEADER_HEIGHT, TOOLBAR_HEIGHT};
+use super::{HEADER_HEIGHT, TOOLBAR_HEIGHT};
 use crate::{
     actions::{InsertRow, NewEditor, ROWS_CONTEXT, dispatch},
     assets::IconName,
     format,
-    theme::{BODY, TITLE, pending_color},
+    theme::{TITLE, pending_color},
     ui::{
-        elements::{banner, caption, empty, empty_rows, icon_button, quiet_icon, reading},
+        elements::{
+            announced, banner, caption, empty, empty_rows, icon_button, quiet_icon, reading,
+            status_bar,
+        },
         grid::tabular_figures,
         keys::{
             KeysTab, Reading,
@@ -395,7 +398,6 @@ impl KeysTab {
 
     /// Shows how much of the value the app read.
     fn render_value_footer(&self, open: &OpenKey, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let kind = self.open_kind();
         let is_running = open.reading.is_running();
         let read = match &open.items {
@@ -417,22 +419,9 @@ impl KeysTab {
             }
             .into()
         });
-        h_flex()
-            .id("value-footer")
-            .role(Role::Status)
-            .aria_label(summary.clone().unwrap_or_default())
-            .test_support()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_2()
-            .px_4()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY)
-            .font_features(tabular_figures())
-            .children(summary.map(|summary| caption(summary, cx).min_w_0().truncate()))
-            .child(div().flex_1())
+        let text = summary.clone().unwrap_or_default();
+        let summary = summary.map(|summary| caption(summary, cx).min_w_0().truncate());
+        let end = h_flex()
             .when(is_running, |this| {
                 this.child(Spinner::new().xsmall()).child(
                     Button::new("stop-value")
@@ -453,8 +442,9 @@ impl KeysTab {
                             this.read_more_elements(window, cx);
                         })),
                 )
-            })
-            .into_any_element()
+            });
+        let bar = status_bar(h_flex().children(summary), end);
+        announced("value-footer", text, bar).into_any_element()
     }
 }
 

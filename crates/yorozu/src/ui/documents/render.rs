@@ -1,8 +1,8 @@
 //! The layout of a tab with documents.
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -23,15 +23,14 @@ use super::{Count, DocumentsTab, Reading, View};
 use crate::{
     actions::{
         DeleteRows, DuplicateRows, EditCell, Export, InsertRow, ROWS_CONTEXT, RedoChange, Refresh,
-        ReviewChanges, SetNull, ToggleInspector, UndoChange, WINDOW_CONTEXT, dispatch,
+        SetNull, ToggleInspector, UndoChange, WINDOW_CONTEXT, dispatch,
     },
     assets::IconName,
     format,
     settings::Settings,
-    theme::{BODY, TITLE, pending_color},
-    ui::{
-        elements::{banner, caption, empty, empty_rows, note, reading, tag},
-        grid::tabular_figures,
+    theme::TITLE,
+    ui::elements::{
+        banner, caption, changes_bar, empty, empty_rows, note, reading, status_bar, tag,
     },
 };
 
@@ -39,9 +38,6 @@ use crate::{
 const PANEL_WIDTH: f32 = 340.;
 const PANEL_WIDTHS: (f32, f32) = (240., 640.);
 const HEADER_HEIGHT: f32 = 44.;
-const FOOTER_HEIGHT: f32 = 28.;
-/// The height of the band with the changes.
-const CHANGES_HEIGHT: f32 = 44.;
 
 impl DocumentsTab {
     /// Returns the number of documents that the sidebar shows.
@@ -294,55 +290,13 @@ impl DocumentsTab {
         if self.pending.is_empty() {
             return None;
         }
-        let color = pending_color(cx);
-        let description = SharedString::from(self.pending.describe(self.place.name()));
-        Some(
-            h_flex()
-                .id("pending-changes")
-                .role(Role::Status)
-                .aria_label(description.clone())
-                .test_support()
-                .flex_none()
-                .h(px(CHANGES_HEIGHT))
-                .gap_2()
-                .px_4()
-                .border_t_1()
-                .border_color(color.opacity(0.5))
-                .bg(color.opacity(0.13))
-                .text_size(BODY)
-                .child(div().flex_none().size_2().rounded_full().bg(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_medium()
-                        .child(description),
-                )
-                .child(
-                    Button::new("discard")
-                        .ghost()
-                        .small()
-                        .label("Discard")
-                        .tooltip("Discard the changes. ⌘Z returns them.")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.discard_pending(window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("review")
-                        .primary()
-                        .small()
-                        .label("Review…")
-                        .tooltip_with_action(
-                            "See the commands before they run",
-                            &ReviewChanges,
-                            Some(WINDOW_CONTEXT),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.review(window, cx))),
-                )
-                .into_any_element(),
-        )
+        let text = self.pending.describe(self.place.name());
+        let discard = cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.discard_pending(window, cx);
+        });
+        let review = cx.listener(|this, _: &ClickEvent, window, cx| this.review(window, cx));
+        let hint = "See the commands before they run";
+        Some(changes_bar(text, hint, discard, review, cx))
     }
 
     fn render_count(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -373,7 +327,6 @@ impl DocumentsTab {
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let shown = format::count(self.content.documents.len(), self.words.one);
         let has_next = self.content.next.is_some();
         // The table asks for the next page only once, and only below the last stored document.
@@ -381,16 +334,7 @@ impl DocumentsTab {
             && !self.is_reading()
             && (self.has_new_rows() || !matches!(self.reading, Reading::Done));
         let suffix = if has_next { " shown, more below" } else { "" };
-        h_flex()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY)
-            .font_features(tabular_figures())
+        let state = h_flex()
             .child(caption(format!("{shown}{suffix}"), cx))
             .when(has_next, |this| this.child(self.render_count(cx)))
             .when(needs_command, |this| {
@@ -401,8 +345,8 @@ impl DocumentsTab {
                         .label("Load more")
                         .on_click(cx.listener(|this, _, window, cx| this.load_more(window, cx))),
                 )
-            })
-            .child(div().flex_1())
+            });
+        let end = h_flex()
             .when(self.is_reading(), |this| {
                 this.child(Spinner::new().xsmall()).child(
                     Button::new("stop-reading")
@@ -412,8 +356,8 @@ impl DocumentsTab {
                         .on_click(cx.listener(|this, _, _, _| this.stop_reading())),
                 )
             })
-            .child(caption(format::duration(self.content.elapsed), cx))
-            .into_any_element()
+            .child(caption(format::duration(self.content.elapsed), cx));
+        status_bar(state, end).into_any_element()
     }
 
     /// Adds the commands for the selected documents to an element with the keyboard focus.

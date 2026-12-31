@@ -30,15 +30,11 @@ use crate::{
     format,
     model::State,
     settings::Settings,
-    theme::{BODY, connection_color, protected_color},
-    ui::{
-        elements::{banner, caption, empty, icon_button, reading, tag},
-        grid::tabular_figures,
-    },
+    theme::{connection_color, protected_color},
+    ui::elements::{banner, caption, empty, icon_button, reading, status_bar, tag},
 };
 
 const HEADER_HEIGHT: f32 = 44.;
-const FOOTER_HEIGHT: f32 = 28.;
 const EDITOR_HEIGHT: f32 = 300.;
 const EDITOR_HEIGHTS: (f32, f32) = (96., 2_000.);
 
@@ -386,23 +382,13 @@ impl SqlTab {
     }
 
     fn render_footer(&self, index: usize, answer: &Answer, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let suffix = if answer.rest.is_some() {
             " shown, more below"
         } else {
             ""
         };
         let limit = format::digits(Settings::get(cx).result_limit());
-        h_flex()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY)
-            .font_features(tabular_figures())
+        let state = h_flex()
             .child(caption(
                 format!("{}{suffix}", format::count(answer.count, "row")),
                 cx,
@@ -426,17 +412,17 @@ impl SqlTab {
                 answer
                     .problem
                     .clone()
-                    .map(|problem| caption(problem, cx).truncate().text_color(theme.red)),
-            )
-            .child(div().flex_1())
+                    .map(|problem| caption(problem, cx).truncate().text_color(cx.theme().red)),
+            );
+        let end = h_flex()
             .child(caption(format::duration(answer.elapsed), cx))
             .child(
                 icon_button("export-result", IconName::Download, "Export the result…")
                     .xsmall()
                     .tooltip_with_action("Export the result…", &Export, Some(WINDOW_CONTEXT))
                     .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
-            )
-            .into_any_element()
+            );
+        status_bar(state, end).into_any_element()
     }
 }
 

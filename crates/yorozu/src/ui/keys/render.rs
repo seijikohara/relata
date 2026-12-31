@@ -3,8 +3,8 @@
 mod value;
 
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -30,15 +30,15 @@ use super::{
 };
 use crate::{
     actions::{
-        DeleteRows, EditCell, Export, InsertRow, ROWS_CONTEXT, RedoChange, Refresh, ReviewChanges,
-        UndoChange, WINDOW_CONTEXT, dispatch,
+        DeleteRows, EditCell, Export, InsertRow, ROWS_CONTEXT, RedoChange, Refresh, UndoChange,
+        WINDOW_CONTEXT, dispatch,
     },
     assets::IconName,
     format,
-    theme::{BODY, pending_color},
-    ui::{
-        elements::{banner, caption, empty, icon_button, quiet_icon, reading},
-        grid::tabular_figures,
+    theme::BODY,
+    ui::elements::{
+        NARROW_BAR_PADDING, announced, banner, caption, changes_bar, command_bar, empty,
+        icon_button, quiet_icon, reading, status_bar,
     },
 };
 
@@ -46,9 +46,6 @@ const LIST_WIDTH: f32 = 420.;
 const LIST_WIDTHS: (f32, f32) = (300., 720.);
 const HEADER_HEIGHT: f32 = 44.;
 const TOOLBAR_HEIGHT: f32 = 36.;
-const FOOTER_HEIGHT: f32 = 28.;
-/// The height of the band with the changes.
-const CHANGES_HEIGHT: f32 = 44.;
 /// The types for the condition. An unknown type has no command for the condition.
 const KINDS: [KeyKind; 7] = KeyKind::CREATABLE;
 
@@ -247,7 +244,6 @@ impl KeysTab {
     }
 
     fn render_list_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let selected = self.selection.len();
         let is_running = self.scan.reading.is_running();
         let summary = SharedString::from(if selected > 1 {
@@ -256,21 +252,8 @@ impl KeysTab {
         } else {
             self.scan.summary(self.total(cx))
         });
-        h_flex()
-            .id("keys-footer")
-            .role(Role::Status)
-            .aria_label(summary.clone())
-            .test_support()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_2()
-            .px_3()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .font_features(tabular_figures())
-            .child(caption(summary, cx).min_w_0().truncate())
-            .child(div().flex_1())
+        let state = h_flex().child(caption(summary.clone(), cx).min_w_0().truncate());
+        let end = h_flex()
             .when(is_running, |this| {
                 this.child(Spinner::new().xsmall()).child(
                     Button::new("stop-keys")
@@ -291,8 +274,9 @@ impl KeysTab {
                             this.read_more_keys(window, cx);
                         })),
                 )
-            })
-            .into_any_element()
+            });
+        let bar = status_bar(state, end).px(NARROW_BAR_PADDING);
+        announced("keys-footer", summary, bar).into_any_element()
     }
 }
 
@@ -302,55 +286,13 @@ impl KeysTab {
         if self.pending.is_empty() {
             return None;
         }
-        let color = pending_color(cx);
-        let changes = SharedString::from(self.describe_changes());
-        Some(
-            h_flex()
-                .id("pending-changes")
-                .role(Role::Status)
-                .aria_label(changes.clone())
-                .test_support()
-                .flex_none()
-                .h(px(CHANGES_HEIGHT))
-                .gap_2()
-                .px_4()
-                .border_t_1()
-                .border_color(color.opacity(0.5))
-                .bg(color.opacity(0.13))
-                .text_size(BODY)
-                .child(div().flex_none().size_2().rounded_full().bg(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_medium()
-                        .child(changes),
-                )
-                .child(
-                    Button::new("discard")
-                        .ghost()
-                        .small()
-                        .label("Discard")
-                        .tooltip("Discard the changes. ⌘Z returns them.")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.discard_pending(window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("review")
-                        .primary()
-                        .small()
-                        .label("Review…")
-                        .tooltip_with_action(
-                            "See the commands before they run",
-                            &ReviewChanges,
-                            Some(WINDOW_CONTEXT),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.review(window, cx))),
-                )
-                .into_any_element(),
-        )
+        let text = self.describe_changes();
+        let discard = cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.discard_pending(window, cx);
+        });
+        let review = cx.listener(|this, _: &ClickEvent, window, cx| this.review(window, cx));
+        let hint = "See the commands before they run";
+        Some(changes_bar(text, hint, discard, review, cx))
     }
 
     /// Shows how many keys the file has.
@@ -368,30 +310,18 @@ impl KeysTab {
             text.push_str(" The file does not contain the changes that you did not apply.");
         }
         let text = SharedString::from(text);
-        Some(
-            h_flex()
-                .id("exporting")
-                .role(Role::Status)
-                .aria_label(text.clone())
-                .test_support()
-                .flex_none()
-                .h(px(CHANGES_HEIGHT))
-                .gap_2()
-                .px_4()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .text_size(BODY)
-                .child(Spinner::new().small())
-                .child(div().flex_1().min_w_0().truncate().child(text))
-                .child(
-                    Button::new("stop-export")
-                        .outline()
-                        .small()
-                        .label("Stop")
-                        .on_click(cx.listener(|this, _, _, _| this.stop_export())),
-                )
-                .into_any_element(),
-        )
+        let state = h_flex()
+            .text_size(BODY)
+            .text_color(cx.theme().foreground)
+            .child(Spinner::new().small())
+            .child(div().min_w_0().truncate().child(text.clone()));
+        let stop = Button::new("stop-export")
+            .outline()
+            .small()
+            .label("Stop")
+            .on_click(cx.listener(|this, _, _, _| this.stop_export()));
+        let bar = command_bar(state, h_flex().child(stop));
+        Some(announced("exporting", text, bar).into_any_element())
     }
 }
 

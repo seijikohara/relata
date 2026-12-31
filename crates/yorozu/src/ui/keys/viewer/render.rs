@@ -24,7 +24,7 @@ use crate::{
     assets::IconName,
     theme::{BODY, CAPTION},
     ui::{
-        elements::{alert, caption, copy, icon_button},
+        elements::{NARROW_BAR_PADDING, alert, caption, command_bar, copy, icon_button},
         keys::{bytes, hex, size},
     },
 };
@@ -171,38 +171,37 @@ impl Viewer {
                 ),
             )
             .child(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(hint.flex_1().min_w_0())
-                    .child(
-                        Button::new("cancel-text")
-                            .ghost()
-                            .small()
-                            .label("Cancel")
-                            .tooltip_with_action(
-                                "Close the editor without a change",
-                                &CancelCell,
-                                Some(LINES_CONTEXT),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
-                    )
-                    .child(
-                        Button::new("accept-text")
-                            .primary()
-                            .small()
-                            .label("Done")
-                            .tooltip_with_action(
-                                "Accept the value",
-                                &AcceptCell,
-                                Some(LINES_CONTEXT),
-                            )
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Accept))),
-                    ),
+                command_bar(
+                    h_flex().child(hint.min_w_0()),
+                    h_flex()
+                        .child(
+                            Button::new("cancel-text")
+                                .ghost()
+                                .small()
+                                .label("Cancel")
+                                .tooltip_with_action(
+                                    "Close the editor without a change",
+                                    &CancelCell,
+                                    Some(LINES_CONTEXT),
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+                                ),
+                        )
+                        .child(
+                            Button::new("accept-text")
+                                .primary()
+                                .small()
+                                .label("Done")
+                                .tooltip_with_action(
+                                    "Accept the value",
+                                    &AcceptCell,
+                                    Some(LINES_CONTEXT),
+                                )
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Accept))),
+                        ),
+                )
+                .px(NARROW_BAR_PADDING),
             )
             .into_any_element()
     }
