@@ -359,3 +359,307 @@ fn the_selection_stays_at_its_element(cx: &mut TestAppContext) {
     desk.press("cmd-backspace");
     assert_eq!(desk.pending(), [""; 0]);
 }
+
+/// The positions of the commands in the menu of an element. The commands that are not available
+/// do not count.
+const EDIT: usize = 1;
+const COPY: usize = 2;
+const DELETE: usize = 3;
+
+impl Browser<'_> {
+    /// Shows three fields, and limits them with a filter. A field that gets the value "kiwi"
+    /// disappears.
+    fn open_apples(&mut self, server: &KeyServer) {
+        server.put(
+            "h",
+            pairs(&[("a", "apple1"), ("b", "apple2"), ("c", "apple3")]),
+        );
+        self.open_key("h");
+        self.click("filter-elements");
+        self.write("apple");
+        assert_eq!(self.elements().len(), 3);
+    }
+
+    /// Presses and releases a button of the mouse over a cell.
+    fn press_cell(&mut self, (row, column): (usize, usize), click_count: usize) {
+        // The table writes both positions into one number.
+        let cell = ("table-cell", ((row as u64) << 32) | column as u64);
+        self.act(|window, cx| {
+            let position = window.find(cell).bounds().center();
+            let down = gpui_kit::MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            };
+            window.dispatch_event(gpui_kit::PlatformInput::MouseDown(down), cx);
+            let up = gpui_kit::MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            };
+            window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
+        });
+    }
+
+    /// Selects a command in the menu of a cell.
+    fn choose(&mut self, (row, column): (usize, usize), command: usize) {
+        let cell = ("table-cell", ((row as u64) << 32) | column as u64);
+        self.act(|window, cx| window.right_click(cell, cx));
+        assert!(self.has("popup-menu"));
+        for _ in 0..command {
+            self.press("down");
+        }
+        self.press("enter");
+    }
+
+    fn discard(&mut self) {
+        if self.has("pending-changes") {
+            self.click("discard");
+        }
+        assert_eq!(self.pending(), [""; 0]);
+    }
+
+    fn add_field(&mut self, name: &str, value: &str) {
+        self.click("add-element");
+        self.write(name);
+        self.press("tab");
+        self.write(value);
+        self.click("perform");
+    }
+
+    /// Returns the text of the first cell in the selected row.
+    fn selected_element(&mut self) -> Option<String> {
+        let tab = self.keys();
+        self.cx.update(|cx| {
+            let grid = tab.read(cx).grid().read(cx);
+            let (row, _) = grid.selected_cell(cx)?;
+            Some(grid.rows(cx)[row].values[0].to_string())
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn a_command_does_not_concern_the_neighbor_of_a_hidden_element(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_apples(&server);
+    for command in [EDIT, DELETE] {
+        // The command takes the text of the editor, and the filter then hides the element.
+        desk.start_editor(0, 1, "kiwi");
+        desk.choose((0, 1), command);
+        assert_eq!(desk.elements(), ["None b|apple2", "None c|apple3"]);
+        assert_eq!(desk.selected_element(), None);
+        assert!(!desk.keys_have_field());
+        // The next keys concern no element either.
+        desk.press("cmd-backspace");
+        desk.press("enter");
+        assert!(!desk.keys_have_field());
+        assert_eq!(desk.pending(), ["HSET h a kiwi"]);
+        desk.press("cmd-z");
+        assert_eq!(desk.pending(), [""; 0]);
+    }
+    // The right click takes the text of the field.
+    desk.start_field(0, 1, "kiwi");
+    desk.choose((0, 0), DELETE);
+    assert_eq!(desk.pending(), ["HSET h a kiwi"]);
+    desk.press("cmd-z");
+    // The key "Return" takes it too.
+    desk.edit_element(0, 1, "kiwi");
+    desk.press("cmd-backspace");
+    assert_eq!(desk.pending(), ["HSET h a kiwi"]);
+}
+
+#[gpui_kit::test]
+fn a_click_that_ends_an_edit_selects_the_element_at_the_pointer(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_apples(&server);
+    let deleted = ["HSET h a kiwi", "HDEL h b"];
+    let edited = ["HSET h a kiwi", "HSET h b apple9"];
+    for is_field in [true, false] {
+        let start = |desk: &mut Browser<'_>| {
+            desk.discard();
+            if is_field {
+                desk.start_field(0, 1, "kiwi");
+            } else {
+                desk.start_editor(0, 1, "kiwi");
+            }
+        };
+        start(&mut desk);
+        desk.press_cell((1, 1), 1);
+        assert_eq!(desk.selected_element().as_deref(), Some("b"));
+        desk.select_element(0, 1);
+        desk.press("cmd-backspace");
+        assert_eq!(desk.pending(), deleted);
+
+        start(&mut desk);
+        desk.press_cell((1, 1), 1);
+        desk.press("enter");
+        desk.press("cmd-a");
+        desk.write("apple9");
+        desk.press("enter");
+        assert_eq!(desk.pending(), edited);
+
+        start(&mut desk);
+        desk.choose((1, 1), DELETE);
+        assert_eq!(desk.pending(), deleted);
+
+        start(&mut desk);
+        desk.choose((1, 1), EDIT);
+        desk.press("cmd-a");
+        desk.write("apple9");
+        desk.press("enter");
+        assert_eq!(desk.pending(), edited);
+
+        start(&mut desk);
+        desk.choose((1, 1), COPY);
+        let copied = desk.cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("apple2"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_double_click_edits_the_element_of_its_first_click(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_apples(&server);
+    desk.start_field(0, 1, "kiwi");
+    // The first click moves the rows, so another element is at the pointer.
+    desk.press_cell((1, 1), 1);
+    desk.press_cell((1, 1), 2);
+    desk.press("cmd-a");
+    desk.write("apple9");
+    desk.press("enter");
+    assert_eq!(desk.pending(), ["HSET h a kiwi", "HSET h b apple9"]);
+    // A later double click concerns the element that the user sees.
+    desk.press_cell((1, 1), 1);
+    desk.press_cell((1, 1), 2);
+    desk.press("cmd-a");
+    desk.write("apple8");
+    desk.press("enter");
+    assert_eq!(desk.pending()[2], "HSET h c apple8");
+}
+
+#[gpui_kit::test]
+fn a_new_name_moves_no_command_to_another_element(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    server.put("h", pairs(&[("a", "1")]));
+    desk.open_key("h");
+    desk.add_field("x", "X");
+    desk.add_field("y", "Y");
+    // The renamed element moves to the end.
+    desk.start_field(1, 0, "z");
+    desk.press_cell((2, 1), 1);
+    assert_eq!(desk.selected_element().as_deref(), Some("y"));
+    desk.press("cmd-backspace");
+    assert_eq!(desk.elements(), ["None a|1", "Added z|X"]);
+    // The selection does not move to a neighbor of the removed element.
+    desk.press("cmd-backspace");
+    assert_eq!(desk.pending(), ["HSET h z X"]);
+}
+
+#[gpui_kit::test]
+fn a_command_concerns_the_element_with_its_new_name(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    server.put("h", pairs(&[("a", "1"), ("b", "2")]));
+    desk.open_key("h");
+    for is_menu in [true, false] {
+        if is_menu {
+            desk.start_editor(0, 0, "z");
+            desk.choose((0, 0), DELETE);
+        } else {
+            desk.edit_element(0, 0, "z");
+            assert_eq!(desk.selected_element().as_deref(), Some("z"));
+            desk.press("cmd-backspace");
+        }
+        assert_eq!(desk.elements(), ["Deleted a|1", "None b|2"]);
+        assert_eq!(desk.pending(), ["HDEL h a"]);
+        desk.press("cmd-z");
+        desk.press("cmd-z");
+        assert_eq!(desk.pending(), [""; 0]);
+    }
+    desk.start_editor(0, 0, "z");
+    desk.choose((0, 0), EDIT);
+    desk.press("cmd-a");
+    desk.write("y");
+    desk.press("enter");
+    assert_eq!(desk.elements(), ["Deleted a|1", "None b|2", "Added y|1"]);
+}
+
+#[gpui_kit::test]
+fn a_command_for_several_elements_keeps_its_direction(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_apples(&server);
+    desk.select_element(1, 1);
+    desk.press("cmd-backspace");
+    desk.press("shift-up");
+    desk.click("edit-value");
+    desk.press("cmd-a");
+    desk.write("kiwi");
+    // The first element disappears, and the command does not keep the other one. The menu of a
+    // removed element has no command for its value.
+    desk.choose((1, 1), DELETE - EDIT);
+    assert_eq!(desk.elements(), ["Deleted b|apple2", "None c|apple3"]);
+    assert_eq!(desk.pending(), ["HSET h a kiwi", "HDEL h b"]);
+}
+
+#[gpui_kit::test]
+fn a_new_value_in_a_list_keeps_the_selection(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    server.put("q", list(&["job1", "job2"]));
+    desk.open_key("q");
+    for text in ["mine", "mine"] {
+        desk.click("add-element");
+        desk.write(text);
+        desk.click("perform");
+    }
+    desk.edit_element(1, 1, "job2-edited");
+    desk.press("cmd-backspace");
+    assert_eq!(desk.elements()[1], "Deleted 1|job2");
+    desk.press("cmd-z");
+    assert_eq!(desk.selected_element().as_deref(), Some("1"));
+    // An equal element is not the removed one.
+    desk.edit_element(2, 1, "first");
+    desk.edit_element(2, 1, "mine");
+    desk.press("cmd-backspace");
+    desk.press("cmd-backspace");
+    assert_eq!(desk.elements().len(), 3);
+    assert_eq!(desk.elements()[2], "Added Last|mine");
+}
+
+#[gpui_kit::test]
+fn the_end_of_the_last_element_ends_the_selection(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    server.put("h", pairs(&[("a", "1"), ("b", "2")]));
+    desk.open_key("h");
+    desk.select_element(1, 1);
+    server.put("h", pairs(&[("a", "1")]));
+    desk.press("cmd-r");
+    desk.press("cmd-backspace");
+    assert_eq!(desk.pending(), [""; 0]);
+    // A new element keeps the selection when the server gets it.
+    desk.add_field("z", "Z");
+    desk.apply();
+    assert_eq!(desk.elements(), ["None a|1", "None z|Z"]);
+    assert_eq!(desk.selected_element().as_deref(), Some("z"));
+}
+
+#[gpui_kit::test]
+fn the_selection_moves_to_the_added_element(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    server.put("h", pairs(&[("a", "1"), ("b", "2")]));
+    desk.open_key("h");
+    desk.add_field("z", "Z");
+    desk.select_element(0, 1);
+    desk.press("cmd-backspace");
+    // The name of the removed element is free.
+    desk.add_field("a", "3");
+    assert_eq!(desk.elements(), ["Updated a|3", "None b|2", "Added z|Z"]);
+    assert_eq!(desk.selected_element().as_deref(), Some("a"));
+}

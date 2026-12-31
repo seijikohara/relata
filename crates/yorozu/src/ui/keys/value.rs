@@ -13,7 +13,7 @@ use super::{
     elements::{Cell, Element, Known, changed, columns, created, document, main_column},
     failure,
     scan::{Key, keys, now},
-    target::Target,
+    target::{Origin, Target, Tracking},
     viewer::{Content, Shown},
 };
 use crate::ui::{
@@ -87,7 +87,7 @@ impl KeysTab {
         });
         self.viewed = None;
         self.field = None;
-        self.applied = None;
+        self.tracking = Tracking::default();
         self.elements = Vec::new();
         // The next key has no selected cell.
         self.grid.update(cx, |grid, cx| {
@@ -213,9 +213,7 @@ impl KeysTab {
             Err(error) => open.reading = failure(&error),
         }
         cx.notify();
-        let earlier = self.update_elements(cx);
-        self.fill_grid(cx);
-        self.follow_selection(earlier, cx);
+        self.update_grid(Origin::Server, cx);
         self.show_elements(window, cx);
     }
 
@@ -238,7 +236,7 @@ impl KeysTab {
         if self.open.is_none() {
             return;
         }
-        self.update_elements(cx);
+        self.update_grid(Origin::User, cx);
         self.show_elements(window, cx);
     }
 
@@ -255,14 +253,13 @@ impl KeysTab {
     }
 
     fn show_elements(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.fill_grid(cx);
         self.follow_editors(window, cx);
         if !self.viewer.read(cx).is_editing() {
             self.show_selected(window, cx);
         }
     }
 
-    fn fill_grid(&self, cx: &mut Context<Self>) {
+    pub(super) fn fill_grid(&self, cx: &mut Context<Self>) {
         let columns = columns(self.open_kind()).iter().map(|column| GridColumn {
             name: column.name.into(),
             type_name: SharedString::default(),

@@ -36,7 +36,7 @@ use self::{
     pending::Pending,
     scan::Scan,
     select::Selection,
-    target::{Field, Target},
+    target::{Field, Target, Tracking},
     value::OpenKey,
     viewer::Viewer,
 };
@@ -87,8 +87,7 @@ pub struct KeysTab {
     field: Option<Field>,
     /// The cell that the viewer shows. A text and a document have no cell.
     viewed: Option<Target>,
-    /// The selected row and its element at the time when the server received the changes.
-    applied: Option<(usize, Element)>,
+    tracking: Tracking,
     viewer: Entity<Viewer>,
     /// Whether the viewer had an editor at the last look.
     is_viewer_editing: bool,
@@ -218,7 +217,7 @@ impl KeysTab {
             grid,
             field: None,
             viewed: None,
-            applied: None,
+            tracking: Tracking::default(),
             viewer,
             is_viewer_editing: false,
             has_new_text: false,

@@ -195,3 +195,42 @@ fn a_list_can_get_other_elements(cx: &mut TestAppContext) {
     assert_eq!(server.items("q"), Some(list(&["y", "x"])));
     assert_eq!(desk.unfinished_keys(), None);
 }
+
+#[gpui_kit::test]
+fn an_unclear_end_changes_the_explanation(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    let absent = "1 change in database 0. The database does not have them yet.";
+    let unclear = "1 change in database 0. The database possibly has them already.";
+    let fail = || {
+        let lost = Error::ConnectionLost("The server closed the connection.".to_owned());
+        server.fail_next(Request::Apply, lost);
+    };
+    desk.open_key("page:home");
+    desk.edit_text("first");
+    assert_eq!(desk.unfinished_keys().as_deref(), Some(absent));
+    fail();
+    desk.apply();
+    desk.click("close-changes");
+    assert_eq!(desk.unfinished_keys().as_deref(), Some(unclear));
+    // The user can still withdraw the change.
+    desk.press("cmd-z");
+    assert_eq!(desk.unfinished_keys(), None);
+    desk.press("shift-cmd-z");
+    assert_eq!(desk.unfinished_keys().as_deref(), Some(unclear));
+
+    // A complete answer ends the doubt.
+    desk.apply();
+    assert_eq!(text(&server, "page:home"), "first");
+    desk.edit_text("second");
+    assert_eq!(desk.unfinished_keys().as_deref(), Some(absent));
+
+    // The next changes are new after the user discards all.
+    fail();
+    desk.apply();
+    desk.click("close-changes");
+    assert_eq!(desk.unfinished_keys().as_deref(), Some(unclear));
+    desk.click("discard");
+    desk.edit_text("third");
+    assert_eq!(desk.unfinished_keys().as_deref(), Some(absent));
+}

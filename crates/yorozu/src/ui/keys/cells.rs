@@ -11,7 +11,7 @@ use yorozu_core::{KeyChange, KeyKind};
 use super::{
     KeysTab, bytes,
     edits::{self, Edit},
-    elements::{Cell, columns, main_column},
+    elements::{Cell, Element, Source, columns, main_column},
     target::{Field, Target, changed_reason},
     viewer::{Content, NewValue, ViewerEvent},
 };
@@ -73,13 +73,19 @@ impl KeysTab {
     ) {
         match event {
             GridEvent::Select => self.follow_cell(window, cx),
-            GridEvent::Edit(row, column) => self.edit_cell(*row, *column, window, cx),
+            GridEvent::Edit(row, column) => {
+                if let Some(row) = self.double_clicked_row((*row, *column)) {
+                    self.edit_cell(row, *column, window, cx);
+                }
+            }
             GridEvent::Accept(step) => {
-                let next = self.next_cell(cx);
-                if self.accept_field(window, cx)
-                    && let (Some((name, column)), Some(step)) = (next, step)
-                {
-                    self.edit_next(&name, column, *step, window, cx);
+                let target = self.field.as_ref().map(|field| &field.target);
+                let cell = target.and_then(|target| Some((self.row_of(target)?, target.column)));
+                let rows: Vec<usize> = cell.iter().map(|(row, _)| *row).collect();
+                let rows = self.follow_rows(&rows, Self::accept_field, window, cx);
+                let row = rows.and_then(|rows| rows.first().copied());
+                if let (Some(row), Some((_, column)), Some(step)) = (row, cell, step) {
+                    self.edit_next(row, column, *step, window, cx);
                 }
             }
             GridEvent::Cancel => {
@@ -91,32 +97,51 @@ impl KeysTab {
         }
     }
 
-    /// Shows the content of the selected cell below the grid.
+    /// Shows the content of the selected cell below the grid. The selection can end the edit of
+    /// another cell, and the rows can then move.
     fn follow_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.grid.read(cx).selected_cell(cx);
+        self.follow_click(selected);
+        let rows: Vec<usize> = selected.iter().map(|(row, _)| *row).collect();
+        let Some(rows) = self.follow_rows(&rows, Self::leave_cell, window, cx) else {
+            return;
+        };
+        if let Some(cell) = selected.filter(|(row, _)| rows.first() != Some(row)) {
+            self.remember_click(cell, rows.first().copied());
+        }
+        if !self.viewer.read(cx).is_editing() {
+            self.show_selected(window, cx);
+        }
+    }
+
+    /// Takes the texts of the editors that do not belong to the selected cell. Returns `false`
+    /// if a text is not a value.
+    fn leave_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let selected = self.grid.read(cx).selected_cell(cx);
         let field = self.field.as_ref().map(|field| {
             let row = self.row_of(&field.target);
             row.map(|row| (row, field.target.column))
         });
         if field.is_some_and(|field| field != selected) && !self.accept_field(window, cx) {
-            return;
+            return false;
         }
         if self.viewer.read(cx).is_editing() {
+            let selected = self.grid.read(cx).selected_cell(cx);
             // The editor belongs to the earlier cell.
             let viewed = self.viewed.as_ref();
             let viewed = viewed.and_then(|target| Some((self.row_of(target)?, target.column)));
             if viewed.is_some() && viewed.map(|(row, _)| row) == selected.map(|(row, _)| row) {
-                return;
+                return true;
             }
             if !self.accept_viewer(window, cx) {
                 if let Some((row, column)) = viewed {
                     self.grid
                         .update(cx, |grid, cx| grid.select(row, column, cx));
                 }
-                return;
+                return false;
             }
         }
-        self.show_selected(window, cx);
+        true
     }
 
     /// Shows a field for a cell. A long value has its editor below the grid.
@@ -127,9 +152,13 @@ impl KeysTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_edit() || !self.settle(window, cx) {
+        if !self.can_edit() {
             return;
         }
+        let rows = self.follow_rows(&[row], Self::settle, window, cx);
+        let Some(row) = rows.and_then(|rows| rows.first().copied()) else {
+            return;
+        };
         let kind = self.open_kind();
         let is_editable = |column: usize| {
             let column = columns(kind).get(column);
@@ -174,41 +203,19 @@ impl KeysTab {
         }
     }
 
-    /// Returns the name that the element of the field gets, and the column of the field.
-    fn next_cell(&self, cx: &App) -> Option<(Cell, usize)> {
-        let target = &self.field.as_ref()?.target;
-        let name = target.element.cells.first()?.clone();
-        let text = self.grid.read(cx).field_text(cx)?;
-        let name = match name {
-            Cell::Bytes(_) if target.column == 0 && self.field_is_changed(cx) => {
-                Cell::Bytes(bytes::read(&text).ok()?)
-            }
-            name => name,
-        };
-        Some((name, target.column))
-    }
-
-    /// Shows a field in the next cell of the element with the name. A new name can move the
-    /// element to another row.
+    /// Shows a field in the next cell of an element.
     fn edit_next(
         &mut self,
-        name: &Cell,
+        row: usize,
         column: usize,
         step: isize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let kind = self.open_kind();
+        let columns = columns(self.open_kind());
         let next = column.checked_add_signed(step);
-        let next = next.filter(|next| {
-            columns(kind)
-                .get(*next)
-                .is_some_and(|next| next.is_editable)
-        });
-        let row = self.elements.iter().position(|element| {
-            element.mark != RowMark::Deleted && element.cells.first() == Some(name)
-        });
-        if let (Some(row), Some(next)) = (row, next) {
+        let is_editable = |next: &usize| columns.get(*next).is_some_and(|next| next.is_editable);
+        if let Some(next) = next.filter(is_editable) {
             self.edit_cell(row, next, window, cx);
         }
     }
@@ -250,8 +257,9 @@ impl KeysTab {
         let elements = self.all_elements();
         let row = target.find(kind, &elements);
         let row = row.ok_or_else(|| changed_reason("element"))?;
-        let edit = edits::edit(&name, kind, &elements, row, target.column, value)?;
+        let edit = edits::edit(&name, kind, &elements, row, target.column, value.clone())?;
         edits::perform(vec![edit], &name, &mut self.pending);
+        self.remember_edit(elements[row].clone(), target.column, value);
         Ok(())
     }
 
@@ -355,24 +363,35 @@ impl KeysTab {
 
     /// Removes the selected elements, or keeps them if all of them have the mark.
     pub(super) fn delete_elements(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_edit() || !self.settle(window, cx) {
+        if !self.can_edit() {
             return;
         }
+        let rows = self.grid.read(cx).selection(cx).map(|(rows, _)| rows);
+        let rows = rows.unwrap_or_default();
+        let is_marked = |element: &Element| element.mark == RowMark::Deleted;
+        // The end of an edit can hide an element, and must not reverse the command.
+        let mut elements = rows.iter().filter_map(|row| self.elements.get(*row));
+        let is_deleted = elements.all(is_marked);
+        let Some(rows) = self.follow_rows(&rows, Self::settle, window, cx) else {
+            return;
+        };
         let Some(name) = self.open.as_ref().map(|open| open.name.clone()) else {
             return;
         };
-        let Some((rows, _)) = self.grid.read(cx).selection(cx) else {
-            return;
-        };
         let elements = rows.iter().filter_map(|row| self.elements.get(*row));
-        let elements: Vec<_> = elements.collect();
-        let is_deleted = elements
-            .iter()
-            .all(|element| element.mark == RowMark::Deleted);
+        let elements: Vec<_> = elements
+            .filter(|element| is_marked(element) == is_deleted)
+            .collect();
+        if elements.is_empty() {
+            return;
+        }
         let kind = self.open_kind();
+        // The elements that the server does not have disappear.
+        let has_added = elements
+            .iter()
+            .any(|element| element.source != Source::Read);
         let edits: Vec<Edit> = elements
             .into_iter()
-            .filter(|element| is_deleted || element.mark != RowMark::Deleted)
             .map(|element| edits::remove(&name, kind, element))
             .collect();
         let created = self.pending.created(&name).map(|(items, _)| items.len());
@@ -383,5 +402,9 @@ impl KeysTab {
         }
         edits::perform(edits, &name, &mut self.pending);
         self.show_changes(window, cx);
+        if has_added {
+            // An equal element of a list can get the place of a removed one.
+            self.grid.update(cx, |grid, cx| grid.clear_selection(cx));
+        }
     }
 }
