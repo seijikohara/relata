@@ -13,6 +13,24 @@ fn a_dangerous_statement_waits_for_the_user(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_mistake_does_not_show_a_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let sql = desk.open_sql("staging", "UPDATE customers SET pasword 'hunter2'");
+    desk.press("cmd-enter");
+    desk.click("run-anyway");
+    let masked = "UPDATE customers SET pasword <hidden>";
+    let messages = desk.answers(&sql).0;
+    assert_eq!(messages, ["near \"<hidden>\": syntax error (1)"]);
+    let excerpts = desk.cx.update(|cx| sql.read(cx).excerpts());
+    assert_eq!(excerpts, [masked]);
+    let settings = Store::in_folder(&desk.folder.path().join("settings"));
+    let (history, _) = yorozu::model::History::load(settings);
+    let run = &history.runs()[0];
+    assert_eq!(run.sql, masked);
+    assert!(run.has_failed);
+}
+
+#[gpui_kit::test]
 fn a_protected_connection_refuses_a_change(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let sql = desk.open_sql("production", "SELECT 1; DELETE FROM orders WHERE id = 1");
