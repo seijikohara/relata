@@ -41,15 +41,50 @@ jobs:
           mkdir -p "$servers/mysql/bin" "$servers/mysql/share"
           cp /usr/sbin/mysqld "$servers/mysql/bin/"
           cp -R /usr/share/mysql/. "$servers/mysql/share/"
-          postgres=$(ls -d /usr/lib/postgresql/*/bin/postgres | tail -n 1)
           "$servers/mysql/bin/mysqld" --version
-          "$postgres" --version
+          postgres=(/usr/lib/postgresql/*/bin/postgres)
+          "${postgres[-1]}" --version
           {
             echo "YOROZU_TEST_MYSQLD=$servers/mysql/bin/mysqld"
-            echo "YOROZU_TEST_POSTGRES=$postgres"
+            echo "YOROZU_TEST_POSTGRES=${postgres[-1]}"
           } >> "$GITHUB_ENV"
+      - name: Get the databases without SQL
+        # The tests start the programs themselves, so they can choose the settings. The
+        # images supply only the files.
+        run: |
+          servers="$RUNNER_TEMP/servers"
+          mkdir -p "$servers"
+          copy() {
+            container=$(docker create "$1")
+            docker cp --follow-link "$container:$2" "$servers/$3"
+            docker rm "$container" > /dev/null
+          }
+          copy "mongo:$MONGODB" /usr/bin/mongod mongod
+          copy "redis:$REDIS" /usr/local/bin/redis-server redis-server
+          copy "redis:$REDIS" /usr/local/lib/redis/modules redis-modules
+          copy "valkey/valkey:$VALKEY" /usr/local/bin/valkey-server valkey-server
+          copy "neo4j:$NEO4J" /var/lib/neo4j neo4j
+          "$servers/mongod" --version
+          "$servers/redis-server" --version
+          "$servers/valkey-server" --version
+          ls -l "$servers/redis-modules" "$servers/neo4j"
+          JAVA_HOME="$JAVA_HOME_25_X64" "$servers/neo4j/bin/neo4j" --version
+          {
+            echo "YOROZU_TEST_MONGOD=$servers/mongod"
+            echo "YOROZU_TEST_REDIS=$servers/redis-server"
+            echo "YOROZU_TEST_REDIS_MODULES=$servers/redis-modules"
+            echo "YOROZU_TEST_VALKEY=$servers/valkey-server"
+            echo "YOROZU_TEST_NEO4J=$servers/neo4j"
+          } >> "$GITHUB_ENV"
+        env:
+          MONGODB: 8.3-noble
+          REDIS: 8.12.2
+          VALKEY: 9.2.2
+          NEO4J: 2026.11.0-community
       - name: Test
         # SQL Server has license terms that a person has to accept.
         run: >-
           cargo test -p yorozu_core --locked --test integration --
           --ignored --skip speed:: --skip sql_server::
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_25_X64 }}

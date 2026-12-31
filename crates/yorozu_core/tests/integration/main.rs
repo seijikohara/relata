@@ -15,5 +15,6 @@ mod sign_in;
 mod speed;
 mod sql_server;
 mod sqlite;
+mod stores;
 mod suggest;
 mod tunnel;

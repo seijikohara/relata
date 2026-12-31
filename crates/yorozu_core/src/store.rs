@@ -4,7 +4,10 @@ mod console;
 mod documents;
 mod executor;
 mod keys;
+mod mongo;
+mod neo4j;
 mod place;
+mod redis;
 
 use std::{fmt, sync::Arc};
 
@@ -156,12 +159,10 @@ impl DataStore {
     /// command, the SSH tunnel, or the sign-in fails.
     pub fn open(profile: Profile, password: Password, control: &Control) -> Result<Self, Error> {
         crate::tls::prepare();
-        Self::with(profile, password, |_, kind| {
-            let _ = control;
-            Err(Error::NotPossible(format!(
-                "Yorozu cannot open {} yet.",
-                kind.name()
-            )))
+        Self::with(profile, password, |context, kind| match kind {
+            StoreKind::MongoDb => mongo::open(context, control),
+            StoreKind::Redis => redis::open(context, control),
+            StoreKind::Neo4j => neo4j::open(context, control),
         })
     }
 
