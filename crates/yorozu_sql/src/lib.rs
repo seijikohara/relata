@@ -16,7 +16,8 @@
 //!   part of a longer statement.
 //! - [`mask_secrets`] hides the passwords of a statement before an app stores it.
 //!   [`mask_failed_statement`] and [`mask_message`] do the same for a statement with a
-//!   mistake, and for the answer of the server.
+//!   mistake, and for the answer of the server. [`mask_addresses`] hides only the
+//!   passwords in addresses, in a text of any language.
 //! - [`complete()`] tells what the editor suggests at the cursor, and which tables
 //!   the statement has there.
 //! - [`format()`] changes the white space, and keeps every token.
@@ -64,6 +65,6 @@ pub use expression::{ExpressionError, check_expression};
 pub use format::{FormatOptions, KeywordCase, format};
 pub use lexer::{tokenize, tokenize_line};
 pub use scope::TableReference;
-pub use secret::{mask_failed_statement, mask_message, mask_secrets};
+pub use secret::{mask_addresses, mask_failed_statement, mask_message, mask_secrets};
 pub use split::{Statement, split_statements, statement_at};
 pub use token::{LineState, Token, TokenKind};

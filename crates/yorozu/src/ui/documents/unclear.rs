@@ -3,13 +3,15 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{Context, Window};
-use yorozu_core::{Data, Document, field};
+use yorozu_core::{Data, Document, PlaceKind, StoreKind, field};
 
 use super::{
     DocumentsTab,
-    columns::ID,
+    columns::{ADDRESS, ID, INDEX, ROUTING},
     edits::Origin,
+    grid::Body,
     pending::{Change, Key},
+    reading::Stored,
 };
 use crate::{
     format,
@@ -32,18 +34,32 @@ pub(super) enum Finding {
 }
 
 /// Compares a change with the document on the server.
-fn find(change: &Change, present: Option<&Document>) -> Finding {
+fn find(kind: StoreKind, change: &Change, present: Option<&Document>) -> Finding {
     let Some(present) = present else {
         return Finding::Unknown;
     };
+    let comparable = |value: &Data| comparable(kind, value);
     let content = comparable(&present.value);
-    match change {
+    let finding = match change {
+        // The address of a document has parts that the change does not always tell.
+        Change::Added { value, .. } if kind == StoreKind::Search => {
+            match content_of(value) == content_of(&present.value) {
+                true => Finding::Present,
+                false => Finding::Unknown,
+            }
+        }
         Change::Added { value, .. } if comparable(value) == content => Finding::Present,
         Change::Added { .. } => Finding::Unknown,
         Change::Updated { before, after } => {
             find_update(&comparable(&before.value), &comparable(after), &content)
         }
         Change::Deleted { .. } => Finding::Absent,
+    };
+    match finding {
+        // A search shows the earlier content until the server refreshes the index, so the
+        // server can have the change already.
+        Finding::Absent if kind == StoreKind::Search => Finding::Unknown,
+        finding => finding,
     }
 }
 
@@ -88,8 +104,17 @@ fn keeps_order(before: &Data, after: &Data) -> bool {
 
 /// Returns the content as the server writes it. The user can write a number with other digits,
 /// and the fields in another order.
-fn comparable(value: &Data) -> Data {
+fn comparable(kind: StoreKind, value: &Data) -> Data {
     let mut value = stored_form(value).into_owned();
+    if kind == StoreKind::Search {
+        // The connection puts the address at the start. The server keeps the text of the numbers,
+        // so two numbers with many digits stay different.
+        if let Data::Object(fields) = &mut value {
+            let position = |name: &str| ADDRESS.iter().position(|field| *field == name);
+            fields.sort_by_key(|(name, _)| position(name).unwrap_or(ADDRESS.len()));
+        }
+        return value;
+    }
     match &mut value {
         // MongoDB moves the identifier to the start.
         Data::Object(fields) => fields.sort_by_key(|(name, _)| name != ID),
@@ -130,6 +155,55 @@ fn write_fields(fields: &mut [(String, Data)]) {
     }
 }
 
+/// Returns the fields of a document of a search engine without its address.
+fn content_of(value: &Data) -> Vec<&(String, Data)> {
+    let fields = value.fields().into_iter().flatten();
+    fields
+        .filter(|(name, _)| !ADDRESS.contains(&name.as_str()))
+        .collect()
+}
+
+/// Returns a part of the address of a document.
+fn part<'a>(value: &'a Data, name: &str) -> Option<&'a str> {
+    value.get(name).and_then(Data::as_text)
+}
+
+/// Returns the document that a search engine stored for a new one. The new document does not
+/// always tell its index and its routing, because an alias can add both. An alias adds no routing
+/// to a document with the name of an index. A data stream always chooses the index. Several
+/// indexes can contain the same `_id`, so the content decides.
+///
+/// `earlier` contains the documents from before the request, so none of them is the new one.
+/// The function returns `None` if several other documents fit.
+fn find_added<'a>(
+    value: &Data,
+    place: PlaceKind,
+    earlier: &[Arc<Document>],
+    documents: &'a [Stored],
+) -> Option<&'a Stored> {
+    let [index, id, routing] = ADDRESS.map(|name| part(value, name));
+    let index = index.filter(|_| place != PlaceKind::DataStream);
+    let can_add_routing = place == PlaceKind::Alias && index.is_none() && routing.is_none();
+    // A document with another version replaced the earlier one.
+    let is_earlier = |document: &Document| {
+        let mut earlier = earlier.iter();
+        earlier.any(|known| known.id == document.id && known.version == document.version)
+    };
+    let mut found = documents.iter().filter(|stored| {
+        let document = &stored.document.value;
+        let other = part(document, INDEX);
+        // A document of an index does not contain the name of the index.
+        let has_index = index.is_none() || other.is_none() || other == index;
+        has_index
+            && id.is_some()
+            && part(document, ID) == id
+            && (can_add_routing || part(document, ROUTING) == routing)
+            && content_of(document) == content_of(value)
+            && !is_earlier(&stored.document)
+    });
+    found.next().filter(|_| found.next().is_none())
+}
+
 /// Returns the row that a change has after the server performed it.
 fn stored_key(change: &Change) -> Option<Key> {
     match change {
@@ -151,6 +225,23 @@ fn describe(found: usize, remaining: usize) -> (String, String) {
 }
 
 impl DocumentsTab {
+    /// Remembers the documents that the table has before the server gets the changes. The other
+    /// databases find a new document by its complete identifier.
+    pub(super) fn remember_earlier(&mut self) {
+        if self.store.kind() != StoreKind::Search {
+            return;
+        }
+        let documents = &self.content.documents;
+        self.pending.remember_earlier(|value| {
+            let id = part(value, ID);
+            let documents = documents.iter().map(|stored| &stored.document);
+            documents
+                .filter(|document| part(&document.value, ID) == id)
+                .cloned()
+                .collect()
+        });
+    }
+
     /// Compares the changes with the documents after an answer without a clear end. The function
     /// removes the changes that the server has, and informs the user.
     pub(super) fn resolve_unclear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -158,21 +249,33 @@ impl DocumentsTab {
         if self.writing.is_some() || self.content.is_outdated || !self.pending.is_unclear() {
             return;
         }
-        let documents = self.content.documents.iter();
-        let documents: HashMap<Key, Arc<Document>> = documents
-            .map(|stored| (stored.key.clone(), stored.document.clone()))
+        let kind = self.store.kind();
+        let documents = &self.content.documents;
+        let rows: HashMap<&Key, &Stored> = documents
+            .iter()
+            .map(|stored| (&stored.key, stored))
             .collect();
-        let present =
-            |change: &Change| stored_key(change).and_then(|key| documents.get(&key).cloned());
-        let found = self
-            .pending
-            .resolve(|change| find(change, present(change).as_deref()));
+        let place = self.place.kind;
+        let present = |change: &Change, earlier: &[Arc<Document>]| match change {
+            Change::Added { value, .. } if kind == StoreKind::Search => {
+                find_added(value, place, earlier, documents)
+            }
+            _ => stored_key(change).and_then(|key| rows.get(&key).copied()),
+        };
+        let found = self.pending.resolve(|change, earlier| {
+            let document = present(change, earlier).map(|stored| &*stored.document);
+            find(kind, change, document)
+        });
         if found.is_empty() {
             return;
         }
-        for change in &found {
-            if let (Some(key), Some(document)) = (stored_key(change), present(change)) {
-                self.follow_change(change, &key, &document, cx);
+        let rows: Vec<Option<Stored>> = found
+            .iter()
+            .map(|change| present(change, self.pending.earlier(change)).cloned())
+            .collect();
+        for (change, stored) in found.iter().zip(rows) {
+            if let Some(stored) = stored {
+                self.follow_change(change, &stored.key, &stored.document, cx);
             }
         }
         let (title, text) = describe(found.len(), self.pending.changes().len());
@@ -188,18 +291,24 @@ impl DocumentsTab {
         document: &Arc<Document>,
         cx: &mut Context<Self>,
     ) {
-        let (Change::Added { value, .. } | Change::Updated { after: value, .. }) = change else {
-            return;
-        };
-        let before = if comparable(value) == comparable(&document.value) {
-            document.clone()
-        } else {
+        let kind = self.store.kind();
+        let before = match change {
+            // The document has the same content, and possibly more parts of the address.
+            Change::Added { .. } => document.clone(),
+            Change::Updated { after, .. }
+                if comparable(kind, after) == comparable(kind, &document.value) =>
+            {
+                document.clone()
+            }
             // Another user changed other fields.
-            Arc::new(Document {
-                value: (**value).clone(),
+            Change::Updated { after, .. } => Arc::new(Document {
+                value: (**after).clone(),
                 ..(**document).clone()
-            })
+            }),
+            Change::Deleted { .. } => return,
         };
+        // An edit must not remove the parts of the address that the server added.
+        let has_address = kind == StoreKind::Search && matches!(change, Change::Added { .. });
         let earlier = change.key();
         let field = self.field.as_mut().map(|field| &mut field.origin);
         let origins: [Option<&mut Origin>; 2] = [field, self.panel.origin_mut()];
@@ -207,6 +316,9 @@ impl DocumentsTab {
             if origin.key == earlier {
                 origin.key = key.clone();
                 origin.before = Some(before.clone());
+                if has_address {
+                    origin.value = Body::Stored(before.clone());
+                }
             }
         }
         self.grid
@@ -216,7 +328,14 @@ impl DocumentsTab {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::OnceCell;
+
     use super::*;
+
+    /// Compares a change with a document of MongoDB.
+    fn find(change: &Change, present: Option<&Document>) -> Finding {
+        super::find(StoreKind::MongoDb, change, present)
+    }
 
     fn data(text: &str) -> Data {
         Data::parse(text).unwrap()
@@ -259,6 +378,100 @@ mod tests {
         assert_eq!(of("{_id: 1, a: 1.5, b: [2.0]}"), Finding::Present);
         assert_eq!(of("{_id: 1, a: 1.5, b: [2]}"), Finding::Unknown);
         assert_eq!(of("{_id: 1, a: 1.0}"), Finding::Unknown);
+    }
+
+    #[test]
+    fn a_search_engine_keeps_all_digits() {
+        let content = |last: u8| format!("{{_id: 1, a: 0.1234567890123456789{last}, b: 1}}");
+        let change = update(&content(1), &content(2));
+        let of = |text: &str| super::find(StoreKind::Search, &change, Some(&document(text)));
+        assert_eq!(of(&content(2)), Finding::Present);
+        // Another user wrote the third number.
+        assert_eq!(of(&content(3)), Finding::Unknown);
+        // The user can write the identifier at another position.
+        let new = Change::Added {
+            number: 1,
+            value: data("{a: 1, _id: 7}").into(),
+        };
+        let of = |text: &str| super::find(StoreKind::Search, &new, Some(&document(text)));
+        assert_eq!(of("{_id: 7, a: 1}"), Finding::Present);
+        assert_eq!(of("{_id: 7, a: 1.0}"), Finding::Unknown);
+    }
+
+    #[test]
+    fn a_search_engine_adds_parts_of_the_address() {
+        let stored = |text: &str| {
+            // The address identifies the document.
+            let document = Arc::new(Document {
+                id: data(text),
+                ..document(text)
+            });
+            Stored {
+                key: Key::of(&document),
+                document,
+                refusal: OnceCell::new(),
+            }
+        };
+        let documents = [
+            r#"{_index: "one", _id: "7", a: 1}"#,
+            r#"{_index: "two", _id: "7", a: 1}"#,
+            r#"{_index: "one", _id: "8", a: 1}"#,
+            r#"{_index: "two", _id: "8", a: 2}"#,
+            r#"{_index: "two", _id: "8", _routing: "r", a: 3}"#,
+        ]
+        .map(stored);
+        let find = |text: &str, place, earlier: &[usize]| {
+            let earlier: Vec<Arc<Document>> = earlier
+                .iter()
+                .map(|position| documents[*position].document.clone())
+                .collect();
+            let found = find_added(&data(text), place, &earlier, &documents)?;
+            documents
+                .iter()
+                .position(|stored| std::ptr::eq(stored, found))
+        };
+        let of = |text: &str| find(text, PlaceKind::Alias, &[]);
+        assert_eq!(of(r#"{_id: "8", a: 1}"#), Some(2));
+        assert_eq!(of(r#"{a: 2, _id: "8", _routing: null}"#), Some(3));
+        assert_eq!(of(r#"{_id: "8", _routing: "r", a: 3}"#), Some(4));
+        assert_eq!(of(r#"{_index: "two", _id: "7", a: 1}"#), Some(1));
+        // An alias can add a routing, but not to a change with the name of an index.
+        assert_eq!(of(r#"{_id: "8", a: 3}"#), Some(4));
+        assert_eq!(of(r#"{_index: "two", _id: "8", a: 3}"#), None);
+        assert_eq!(find(r#"{_id: "8", a: 3}"#, PlaceKind::Index, &[]), None);
+        // Only a data stream selects another index than the change.
+        let other = r#"{_index: "three", _id: "8", a: 1}"#;
+        assert_eq!(find(other, PlaceKind::DataStream, &[]), Some(2));
+        // The table had one of the documents before the request.
+        let seven = r#"{_id: "7", a: 1}"#;
+        assert_eq!(find(seven, PlaceKind::Alias, &[0]), Some(1));
+        assert_eq!(find(seven, PlaceKind::Alias, &[0, 1]), None);
+        // Two documents fit, or none does.
+        for text in [
+            r#"{_id: "7", a: 1}"#,
+            r#"{_id: "8", _routing: "q", a: 3}"#,
+            r#"{_index: "three", _id: "7", a: 1}"#,
+            r#"{_id: "7", a: 5}"#,
+            "{a: 1}",
+        ] {
+            assert_eq!(of(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_search_can_show_the_content_from_before_a_change() {
+        let before = document("{_id: 1, a: 1}");
+        let changes = [
+            update("{_id: 1, a: 1}", "{_id: 1, a: 2}"),
+            Change::Deleted {
+                before: before.clone().into(),
+            },
+        ];
+        for change in changes {
+            assert_eq!(find(&change, Some(&before)), Finding::Absent);
+            let finding = super::find(StoreKind::Search, &change, Some(&before));
+            assert_eq!(finding, Finding::Unknown);
+        }
     }
 
     #[test]

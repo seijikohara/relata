@@ -433,3 +433,24 @@ fn a_statement_with_a_hidden_mode_has_no_plan() {
     assert!(matches!(error, Err(Error::NotPossible(_))), "{error:?}");
     assert_eq!(host.count("CREATE"), 0);
 }
+
+#[test]
+fn an_address_reaches_only_the_server_with_its_password() {
+    const ERROR: &str = r#"{"errors": [{"code": "Neo.ClientError.Statement.ExternalResourceFailed",
+        "message": "Cannot load from URL 'https://app:s3cret@host/a.csv': no answer"}]}"#;
+    const WARNING: &str = r#"{"data": {"fields": ["a"], "values": []}, "notifications": [
+        {"title": "Slow", "description": "https://app:s3cret@host/a.csv", "severity": "WARNING"}]}"#;
+    let text = "LOAD CSV FROM 'https://app:s3cret@host/a.csv' AS a RETURN a";
+    for answer in [ERROR, WARNING] {
+        let host = Host::start(move |_, _| Answer::Status(202, answer));
+        let shown = match host.run(text, &Control::default()) {
+            Ok(replies) => format!("{replies:?}"),
+            Err(error) => error.to_string(),
+        };
+        assert!(shown.contains("https://app:<hidden>@host/a.csv"), "{shown}");
+        assert!(!shown.contains("s3cret"), "{shown}");
+        assert_eq!(host.count(text), 1);
+        let masked = host.store.console().mask_secrets(text);
+        assert_eq!(masked, text.replace("s3cret", "<hidden>"));
+    }
+}

@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use yorozu_sql::mask_addresses;
+
 use super::words::{Kind, decode, split};
 
 /// Replaces a password.
@@ -21,18 +23,15 @@ pub(super) fn mask(text: &str) -> String {
 
 /// Returns the text without its passwords, or nothing if it has none.
 fn mask_form(text: &str) -> Option<String> {
-    let secrets = secrets(text);
-    if secrets.is_empty() {
-        return None;
-    }
     let mut masked = String::with_capacity(text.len());
     let mut position = 0;
-    for range in secrets {
+    for range in secrets(text) {
         masked.push_str(&text[position..range.start]);
         masked.push_str(HIDDEN);
         position = range.end;
     }
-    Some(masked + &text[position..])
+    let masked = mask_addresses(&(masked + &text[position..]));
+    (masked != text).then_some(masked)
 }
 
 /// Returns the positions of the passwords.
@@ -148,6 +147,34 @@ mod tests {
             ),
         ] {
             assert_eq!(mask(text), masked, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_password_of_an_address_disappears() {
+        for (text, masked) in [
+            (
+                "LOAD CSV FROM 'https://app:pw@host/a.csv' AS row RETURN row",
+                "LOAD CSV FROM 'https://app:<hidden>@host/a.csv' AS row RETURN row",
+            ),
+            (
+                "// https://app:p@w@host\nCREATE (n {password: 'x', url: \"ftp://:pw@host\"})",
+                "// https://app:<hidden>@host\nCREATE (n {password: <hidden>, url: \"ftp://:<hidden>@host\"})",
+            ),
+            // The server reads the codes before it looks for texts.
+            (
+                "LOAD CSV FROM 'https:\\u002f/app\\u003apw@host' AS row RETURN row",
+                "LOAD CSV FROM 'https://app:<hidden>@host' AS row RETURN row",
+            ),
+        ] {
+            assert_eq!(mask(text), masked, "{text}");
+            assert_eq!(mask(masked), masked);
+        }
+        for text in [
+            "LOAD CSV FROM 'https://host:80/a.csv' AS row RETURN 'a:b@c'",
+            "LOAD CSV FROM 'https://app@host/a.csv' AS row RETURN row.\\u0061",
+        ] {
+            assert_eq!(mask(text), text);
         }
     }
 }

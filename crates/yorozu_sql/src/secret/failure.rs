@@ -2,7 +2,11 @@
 
 use std::ops::Range;
 
-use super::{MASK, after_operators, body_of, is_literal, replace, secrets};
+use super::{
+    MASK,
+    address::{Quotes, passwords},
+    after_operators, body_of, is_literal, merged, replace, secrets,
+};
 use crate::{Dialect, TokenKind, code::Code, tokenize};
 
 /// The words that start a statement about an account.
@@ -69,15 +73,8 @@ pub(super) fn possible_secrets(dialect: Dialect, sql: &str) -> Vec<Range<usize>>
             found.extend(inner.map(|part| part.start + start..part.end + start));
         }
     }
-    found.sort_by_key(|part| part.start);
-    let mut merged: Vec<Range<usize>> = Vec::with_capacity(found.len());
-    for part in found {
-        match merged.last_mut() {
-            Some(last) if part.start < last.end => last.end = last.end.max(part.end),
-            _ => merged.push(part),
-        }
-    }
-    merged
+    found.extend(passwords(sql, Quotes::Doubled));
+    merged(found)
 }
 
 fn find_in_statement(code: &Code, statement: Range<usize>, found: &mut Vec<Range<usize>>) {

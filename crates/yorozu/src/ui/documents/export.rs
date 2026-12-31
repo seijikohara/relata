@@ -119,6 +119,14 @@ impl FileKind {
                 "One document in each line. The types of MongoDB have the names of Extended JSON, \
                  such as $oid."
             }
+            (Self::Json, StoreKind::Search) => {
+                "One array. A document starts with _id. A document of an alias or of a data \
+                 stream starts with _index."
+            }
+            (Self::Lines, StoreKind::Search) => {
+                "One document in each line. A document starts with _id. A document of an alias or \
+                 of a data stream starts with _index."
+            }
             (Self::Json, _) => "One array. The types of Neo4j, such as dates, are texts.",
             (Self::Lines, _) => {
                 "One object in each line. The types of Neo4j, such as dates, are texts."

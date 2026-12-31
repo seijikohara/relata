@@ -2,11 +2,11 @@
 
 use std::ops::Range;
 
-use super::scan::{Token, TokenKind, tokens, tokens_of_comment};
+use yorozu_sql::mask_addresses;
 
-/// The same placeholder as in the SQL console. A text without quotation marks prevents
-/// that a command from the history sets the placeholder as the password.
-const MASK: &str = "<hidden>";
+use super::scan::{Token, TokenKind, tokens, tokens_of_comment};
+use crate::store::mask::MASK;
+
 /// The field with the password of a user.
 const PASSWORD_FIELD: &str = "pwd";
 /// The functions with a password as the second value.
@@ -83,34 +83,6 @@ fn value(code: &[&Token], start: usize) -> Option<Range<usize>> {
         value = Some(start..token.range.end);
     }
     value
-}
-
-/// Hides the password in each address, such as `mongodb://app:secret@localhost`.
-fn mask_addresses(text: &str) -> String {
-    const SCHEME_END: &str = "://";
-    let mut masked = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(position) = rest.find(SCHEME_END) {
-        let (before, after) = rest.split_at(position + SCHEME_END.len());
-        masked.push_str(before);
-        let end = after.find(|character: char| {
-            character.is_whitespace() || matches!(character, '"' | '\'' | '`')
-        });
-        let (address, next) = after.split_at(end.unwrap_or(after.len()));
-        rest = next;
-        // A password can contain the sign @ although the standard forbids it.
-        let user = address.rfind('@').map(|end| &address[..end]);
-        match user.and_then(|user| Some((user, user.find(':')?))) {
-            Some((user, colon)) => {
-                masked.push_str(&address[..=colon]);
-                masked.push_str(MASK);
-                masked.push_str(&address[user.len()..]);
-            }
-            None => masked.push_str(address),
-        }
-    }
-    masked.push_str(rest);
-    masked
 }
 
 #[cfg(test)]

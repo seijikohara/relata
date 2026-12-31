@@ -63,13 +63,31 @@ impl Form {
                 .segmented()
                 .small()
                 .when_some(selected, TabBar::selected_index)
-                .on_click(cx.listener(move |this, index: &usize, _, cx| {
-                    this.kind = kinds[*index];
+                .on_click(cx.listener(move |this, index: &usize, window, cx| {
+                    this.select_kind(kinds[*index], window, cx);
                     this.forget_results(cx);
                 }))
                 .children(kinds.iter().map(|kind| Tab::new().label(kind.name())))
         });
-        v_flex().gap_1().children(rows).into_any_element()
+        let other_product = match self.kind {
+            DatabaseKind::Store(StoreKind::Redis) => Some("The connection also works with Valkey."),
+            DatabaseKind::Store(StoreKind::Search) => {
+                Some("The connection also works with OpenSearch.")
+            }
+            _ => None,
+        };
+        let note = other_product.map(|text| {
+            hint(text, cx)
+                .id("other-product")
+                .role(Role::Label)
+                .aria_label(text)
+                .test_support()
+        });
+        v_flex()
+            .gap_1()
+            .children(rows)
+            .children(note)
+            .into_any_element()
     }
 
     fn render_name(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -128,10 +146,16 @@ impl Form {
         let is_cluster = self.kind == DatabaseKind::Store(StoreKind::MongoDb);
         // The DNS contains the ports of the servers.
         let has_port = !is_cluster || !self.is_seed_list;
-        let database = if self.kind == DatabaseKind::Store(StoreKind::Redis) {
-            "Database number"
+        let is_search = self.kind == DatabaseKind::Store(StoreKind::Search);
+        let (user, password) = if is_search {
+            ("User name", "Password or API key")
         } else {
-            "Database name"
+            ("User", "Password")
+        };
+        let database = match self.kind {
+            _ if is_search => None,
+            DatabaseKind::Store(StoreKind::Redis) => Some("Database number"),
+            _ => Some("Database name"),
         };
         v_flex()
             .gap_2p5()
@@ -170,12 +194,12 @@ impl Form {
                         )
                     }),
             ))
-            .child(row("User", wide(&self.user)))
-            .child(row(database, wide(&self.database)))
+            .child(row(user, wide(&self.user)))
+            .children(database.map(|label| row(label, wide(&self.database))))
             .when(is_cluster, |this| {
                 this.child(row("Options", wide(&self.options)))
             })
-            .child(row("Password", self.render_password(cx)))
+            .child(row(password, self.render_password(cx)))
             .child(row("Encryption", self.render_encryption(cx)))
             .child(row(
                 "SSH tunnel",
@@ -310,6 +334,10 @@ impl Form {
             )
             .children(result.map(|(icon, color, text)| {
                 h_flex()
+                    .id("test-result")
+                    .role(Role::Status)
+                    .aria_label(text.clone())
+                    .test_support()
                     .flex_1()
                     .min_w_0()
                     .min_h_6()

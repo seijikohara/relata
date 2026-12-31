@@ -14,6 +14,8 @@ pub enum Language {
     RedisCommands,
     /// Cypher with semicolons between the statements.
     Cypher,
+    /// Requests with a method, a path, and a JSON body, such as `GET /orders/_search`.
+    SearchRequests,
 }
 
 /// A command that the user wants to run.

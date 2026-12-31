@@ -41,7 +41,7 @@ impl Desk<'_> {
         self.press("cmd-enter");
     }
 
-    fn is_unclear(&mut self) -> bool {
+    pub(super) fn is_unclear(&mut self) -> bool {
         let work = self.document_work();
         work.is_some_and(|work| work.contains("possibly has them"))
     }

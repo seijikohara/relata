@@ -28,6 +28,12 @@ pub enum PlaceKind {
     Label,
     /// All relationships of a type.
     RelationshipType,
+    /// An index of Elasticsearch or OpenSearch.
+    Index,
+    /// Another name for one or more indexes.
+    Alias,
+    /// A name for a series of indexes that receive documents with a time.
+    DataStream,
 }
 
 /// What the app shows after the user opened a place.
@@ -115,6 +121,9 @@ impl PlaceKind {
             Self::View => "View",
             Self::Label => "Label",
             Self::RelationshipType => "Relationship",
+            Self::Index => "Index",
+            Self::Alias => "Alias",
+            Self::DataStream => "Data stream",
         }
     }
 
@@ -127,7 +136,10 @@ impl PlaceKind {
             | Self::TimeSeries
             | Self::View
             | Self::Label
-            | Self::RelationshipType => Opens::Documents,
+            | Self::RelationshipType
+            | Self::Index
+            | Self::Alias
+            | Self::DataStream => Opens::Documents,
         }
     }
 }

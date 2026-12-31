@@ -12,7 +12,7 @@ impl Desk<'_> {
     }
 
     /// Opens the text of the selected document, and replaces it.
-    fn write_text(&mut self, text: &str) {
+    pub(super) fn write_text(&mut self, text: &str) {
         self.press("cmd-a");
         self.write(text);
         self.press("cmd-enter");

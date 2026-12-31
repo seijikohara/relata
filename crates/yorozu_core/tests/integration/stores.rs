@@ -3,3 +3,4 @@
 mod mongo;
 mod neo4j;
 mod redis;
+mod search;

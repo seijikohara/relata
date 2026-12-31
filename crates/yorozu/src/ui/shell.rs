@@ -283,7 +283,8 @@ impl Shell {
         dialogs::connection::edit(&self.connections, saved, Rc::new(work_of), window, cx);
     }
 
-    fn duplicate_connection(
+    /// Shows the settings of a copy. The app adds the copy after the user saves it.
+    pub fn duplicate_connection(
         &mut self,
         id: &ConnectionId,
         window: &mut Window,

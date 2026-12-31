@@ -1,8 +1,8 @@
 //! The colors for the languages of the consoles.
 //!
-//! The highlighter of the library has no definition for Cypher and for the commands of
-//! Redis. An editor cannot return to the highlighter of the library after it got another
-//! one, so the module also has the colors for JavaScript.
+//! The highlighter of the library has no definition for Cypher, for the commands of Redis,
+//! and for the requests of a search engine. An editor cannot return to the highlighter of the
+//! library after it got another one, so the module also has the colors for JavaScript.
 //!
 //! A short scan of the text finds the words, the texts, and the comments. The scan runs
 //! again after every change, so the editor scans only the beginning of a very long text.
@@ -21,6 +21,7 @@ use gpui_kit::{
 pub(super) const CYPHER: &str = "cypher";
 pub(super) const REDIS: &str = "redis";
 pub(super) const JAVASCRIPT: &str = "javascript";
+pub(in crate::ui) const SEARCH: &str = "search";
 
 /// The largest text with colors in bytes. A scan of a longer text delays the next letter.
 const SCAN_LIMIT: usize = 200_000;
@@ -106,16 +107,23 @@ const SCRIPT_CONSTANTS: &[&str] = &[
     "undefined",
 ];
 
+/// The methods that start a request of a search engine.
+const METHODS: &[&str] = &["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"];
+const JSON_CONSTANTS: &[&str] = &["false", "null", "true"];
+/// The sign around a text that contains line breaks and quotation marks.
+const LONG_QUOTE: &str = "\"\"\"";
+
 /// A part of the text with the name of its style.
 type Token = (Range<usize>, &'static str);
 
 /// Creates the highlighters of the editor.
-pub(super) fn factory() -> InputHighlighterFactory {
+pub(in crate::ui) fn factory() -> InputHighlighterFactory {
     Rc::new(|language| {
         let (language, scan): (_, fn(&str) -> Vec<Token>) = match language {
             CYPHER => (CYPHER, cypher),
             REDIS => (REDIS, redis),
             JAVASCRIPT => (JAVASCRIPT, javascript),
+            SEARCH => (SEARCH, search),
             _ => return None,
         };
         Some(Box::new(Highlighter {
@@ -345,6 +353,83 @@ fn redis_line(line: &str, start: usize, tokens: &mut Vec<Token>) {
     }
 }
 
+/// Finds the parts of the requests of a search engine: a line with a method and a path, and a
+/// body with JSON and comments.
+fn search(text: &str) -> Vec<Token> {
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut position = 0;
+    let mut is_line_start = true;
+    while let Some(first) = text[position..].chars().next() {
+        let rest = &text[position..];
+        if first.is_whitespace() {
+            is_line_start |= first == '\n';
+            position += first.len_utf8();
+            continue;
+        }
+        if std::mem::replace(&mut is_line_start, false)
+            && let Some((method, path)) = request_line(rest)
+        {
+            tokens.push((position..position + method, "keyword"));
+            if !path.is_empty() {
+                tokens.push((position + path.start..position + path.end, "function"));
+            }
+            position += path.end;
+            continue;
+        }
+        let line = length(rest, |part| part != '\n');
+        let (size, name) = match first {
+            '#' => (line, Some("comment")),
+            '/' if rest.starts_with("//") => (line, Some("comment")),
+            '/' if rest.starts_with("/*") => {
+                let end = rest[2..].find("*/").map(|end| end + 4);
+                (end.unwrap_or(rest.len()), Some("comment"))
+            }
+            '"' => {
+                let size = match rest.strip_prefix(LONG_QUOTE) {
+                    Some(content) => match content.find(LONG_QUOTE) {
+                        Some(end) => end + LONG_QUOTE.len() * 2,
+                        None => rest.len(),
+                    },
+                    // JSON has no line break in a text, so the next line starts again.
+                    None => quoted(&rest[..line], true),
+                };
+                let is_name = rest[size..].trim_start().starts_with(':');
+                (size, Some(if is_name { "property" } else { "string" }))
+            }
+            '-' | '0'..='9' => {
+                let is_number = |part: char| part.is_ascii_alphanumeric() || "+-.".contains(part);
+                (length(rest, is_number), Some("number"))
+            }
+            letter if is_word(letter) => {
+                let size = length(rest, is_word);
+                let is_constant = JSON_CONSTANTS.contains(&&rest[..size]);
+                (size, is_constant.then_some("constant"))
+            }
+            other => (other.len_utf8(), None),
+        };
+        if let Some(name) = name {
+            tokens.push((position..position + size, name));
+        }
+        position += size;
+    }
+    tokens
+}
+
+/// Returns the length of the method at the start of a text, and the range of the path. The
+/// range is empty without a path.
+fn request_line(text: &str) -> Option<(usize, Range<usize>)> {
+    let line = &text[..length(text, |part| part != '\n')];
+    let method = length(line, |part| !part.is_whitespace());
+    let is_method = |name: &&str| name.eq_ignore_ascii_case(&line[..method]);
+    METHODS.iter().find(|name| is_method(name))?;
+    let start = method + length(&line[method..], char::is_whitespace);
+    let size = match line[start..].starts_with('#') {
+        true => 0,
+        false => length(&line[start..], |part| !part.is_whitespace()),
+    };
+    Some((method, start..start + size))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,9 +495,64 @@ mod tests {
     }
 
     #[test]
+    fn a_request_has_a_method_a_path_and_json() {
+        let text = "# all\nget /orders/_search?size=5 // x\n{\"query\": {\"a\": [-1.5e+3, true, \
+                    \"GET /x\"]}}\n/* DELETE /b */\nPOST _sql\n{\"query\" : \"\"\"a \"b\"\nDELETE /c\n\"\"\"}\n\
+                    HEAD # none";
+        let expected = [
+            ("# all", "comment"),
+            ("get", "keyword"),
+            ("/orders/_search?size=5", "function"),
+            ("// x", "comment"),
+            ("\"query\"", "property"),
+            ("\"a\"", "property"),
+            ("-1.5e+3", "number"),
+            ("true", "constant"),
+            ("\"GET /x\"", "string"),
+            ("/* DELETE /b */", "comment"),
+            ("POST", "keyword"),
+            ("_sql", "function"),
+            ("\"query\"", "property"),
+            ("\"\"\"a \"b\"\nDELETE /c\n\"\"\"", "string"),
+            ("HEAD", "keyword"),
+            ("# none", "comment"),
+        ];
+        let expected = expected.map(|(part, name)| (part.to_owned(), name));
+        assert_eq!(parts(text, &search(text)), expected);
+    }
+
+    #[test]
+    fn a_text_of_json_ends_with_its_line() {
+        let text = "{\"a\": \"b\n\"c\": 1}\nGET /";
+        let expected = [
+            ("\"a\"", "property"),
+            ("\"b", "string"),
+            ("\"c\"", "property"),
+            ("1", "number"),
+            ("GET", "keyword"),
+            ("/", "function"),
+        ];
+        let expected = expected.map(|(part, name)| (part.to_owned(), name));
+        assert_eq!(parts(text, &search(text)), expected);
+    }
+
+    #[test]
     fn a_text_without_an_end_does_not_stop_the_scan() {
-        for text in ["\"a", "/* a", "`あ", "'\\", "$", "あ é"] {
-            for tokens in [cypher(text), javascript(text), redis(text)] {
+        let texts = [
+            "\"a",
+            "/* a",
+            "`あ",
+            "'\\",
+            "$",
+            "あ é",
+            "\"\"\"あ",
+            "\"\\",
+            "GET",
+            "PUT あ",
+            "-",
+        ];
+        for text in texts {
+            for tokens in [cypher(text), javascript(text), redis(text), search(text)] {
                 assert!(
                     tokens
                         .iter()

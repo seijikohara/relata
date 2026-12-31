@@ -39,6 +39,8 @@ pub enum Target {
     Redis(Server),
     /// Neo4j. The port belongs to the HTTP API.
     Neo4j(Server),
+    /// Elasticsearch or OpenSearch. The port belongs to the REST API.
+    Search(Server),
 }
 
 /// The kind of a database.
@@ -156,6 +158,7 @@ impl Profile {
             Target::MongoDb(_) => DatabaseKind::Store(StoreKind::MongoDb),
             Target::Redis(_) => DatabaseKind::Store(StoreKind::Redis),
             Target::Neo4j(_) => DatabaseKind::Store(StoreKind::Neo4j),
+            Target::Search(_) => DatabaseKind::Store(StoreKind::Search),
         }
     }
 
@@ -166,7 +169,8 @@ impl Profile {
             | Target::PostgreSql(server)
             | Target::SqlServer(server)
             | Target::Redis(server)
-            | Target::Neo4j(server) => Some(server),
+            | Target::Neo4j(server)
+            | Target::Search(server) => Some(server),
             Target::MongoDb(cluster) => Some(&cluster.server),
             Target::Sqlite(_) => None,
         }

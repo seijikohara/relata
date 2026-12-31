@@ -144,6 +144,31 @@ fn the_history_contains_no_password_of_a_statement(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_password_of_an_address_reaches_only_the_server(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let statement = "SELECT 'https://leo:hunter2@example.com/a' AS address";
+    let masked = statement.replace("hunter2", "<hidden>");
+    let sql = desk.open_sql("staging", statement);
+    desk.press("cmd-enter");
+    let (excerpts, values) = desk.cx.update(|cx| {
+        let sql = sql.read(cx);
+        let grid = sql.grids().next().unwrap().read(cx);
+        (sql.excerpts(), format!("{:?}", grid.rows(cx)[0].values))
+    });
+    assert_eq!(excerpts, [masked.as_str()]);
+    assert!(values.contains("leo:hunter2@"), "{values}");
+
+    desk.press("alt-cmd-e");
+    let excerpts = desk.cx.update(|cx| sql.read(cx).excerpts());
+    assert!(excerpts.contains(&masked), "{excerpts:?}");
+    assert!(!excerpts.concat().contains("hunter2"), "{excerpts:?}");
+
+    let settings = Store::in_folder(&desk.folder.path().join("settings"));
+    let (history, _) = yorozu::model::History::load(settings);
+    assert_eq!(history.runs()[0].sql, masked);
+}
+
+#[gpui_kit::test]
 fn the_format_command_follows_the_setting_for_keywords(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let sql = desk.open_sql("staging", "select  1 as One");

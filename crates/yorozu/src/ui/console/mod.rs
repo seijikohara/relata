@@ -3,7 +3,7 @@
 mod answers;
 mod examples;
 mod export;
-mod highlight;
+pub(in crate::ui) mod highlight;
 mod render;
 mod results;
 mod run;
@@ -40,7 +40,10 @@ use crate::{
 
 /// The characters after which the editor shows suggestions, together with letters and
 /// digits. A colon starts a label in Cypher, and a dollar sign an operator in MongoDB.
-const TRIGGERS: [&str; 7] = [".", "_", ":", "$", "\"", "'", "`"];
+const TRIGGERS: [&str; 8] = [".", "_", ":", "$", "\"", "'", "`", PATH_SIGN];
+/// The sign between the parts of a path. Only a request of a search engine has a path. In the
+/// other languages, the sign starts a comment or divides numbers.
+const PATH_SIGN: &str = "/";
 
 /// What the window has to do for the console.
 #[derive(Clone, Debug)]
@@ -165,6 +168,10 @@ impl ConsoleTab {
                 let tab = tab.read(cx);
                 let place = tab.place(cx);
                 let store = tab.store(cx)?;
+                let is_path = text.get(..offset)?.ends_with(PATH_SIGN);
+                if is_path && store.kind() != StoreKind::Search {
+                    return None;
+                }
                 Some(store.console().suggest(text, offset, place.as_ref()))
             }),
             triggers: &TRIGGERS,
@@ -487,5 +494,6 @@ fn language(kind: StoreKind) -> &'static str {
         StoreKind::MongoDb => highlight::JAVASCRIPT,
         StoreKind::Neo4j => highlight::CYPHER,
         StoreKind::Redis => highlight::REDIS,
+        StoreKind::Search => highlight::SEARCH,
     }
 }

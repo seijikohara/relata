@@ -5,6 +5,7 @@ use std::{cell::OnceCell, sync::Arc, time::Duration};
 use gpui_kit::{AppContext as _, Context, SharedString, Window};
 use yorozu_core::{
     Control, Data, Document, DocumentChange, DocumentPage, DocumentQuery, Error, Mark, PlaceKind,
+    StoreKind,
 };
 
 use super::{
@@ -245,10 +246,12 @@ impl DocumentsTab {
                 refusal(blank.map(DocumentChange::Insert))
             })
             .flatten();
-        self.refusals = Refusals {
-            change: refusal(Ok(DocumentChange::Delete(empty))),
-            insert,
-        };
+        // A search engine refuses a change without the version of a document. All its places
+        // accept changes, so only a document can have a reason.
+        let change = (self.store.kind() != StoreKind::Search)
+            .then(|| refusal(Ok(DocumentChange::Delete(empty))))
+            .flatten();
+        self.refusals = Refusals { change, insert };
     }
 
     /// Explains why a document accepts no change, although the place accepts changes.
