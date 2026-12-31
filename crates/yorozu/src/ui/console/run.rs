@@ -15,7 +15,10 @@ use crate::{
     format,
     model::Run,
     settings::Settings,
-    ui::sql::log::{LogLine, Tone, excerpt, mark_problem},
+    ui::{
+        graph::Source,
+        sql::log::{LogLine, Tone, excerpt, mark_problem},
+    },
 };
 
 /// The end of a command.
@@ -33,6 +36,16 @@ struct Destination {
     place: Option<Place>,
     limit: usize,
     control: Control,
+}
+
+impl Destination {
+    /// Returns the database for more nodes of a graph.
+    fn source(&self) -> Source {
+        Source {
+            store: self.store.clone(),
+            place: self.place.clone(),
+        }
+    }
 }
 
 /// Returns whether the user has to decide before the commands run.
@@ -202,7 +215,8 @@ impl ConsoleTab {
             self.log.push(line.elapsed(elapsed));
         }
         for (content, limit) in collected.into_contents(destination.limit) {
-            let answer = Answer::new(text, content, limit, elapsed, window, cx);
+            let source = destination.source();
+            let answer = Answer::new(text, content, limit, elapsed, source, window, cx);
             self.answers.push(answer);
         }
         self.shown = if self.answers.is_empty() {
@@ -248,18 +262,22 @@ impl ConsoleTab {
             return;
         };
         self.clear(cx);
-        let (control, place) = (Control::default(), self.place_for_commands(cx));
+        let control = Control::default();
+        let source = Source {
+            store,
+            place: self.place_for_commands(cx),
+        };
         let reading = cx.background_spawn({
-            let (command, control) = (command.clone(), control.clone());
+            let (command, control, source) = (command.clone(), control.clone(), source.clone());
             async move {
-                let console = store.console();
-                console.explain(&command, place.as_ref(), &control)
+                let console = source.store.console();
+                console.explain(&command, source.place.as_ref(), &control)
             }
         });
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.show_plan(&command, result, window, cx);
+                this.show_plan(&command, result, source, window, cx);
                 this.finish(cx);
             });
         });
@@ -270,13 +288,22 @@ impl ConsoleTab {
         &mut self,
         command: &Command,
         result: Result<Option<Data>, Error>,
+        source: Source,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match result {
             Ok(Some(plan)) => {
                 let content = Content::Plan(Arc::new(plan));
-                let answer = Answer::new(&command.text, content, None, Duration::ZERO, window, cx);
+                let answer = Answer::new(
+                    &command.text,
+                    content,
+                    None,
+                    Duration::ZERO,
+                    source,
+                    window,
+                    cx,
+                );
                 self.answers.push(answer);
                 self.shown = Shown::Answer(0);
             }

@@ -2,6 +2,8 @@
 
 mod answers;
 mod examples;
+mod export;
+mod highlight;
 mod render;
 mod results;
 mod run;
@@ -22,11 +24,12 @@ use gpui_kit::{
 };
 use yorozu_core::{Command, Control, DataStore, DatabaseKind, Opens, Place, StoreKind};
 
-pub use self::answers::View;
 use self::answers::Answer;
+pub use self::answers::View;
 use super::{
     Shell,
     data_tree::DataTree,
+    graph::GraphView,
     grid::Grid,
     sql::{SUGGESTION_WIDTH, complete::Names, log::LogLine},
 };
@@ -165,6 +168,7 @@ impl ConsoleTab {
             triggers: &TRIGGERS,
         };
         let mark = editor.update(cx, |editor, cx| {
+            editor.set_highlighter_factory(highlight::factory(), cx);
             let completion = editor.lsp_mut();
             completion.completion_provider = Some(Rc::new(names));
             completion.set_completion_highlighter(Rc::new(highlight_contains));
@@ -253,7 +257,16 @@ impl ConsoleTab {
 
     /// Returns the table of the selected result.
     pub fn grid(&self) -> Option<&Entity<Grid>> {
-        self.answer()?.grid.as_ref()
+        let answer = self.answer()?;
+        match answer.view {
+            View::Elements => answer.elements.as_ref(),
+            _ => answer.grid.as_ref(),
+        }
+    }
+
+    /// Returns the picture of the selected result.
+    pub fn graph(&self) -> Option<&Entity<GraphView>> {
+        self.answer()?.graph.as_ref()
     }
 
     /// Returns the tree of the selected result.
@@ -382,9 +395,6 @@ impl ConsoleTab {
         })
     }
 
-    /// Writes the selected result to a file.
-    pub fn export(&mut self, _: &mut Window, _: &mut Context<Self>) {}
-
     /// Draws a line at the left of the command that runs next.
     fn mark_command(&mut self, cx: &mut Context<Self>) {
         let selection = self.editor.read(cx).selected_range();
@@ -431,8 +441,8 @@ fn kind_of(
 /// Returns the name of the language for the colors of the editor.
 fn language(kind: StoreKind) -> &'static str {
     match kind {
-        StoreKind::MongoDb => "javascript",
-        StoreKind::Neo4j => "cypher",
-        StoreKind::Redis => "redis",
+        StoreKind::MongoDb => highlight::JAVASCRIPT,
+        StoreKind::Neo4j => highlight::CYPHER,
+        StoreKind::Redis => highlight::REDIS,
     }
 }

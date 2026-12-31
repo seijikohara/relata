@@ -13,7 +13,11 @@ const PURCHASES: &str = "MATCH p = (c:Customer {name: \"Mina Sato\"})-[:BOUGHT]-
 
 impl Desk<'_> {
     /// Opens a console with a text. The connection must be open.
-    fn open_console(&mut self, connection: &str, text: &'static str) -> Entity<ConsoleTab> {
+    pub(super) fn open_console(
+        &mut self,
+        connection: &str,
+        text: &'static str,
+    ) -> Entity<ConsoleTab> {
         let id = gpui_kit::SharedString::from(connection.to_owned());
         self.shell(|shell, window, cx| shell.open_editor(Some(id), None, window, cx));
         let console = self.console();
@@ -37,7 +41,7 @@ impl Desk<'_> {
             .expect("the tab shows a console")
     }
 
-    fn log(&mut self, console: &Entity<ConsoleTab>) -> Vec<String> {
+    fn console_log(&mut self, console: &Entity<ConsoleTab>) -> Vec<String> {
         self.cx.update(|cx| {
             let console = console.read(cx);
             console.messages().map(ToString::to_string).collect()
@@ -45,12 +49,12 @@ impl Desk<'_> {
     }
 
     /// Returns the view and the number of the documents or rows of every result.
-    fn results(&mut self, console: &Entity<ConsoleTab>) -> Vec<(View, usize)> {
+    pub(super) fn console_results(&mut self, console: &Entity<ConsoleTab>) -> Vec<(View, usize)> {
         self.cx.update(|cx| console.read(cx).results().collect())
     }
 
     /// Returns the rows of the visible table.
-    fn table_rows(&mut self, console: &Entity<ConsoleTab>) -> Vec<Vec<Value>> {
+    pub(super) fn console_table_rows(&mut self, console: &Entity<ConsoleTab>) -> Vec<Vec<Value>> {
         self.cx.update(|cx| {
             let grid = console.read(cx).grid().expect("the tab shows a table");
             let rows = grid.read(cx).rows(cx).iter();
@@ -58,7 +62,7 @@ impl Desk<'_> {
         })
     }
 
-    fn tree_value(&mut self, console: &Entity<ConsoleTab>) -> Arc<Data> {
+    fn console_tree_value(&mut self, console: &Entity<ConsoleTab>) -> Arc<Data> {
         self.cx.update(|cx| {
             let tree = console.read(cx).tree().expect("the tab shows a tree");
             tree.read(cx).value().clone()
@@ -66,7 +70,7 @@ impl Desk<'_> {
     }
 
     /// Returns the texts of the history, and whether they failed.
-    fn history(&mut self) -> Vec<(String, bool)> {
+    fn console_history(&mut self) -> Vec<(String, bool)> {
         let settings = Store::in_folder(&self.folder.path().join("settings"));
         let (history, _) = yorozu::model::History::load(settings);
         let runs = history.runs().iter();
@@ -74,7 +78,18 @@ impl Desk<'_> {
             .collect()
     }
 
-    fn has(&mut self, id: impl Into<ElementId>) -> bool {
+    /// Selects the file in the panel of macOS, and returns the exported text.
+    fn console_export_result(&mut self, name: &str) -> String {
+        let path = self.folder.path().join(name);
+        self.press("shift-cmd-e");
+        self.click("export-file");
+        let target = path.clone();
+        self.cx.simulate_new_path_selection(|_| Some(target));
+        self.act(|_, _| {});
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    pub(super) fn console_has(&mut self, id: impl Into<ElementId>) -> bool {
         let id = id.into();
         self.act(|window, _| window.try_find(id).is_some())
     }
@@ -91,17 +106,17 @@ fn documents_have_a_tree_and_a_table(cx: &mut TestAppContext) {
     // The cursor is at the end of the text.
     desk.press("cmd-up");
     desk.press("cmd-enter");
-    let results = desk.results(&console);
+    let results = desk.console_results(&console);
     assert_eq!(results.len(), 1);
     let (view, count) = results[0];
     assert_eq!(view, View::Tree);
-    let tree = desk.tree_value(&console);
+    let tree = desk.console_tree_value(&console);
     assert_eq!(tree.count(), Some(count));
     desk.act(|window, cx| console.update(cx, |tab, cx| tab.show_view(View::Table, window, cx)));
-    assert_eq!(desk.table_rows(&console).len(), count);
+    assert_eq!(desk.console_table_rows(&console).len(), count);
 
     desk.press("shift-cmd-enter");
-    let results = desk.results(&console);
+    let results = desk.console_results(&console);
     assert_eq!(results.len(), 2);
     assert!(matches!(results[1], (View::Tree | View::Text, 1)));
 }
@@ -114,7 +129,7 @@ fn the_limit_ends_a_result(cx: &mut TestAppContext) {
         .update(|cx| Settings::update(cx, |values| values.result_limit = 200));
     let console = desk.open_console(CATALOG, "db.orders.find({})");
     desk.press("cmd-enter");
-    assert_eq!(desk.results(&console), [(View::Tree, 200)]);
+    assert_eq!(desk.console_results(&console), [(View::Tree, 200)]);
     let note = desk.cx.update(|cx| console.read(cx).note());
     let expected = "Yorozu shows the first 200 documents. Raise the limit to read more.";
     assert_eq!(note.as_deref(), Some(expected));
@@ -127,9 +142,9 @@ fn an_error_stops_the_commands_and_shows_its_position(cx: &mut TestAppContext) {
     let text = "db.products.countDocuments({})\ndb.orders.find({ a: })\ndb.orders.find({})";
     let console = desk.open_console(CATALOG, text);
     desk.press("shift-cmd-enter");
-    let log = desk.log(&console);
+    let log = desk.console_log(&console);
     assert_eq!(log.len(), 1, "{log:?}");
-    assert_eq!(desk.results(&console).len(), 1);
+    assert_eq!(desk.console_results(&console).len(), 1);
     // The message has a button for the position in the second line.
     desk.click(("position", 0_usize));
     let cursor = desk
@@ -137,7 +152,7 @@ fn an_error_stops_the_commands_and_shows_its_position(cx: &mut TestAppContext) {
         .update(|cx| console.read(cx).editor().read(cx).cursor());
     assert_eq!(&text[cursor..cursor + 1], "}");
     // The history has the failed command too.
-    let runs = desk.history();
+    let runs = desk.console_history();
     assert_eq!(runs[0], ("db.orders.find({ a: })".to_owned(), true));
     assert!(!runs[1].1);
 }
@@ -148,8 +163,8 @@ fn the_history_hides_a_password(cx: &mut TestAppContext) {
     desk.open_sessions();
     let console = desk.open_console(SESSIONS, "AUTH leo s3cret");
     desk.press("cmd-enter");
-    assert_eq!(desk.log(&console).len(), 1);
-    let runs = desk.history();
+    assert_eq!(desk.console_log(&console).len(), 1);
+    let runs = desk.console_history();
     assert_eq!(runs.len(), 1);
     assert!(!runs[0].0.contains("s3cret"), "{runs:?}");
 }
@@ -162,7 +177,7 @@ fn an_incomplete_change_keeps_its_explanation(cx: &mut TestAppContext) {
     server.fail_next(Request::Run, Error::Incomplete(text.to_owned()));
     let console = desk.open_console(SESSIONS, "SET a 1");
     desk.press("cmd-enter");
-    let log = desk.log(&console);
+    let log = desk.console_log(&console);
     assert!(log[0].contains(text), "{log:?}");
 }
 
@@ -172,13 +187,13 @@ fn a_dangerous_command_waits_for_the_user(cx: &mut TestAppContext) {
     let server = desk.open_sessions();
     let console = desk.open_console(SESSIONS, "FLUSHDB");
     desk.press("cmd-enter");
-    assert!(desk.log(&console).is_empty());
+    assert!(desk.console_log(&console).is_empty());
     assert!(server.items("page:home").is_some());
     desk.click("cancel-run");
-    assert!(!desk.has("run-anyway"));
+    assert!(!desk.console_has("run-anyway"));
     desk.press("cmd-enter");
     desk.click("run-anyway");
-    assert_eq!(desk.log(&console).len(), 1);
+    assert_eq!(desk.console_log(&console).len(), 1);
     assert_eq!(server.items("page:home"), None);
 }
 
@@ -188,7 +203,7 @@ fn a_change_without_danger_runs_at_once(cx: &mut TestAppContext) {
     let server = desk.open_sessions();
     let console = desk.open_console(SESSIONS, "SET a 1");
     desk.press("cmd-enter");
-    assert_eq!(desk.log(&console), ["OK"]);
+    assert_eq!(desk.console_log(&console), ["OK"]);
     assert_eq!(server.items("a"), Some(KeyItems::Text(b"1".into())));
 }
 
@@ -200,8 +215,8 @@ fn a_protected_connection_returns_to_the_command(cx: &mut TestAppContext) {
     let console = desk.open_console(SESSIONS, "GET page:home\nSET a 1");
     desk.press("shift-cmd-enter");
     // Not even the first command runs.
-    assert!(desk.results(&console).is_empty());
-    assert!(!desk.has("run-anyway"));
+    assert!(desk.console_results(&console).is_empty());
+    assert!(!desk.console_has("run-anyway"));
     desk.click("allow");
     desk.write("Sessions");
     desk.press("enter");
@@ -209,7 +224,7 @@ fn a_protected_connection_returns_to_the_command(cx: &mut TestAppContext) {
     assert_eq!(server.items("a"), None);
     desk.click("run-anyway");
     assert_eq!(server.items("a"), Some(KeyItems::Text(b"1".into())));
-    assert_eq!(desk.log(&console), ["OK"]);
+    assert_eq!(desk.console_log(&console), ["OK"]);
 }
 
 #[gpui_kit::test]
@@ -229,7 +244,7 @@ fn a_permission_that_ended_asks_again(cx: &mut TestAppContext) {
     desk.write("DEL a");
     desk.press("cmd-enter");
     assert!(server.items("a").is_some());
-    assert!(desk.has("allow"));
+    assert!(desk.console_has("allow"));
 }
 
 #[gpui_kit::test]
@@ -242,8 +257,8 @@ fn a_running_command_stops(cx: &mut TestAppContext) {
     assert!(work.unwrap().contains("running"));
     desk.begin(|window, cx| window.press("cmd-.", cx));
     desk.finish();
-    assert_eq!(desk.log(&console), ["Stopped"]);
-    assert!(desk.results(&console).is_empty());
+    assert_eq!(desk.console_log(&console), ["Stopped"]);
+    assert!(desk.console_results(&console).is_empty());
     let work = desk.cx.update(|cx| console.read(cx).unfinished_work());
     assert_eq!(work, None);
 }
@@ -264,9 +279,9 @@ fn an_old_answer_does_not_replace_a_new_text(cx: &mut TestAppContext) {
             tab.show(draft, window, cx);
         });
     });
-    assert!(desk.results(&console).is_empty());
+    assert!(desk.console_results(&console).is_empty());
     desk.press("cmd-enter");
-    assert_eq!(desk.results(&console).len(), 1);
+    assert_eq!(desk.console_results(&console).len(), 1);
 }
 
 #[gpui_kit::test]
@@ -292,9 +307,9 @@ fn an_example_fills_an_empty_console(cx: &mut TestAppContext) {
         .cx
         .update(|cx| console.read(cx).editor().read(cx).value());
     assert!(text.starts_with("MATCH"), "{text}");
-    assert!(desk.results(&console).is_empty());
+    assert!(desk.console_results(&console).is_empty());
     desk.press("cmd-enter");
-    assert_eq!(desk.results(&console).len(), 1);
+    assert_eq!(desk.console_results(&console).len(), 1);
 }
 
 #[gpui_kit::test]
@@ -307,7 +322,7 @@ fn a_text_from_another_tab_runs(cx: &mut TestAppContext) {
         open_and_run(shell, id, Some(place), PURCHASES, window, cx);
     });
     let console = desk.console();
-    assert_eq!(desk.results(&console).len(), 1);
+    assert_eq!(desk.console_results(&console).len(), 1);
 }
 
 #[gpui_kit::test]
@@ -328,9 +343,38 @@ fn the_plan_of_a_command_is_a_tree(cx: &mut TestAppContext) {
     desk.open_recommendations();
     let console = desk.open_console(RECOMMENDATIONS, PURCHASES);
     desk.press("alt-cmd-e");
-    assert_eq!(desk.results(&console).len(), 1);
-    assert!(desk.tree_value(&console).count().is_some());
+    assert_eq!(desk.console_results(&console).len(), 1);
+    assert!(desk.console_tree_value(&console).count().is_some());
     desk.open_sessions();
     desk.open_console(SESSIONS, "GET a");
-    assert!(!desk.has("explain"));
+    assert!(!desk.console_has("explain"));
+}
+
+#[gpui_kit::test]
+fn a_tree_becomes_json_and_a_table_becomes_csv(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_catalog();
+    let console = desk.open_console(CATALOG, "db.orders.find({ status: 'open' })");
+    desk.press("cmd-enter");
+    let count = desk.console_results(&console)[0].1;
+    let json = desk.console_export_result("result.json");
+    let documents: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert_eq!(documents.len(), count);
+    desk.act(|window, cx| console.update(cx, |tab, cx| tab.show_view(View::Table, window, cx)));
+    let csv = desk.console_export_result("result.csv");
+    assert_eq!(csv.lines().count(), count + 1);
+}
+
+#[gpui_kit::test]
+fn the_editor_suggests_the_collections(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_catalog();
+    let console = desk.open_console(CATALOG, "db.");
+    desk.press("cmd-down");
+    desk.write("o");
+    desk.press("enter");
+    let text = desk
+        .cx
+        .update(|cx| console.read(cx).editor().read(cx).value());
+    assert_eq!(text, "db.order_totals");
 }

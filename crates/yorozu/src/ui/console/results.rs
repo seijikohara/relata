@@ -150,7 +150,15 @@ impl ConsoleTab {
             .px_4()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(div().flex_1().min_w_0().children(tabs))
+            // The line of the selected tab covers the border of the bar.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .self_end()
+                    .mb(px(-1.))
+                    .children(tabs),
+            )
             .children(views);
         Some(bar.into_any_element())
     }
@@ -173,6 +181,11 @@ impl ConsoleTab {
             _ => None,
         };
         let is_plan = matches!(answer.content, Content::Plan(_));
+        // The table of the elements has other rows than the result.
+        let count = match (answer.view, &answer.graph) {
+            (View::Elements, Some(graph)) => Some(graph.read(cx).size()),
+            _ => answer.content.count_text(),
+        };
         h_flex()
             .flex_none()
             .h(px(FOOTER_HEIGHT))
@@ -183,12 +196,7 @@ impl ConsoleTab {
             .bg(theme.sidebar)
             .text_size(BODY)
             .font_features(tabular_figures())
-            .children(
-                answer
-                    .content
-                    .count_text()
-                    .map(|text| caption(text, cx).flex_none()),
-            )
+            .children(count.map(|text| caption(text, cx).flex_none()))
             .children(answer.note().map(|note| {
                 h_flex()
                     .min_w_0()
@@ -249,6 +257,8 @@ fn render_answer(answer: &Answer, cx: &mut Context<ConsoleTab>) -> AnyElement {
             .into_any_element();
     }
     let element = match answer.view {
+        View::Graph => answer.graph.clone().map(|graph| graph.into_any_element()),
+        View::Elements => answer.elements.clone().map(|grid| grid.into_any_element()),
         View::Tree => answer.tree.clone().map(|tree| tree.into_any_element()),
         View::Table => answer.grid.clone().map(|grid| grid.into_any_element()),
         View::Text => match &answer.content {
@@ -316,7 +326,7 @@ fn render_examples(examples: [Example; 3], cx: &mut Context<ConsoleTab>) -> AnyE
                     div()
                         .id("examples")
                         .role(Role::Heading)
-                        .px_3()
+                        .px_2p5()
                         .pb_1()
                         .text_size(BODY)
                         .child("Start with an example"),

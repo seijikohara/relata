@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
 use yorozu_core::{Column, Data, Kind, Reply, Row, Value};
 
 use super::ConsoleTab;
@@ -11,6 +11,7 @@ use crate::{
     ui::{
         data_tree::DataTree,
         exchange::read_only_menu,
+        graph::{Graph, GraphEvent, GraphView, Source, elements, graph_of},
         grid::{Grid, GridColumn, GridRow},
         sql::log::excerpt,
     },
@@ -25,6 +26,10 @@ const VALUE_COLUMN: &str = "value";
 /// How the console shows a result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
+    /// A picture of the nodes and the relationships.
+    Graph,
+    /// A row for each node and each relationship.
+    Elements,
     /// The parts of the values, with a line for each part.
     Tree,
     /// A row for each document or row.
@@ -36,6 +41,8 @@ pub enum View {
 impl View {
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Graph => "Graph",
+            Self::Elements => "Elements",
             Self::Tree => "Tree",
             Self::Table => "Table",
             Self::Text => "Text",
@@ -70,6 +77,9 @@ pub(super) struct Answer {
     pub view: View,
     pub tree: Option<Entity<DataTree>>,
     pub grid: Option<Entity<Grid>>,
+    pub graph: Option<Entity<GraphView>>,
+    /// The table with the elements of the graph.
+    pub elements: Option<Entity<Grid>>,
 }
 
 /// A result without its elements on the screen.
@@ -211,6 +221,11 @@ impl Content {
         }
     }
 
+    /// Returns the value for a file with JSON.
+    pub fn value(&self) -> Option<Arc<Data>> {
+        self.tree().map(|(_, value)| value)
+    }
+
     /// Returns the columns and the rows of the table.
     pub fn table(&self) -> Option<(Vec<Column>, Vec<Row>)> {
         match self {
@@ -227,6 +242,16 @@ impl Content {
                 Some((columns, rows.collect()))
             }
             Self::Value(_) | Self::Plan(_) => None,
+        }
+    }
+
+    /// Returns the nodes and the relationships in the values.
+    fn graph(&self) -> Option<Graph> {
+        match self {
+            Self::Documents(documents) => graph_of([documents.as_ref()]),
+            Self::Rows { rows, .. } => graph_of(rows.iter().flatten()),
+            Self::Value(value) => graph_of([value.as_ref()]),
+            Self::Plan(_) => None,
         }
     }
 
@@ -313,15 +338,27 @@ fn column<'a>(name: &str, values: impl Iterator<Item = Option<&'a Data>>) -> Col
 }
 
 impl Answer {
+    /// Creates the elements for a result. `source` is the database of the command.
     pub fn new(
         command: &str,
         content: Content,
         limit: Option<usize>,
         elapsed: Duration,
+        source: Source,
         window: &mut Window,
         cx: &mut Context<ConsoleTab>,
     ) -> Self {
-        let views = content.views();
+        let mut views = content.views();
+        let graph = content
+            .graph()
+            .map(|graph| cx.new(|cx| GraphView::new(graph, Some(source), cx)));
+        if let Some(graph) = &graph {
+            views.splice(0..0, [View::Graph, View::Elements]);
+            cx.subscribe(graph, |this, graph, _: &GraphEvent, cx| {
+                this.update_elements(&graph, cx);
+            })
+            .detach();
+        }
         let mut answer = Self {
             command: excerpt(command).into(),
             elapsed,
@@ -330,6 +367,8 @@ impl Answer {
             views,
             tree: None,
             grid: None,
+            graph,
+            elements: None,
             content,
         };
         answer.show(answer.view, window, cx);
@@ -350,18 +389,27 @@ impl Answer {
                     .map(|(name, value)| cx.new(|cx| DataTree::new(name, value, cx)));
             }
             View::Table if self.grid.is_none() => {
-                self.grid = self.content.table().map(|(columns, rows)| {
-                    let columns = columns.iter().map(GridColumn::of_result).collect();
-                    let rows = rows.into_iter().map(GridRow::new).collect();
-                    cx.new(|cx| {
-                        let mut grid = Grid::new("Result", window, cx);
-                        grid.set_content(columns, rows, false, cx);
-                        grid.set_menu(read_only_menu(cx.weak_entity()), cx);
-                        grid
-                    })
+                self.grid = self
+                    .content
+                    .table()
+                    .map(|table| create_grid("Result", table, window, cx));
+            }
+            View::Elements if self.elements.is_none() => {
+                self.elements = self.graph.as_ref().map(|graph| {
+                    let table = elements(graph.read(cx).graph());
+                    create_grid("Elements of the graph", table, window, cx)
                 });
             }
-            View::Tree | View::Table | View::Text => {}
+            View::Graph | View::Elements | View::Tree | View::Table | View::Text => {}
+        }
+    }
+
+    /// Returns the columns and the rows of the visible table.
+    pub fn table(&self, cx: &App) -> Option<(Vec<Column>, Vec<Row>)> {
+        match self.view {
+            View::Graph | View::Elements => Some(elements(self.graph.as_ref()?.read(cx).graph())),
+            View::Table => self.content.table(),
+            View::Tree | View::Text => None,
         }
     }
 
@@ -375,6 +423,37 @@ impl Answer {
         Some(format!(
             "Yorozu shows the first {limit} {noun}. Raise the limit to read more."
         ))
+    }
+}
+
+fn create_grid(
+    label: &'static str,
+    (columns, rows): (Vec<Column>, Vec<Row>),
+    window: &mut Window,
+    cx: &mut Context<ConsoleTab>,
+) -> Entity<Grid> {
+    let columns = columns.iter().map(GridColumn::of_result).collect();
+    let rows = rows.into_iter().map(GridRow::new).collect();
+    cx.new(|cx| {
+        let mut grid = Grid::new(label, window, cx);
+        grid.set_content(columns, rows, false, cx);
+        grid.set_menu(read_only_menu(cx.weak_entity()), cx);
+        grid
+    })
+}
+
+impl ConsoleTab {
+    /// Adds the new elements of a graph to its table.
+    fn update_elements(&mut self, graph: &Entity<GraphView>, cx: &mut Context<Self>) {
+        let answer = self
+            .answers
+            .iter()
+            .find(|answer| answer.graph.as_ref() == Some(graph));
+        if let Some(grid) = answer.and_then(|answer| answer.elements.as_ref()) {
+            let (_, rows) = elements(graph.read(cx).graph());
+            let rows = rows.into_iter().map(GridRow::new).collect();
+            grid.update(cx, |grid, cx| grid.set_rows(rows, false, cx));
+        }
     }
 }
 
