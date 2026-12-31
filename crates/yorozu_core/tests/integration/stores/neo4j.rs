@@ -109,6 +109,11 @@ impl TestServer {
             ("server.memory.heap.max_size", "512m".to_owned()),
             ("server.memory.pagecache.size", "64m".to_owned()),
             ("dbms.usage_report.enabled", "false".to_owned()),
+            // The tests of the other databases run at the same time and need the processor.
+            (
+                "server.jvm.additional",
+                "-XX:ActiveProcessorCount=1".to_owned(),
+            ),
             // Neo4j 5.25 does not know the next setting.
             (
                 "server.config.strict_validation.enabled",
