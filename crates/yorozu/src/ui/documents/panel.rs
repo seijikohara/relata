@@ -1,10 +1,11 @@
 //! The panel with all parts of the selected document, and with the editor for its text.
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window,
     component::{
-        ActiveTheme as _, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::{Input, InputEvent, InputState},
@@ -23,7 +24,7 @@ use super::{
 };
 use crate::{
     assets::IconName,
-    theme::BODY,
+    theme::{BODY, CAPTION},
     ui::{
         data_editor::{DataEditor, DataEditorEvent},
         data_tree::DataTree,
@@ -55,6 +56,9 @@ struct Editing {
     editor: Entity<DataEditor>,
     /// The identifiers of the two nodes of a new relationship.
     ends: Option<[Entity<InputState>; 2]>,
+    /// The reason why the place does not accept the new relationship. The editor does not show
+    /// the reason, because the user can also solve the problem in the fields of the nodes.
+    problem: Option<SharedString>,
     /// Whether the user changed the text.
     is_changed: bool,
     _subscriptions: Vec<Subscription>,
@@ -148,6 +152,7 @@ impl DocumentsTab {
                         let is_changed = editor.read(cx).is_changed(cx);
                         if let Some(editing) = &mut this.panel.editing {
                             editing.is_changed = is_changed;
+                            editing.problem = None;
                         }
                         cx.notify();
                     }
@@ -177,6 +182,7 @@ impl DocumentsTab {
             subject,
             editor,
             ends,
+            problem: None,
             is_changed: false,
             _subscriptions: subscriptions,
         });
@@ -191,6 +197,7 @@ impl DocumentsTab {
         match event {
             InputEvent::Change => {
                 editing.is_changed = true;
+                editing.problem = None;
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
@@ -203,7 +210,7 @@ impl DocumentsTab {
     }
 
     /// Creates the content of the open document from a text.
-    fn text_content(&self, new: Data, cx: &gpui_kit::App) -> Result<Data, String> {
+    fn text_content(&self, new: Data, cx: &App) -> Result<Data, String> {
         let editing = self.panel.editing.as_ref().ok_or("The text is closed.")?;
         let base = match &editing.subject {
             Subject::New => self.blank(),
@@ -242,7 +249,13 @@ impl DocumentsTab {
                 true
             }
             Err(reason) => {
-                editor.update(cx, |editor, cx| editor.reject(reason, cx));
+                match &mut self.panel.editing {
+                    Some(editing) if editing.ends.is_some() => {
+                        editing.problem = Some(reason.into());
+                        cx.notify();
+                    }
+                    _ => editor.update(cx, |editor, cx| editor.reject(reason, cx)),
+                }
                 false
             }
         }
@@ -350,6 +363,12 @@ impl DocumentsTab {
                 .pb_3()
                 .child(input("start-node", "From", start))
                 .child(input("end-node", "To", end))
+                .children(
+                    editing
+                        .problem
+                        .clone()
+                        .map(|problem| problem_line(problem, cx)),
+                )
         });
         v_flex()
             .size_full()
@@ -383,4 +402,19 @@ fn panel_title(text: impl Into<SharedString>) -> impl IntoElement {
         .text_size(BODY)
         .font_semibold()
         .child(text.into())
+}
+
+/// Shows why the place does not accept a new relationship.
+fn problem_line(problem: SharedString, cx: &App) -> impl IntoElement {
+    let red = cx.theme().red;
+    h_flex()
+        .id("relationship-problem")
+        .role(Role::Status)
+        .aria_label(problem.clone())
+        .test_support()
+        .gap_1p5()
+        .text_size(CAPTION)
+        .text_color(red)
+        .child(Icon::new(IconName::CircleAlert).xsmall().flex_none())
+        .child(div().min_w_0().child(problem))
 }

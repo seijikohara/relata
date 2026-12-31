@@ -1,12 +1,12 @@
 //! The headers and the cells of the table.
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, Styled as _, WeakEntity, Window, anchored,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex,
         input::Input,
-        menu::PopupMenu,
+        menu::{ContextMenuExt as _, PopupMenu},
         table::{Column as TableColumn, ColumnFixed, ColumnSort, TableDelegate, TableState},
     },
     deferred, div,
@@ -29,6 +29,18 @@ use crate::{
 /// The width that the user can give a column.
 const MINIMUM_WIDTH: f32 = 40.;
 const PROBLEM_WIDTH: f32 = 320.;
+
+/// Returns a function that creates the menu for the pointed cell of a row.
+pub(super) fn cell_menu(
+    table: Entity<TableState<Delegate>>,
+    row: usize,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |menu, window, cx| {
+        table.update(cx, |table, cx| {
+            table.delegate_mut().context_menu(row, menu, window, cx)
+        })
+    }
+}
 
 impl Delegate {
     pub fn new(grid: WeakEntity<Grid>) -> Self {
@@ -288,6 +300,8 @@ impl TableDelegate for Delegate {
                     .bg(pending.opacity(0.06))
             })
             .child(render_value(value.as_deref(), cx))
+            // The table does not open its own menu for a cell that the user can select.
+            .context_menu(cell_menu(cx.entity(), row))
             .into_any_element()
     }
 

@@ -8,20 +8,20 @@ use std::{
 };
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, WeakEntity,
-    Window,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    Styled as _, Subscription, WeakEntity, Window,
     component::{
         ActiveTheme as _, FocusableExt as _, Sizable as _, Size,
         input::InputState,
-        menu::PopupMenu,
+        menu::{ContextMenuExt as _, PopupMenu},
         table::{DataTable, TableEvent, TableState},
     },
     div, px,
 };
 use yorozu_core::{Data, Direction, Document};
 
-use super::{columns::Column, pending::Key, values};
+use super::{cells::cell_menu, columns::Column, pending::Key, values};
 use crate::ui::grid::RowMark;
 
 const ROW_HEIGHT: f32 = 28.;
@@ -440,15 +440,24 @@ impl Grid {
 impl Render for Grid {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A selected cell has a border that shows the focus.
-        let has_ring = self.selected_cell(cx).is_none();
-        div().size_full().min_h_0().child(
+        let selected = self.selected_cell(cx);
+        let has_ring = selected.is_none();
+        let table = self.table.clone();
+        let content = div().id("documents-grid").size_full().min_h_0().child(
             DataTable::new(&self.table)
                 .accessibility_label(self.label.clone())
                 .with_size(Size::Size(px(ROW_HEIGHT)))
                 .header_row_height(px(HEADER_HEIGHT))
                 .bordered(false)
                 .focus_ring(has_ring),
-        )
+        );
+        // The cells have a menu for the pointer, and Shift-F10 opens the menu here.
+        content.context_menu(move |menu, window, cx| match selected {
+            Some((row, _)) if window.last_input_was_keyboard() => {
+                cell_menu(table.clone(), row)(menu, window, cx)
+            }
+            _ => menu,
+        })
     }
 }
 
