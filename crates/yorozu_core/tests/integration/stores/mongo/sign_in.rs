@@ -6,9 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use yorozu_core::{Control, DataStore, Error, Password, Profile, Tls};
+use mongodb::bson::doc;
+use yorozu_core::{Control, Data, DataStore, DocumentChange, Error, Password, Profile, Tls};
 
-use super::server::{Mongo, Settings, single, try_open};
+use super::server::{Mongo, Settings, collection, single, try_open};
 use crate::{
     servers::{PASSWORD, USER, free_port, wait_until},
     tunnel::SshServer,
@@ -167,9 +168,37 @@ fn of_mongo_runs_the_password_command_again() {
     let store = DataStore::open(server.profile(), password, &Control::default()).unwrap();
     assert!(store.places(None, &Control::default()).is_ok());
     // The server rejects the old token for each new network connection.
-    server.admin(mongodb::bson::doc! { "updateUser": USER, "pwd": "token-2" });
+    server.admin(doc! { "updateUser": USER, "pwd": "token-2" });
     fs::write(&file, "token-2").unwrap();
     server.stop();
     server.launch();
     assert!(store.places(None, &Control::default()).is_ok());
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn of_mongo_sends_a_change_once_after_a_new_password() {
+    let server = with_users();
+    let file = server.files.path("token");
+    fs::write(&file, PASSWORD).unwrap();
+    let password = Password::command(format!("cat '{}'", file.display()));
+    let store = DataStore::open(server.profile(), password, &Control::default()).unwrap();
+    let place = collection("shop", "orders");
+    // The server would accept a repeated document, because it has no identifier.
+    let content = Data::parse("{ a: 1 }").unwrap();
+    let insert = || {
+        let changes = [DocumentChange::Insert(content.clone())];
+        let (documents, permit) = (store.documents().unwrap(), store.permit().unwrap());
+        let report = documents.apply(&place, &changes, permit, &Control::default());
+        report.map(|report| (report.applied, report.failure))
+    };
+    assert_eq!(insert(), Ok((1, None)));
+    server.admin(doc! { "updateUser": USER, "pwd": "token-2" });
+    fs::write(&file, "token-2").unwrap();
+    server.stop();
+    server.launch();
+    // The server rejects the old password before it receives the change.
+    assert_eq!(insert(), Ok((1, None)));
+    let answer = server.run_with("token-2", "shop", doc! { "count": "orders" });
+    assert_eq!(answer.get_i32("n").unwrap(), 2);
 }

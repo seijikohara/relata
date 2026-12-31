@@ -505,7 +505,12 @@ fn stop_after_a_cancellation(server: &Mongo) {
             assert!(!running.is_finished(), "{text}: {:?}", running.join());
             let start = Instant::now();
             control.cancel();
-            assert_eq!(running.join().unwrap(), Err(Error::Canceled), "{text}");
+            // An update of many documents can change some of them before its end.
+            let expected = match text.contains("updateMany") {
+                true => Error::Incomplete("The operation was canceled.".to_owned()),
+                false => Error::Canceled,
+            };
+            assert_eq!(running.join().unwrap(), Err(expected), "{text}");
             assert!(start.elapsed() < SHORT, "{text}");
             assert_eq!(open_operations(server, name), 0, "{text}");
         });

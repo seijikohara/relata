@@ -291,7 +291,8 @@ fn of_mongo_follow_the_rules_of_the_place() {
         &heat,
         &[insert(r#"{"at": ISODate("2026-01-01"), "t": 20}"#)],
     );
-    assert_eq!(report.unwrap().applied, 1);
+    let report = report.unwrap();
+    assert_eq!((report.applied, report.undo), (1, Vec::new()));
     let measurement = read(&store, &heat);
     assert_eq!(measurement.len(), 1);
     let delete = [DocumentChange::Delete(measurement[0].clone())];

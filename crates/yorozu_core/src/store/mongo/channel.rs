@@ -12,7 +12,12 @@ use mongodb::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{access, failure, failure::Failure, link::Link, values};
+use super::{
+    access,
+    failure::{self, Failure, Progress},
+    link::Link,
+    values,
+};
 use crate::{Error, store::Permit};
 
 /// The commands with the option `readConcern`.
@@ -49,7 +54,11 @@ pub(super) struct Channel {
 
 /// An open cursor of the server. The server closes it after the value is dropped.
 #[derive(Debug)]
-pub(super) struct Cursor(SessionRawBatchCursor);
+pub(super) struct Cursor {
+    batches: SessionRawBatchCursor,
+    /// Whether the command can change a part of the data before it ends.
+    has_parts: bool,
+}
 
 impl Channel {
     /// Opens a session.
@@ -75,25 +84,27 @@ impl Channel {
     pub async fn run(&mut self, database: &str, command: Document) -> Result<Document, Failure> {
         let (command, readers) = self.prepare(command)?;
         let is_change = !access::reads_only(&command);
+        let has_parts = self.has_parts(&command);
         let mut options = RunCommandOptions::default();
         options.selection_criteria = readers;
         let database = self.link.client.database(database);
         let request = database.run_command(command).with_options(options);
         let answer = match request.session(&mut self.session).await {
             Ok(answer) => answer,
-            Err(error) => return Err(self.failure(&error)),
+            Err(error) => return Err(self.refine(failure::from_driver(&error), has_parts)),
         };
         if is_change {
             self.has_changed = true;
             if let Some(failure) = failure::in_answer(&answer) {
-                return Err(self.refine(failure));
+                return Err(self.refine(failure, has_parts));
             }
         }
         Ok(answer)
     }
 
     /// Runs a command that returns a cursor. `batch` is the number of documents of each
-    /// answer after the first one.
+    /// answer after the first one. The function does not find a problem in the answer of a
+    /// change, see [`Self::run`].
     pub async fn read(
         &mut self,
         database: &str,
@@ -102,27 +113,29 @@ impl Channel {
     ) -> Result<Cursor, Failure> {
         let (command, readers) = self.prepare(command)?;
         let is_change = !access::reads_only(&command);
+        let has_parts = self.has_parts(&command);
         let mut options = RunCursorCommandOptions::default();
         options.selection_criteria = readers;
         options.batch_size = Some(batch);
         let database = self.link.client.database(database);
         let request = database.run_cursor_command(command).with_options(options);
         match request.session(&mut self.session).batch().await {
-            Ok(cursor) => {
+            Ok(batches) => {
                 self.has_changed |= is_change;
-                Ok(Cursor(cursor))
+                Ok(Cursor { batches, has_parts })
             }
-            Err(error) => Err(self.failure(&error)),
+            Err(error) => Err(self.refine(failure::from_driver(&error), has_parts)),
         }
     }
 
     /// Returns the next documents of a cursor, or `None` after the last ones.
     pub async fn next(&mut self, cursor: &mut Cursor) -> Result<Option<RawBatch>, Failure> {
         if self.stop.is_cancelled() {
-            return Err(Error::Canceled.into());
+            return Err(self.refine(Error::Canceled.into(), cursor.has_parts));
         }
-        let batch = cursor.0.stream(&mut self.session).next().await.transpose();
-        batch.map_err(|error| self.failure(&error))
+        let batches = &mut cursor.batches;
+        let batch = batches.stream(&mut self.session).next().await.transpose();
+        batch.map_err(|error| self.refine(failure::from_driver(&error), cursor.has_parts))
     }
 
     /// Runs a command that returns a cursor, and reads all documents. The caller knows
@@ -152,7 +165,8 @@ impl Channel {
         Ok(())
     }
 
-    /// Saves the changes of the transaction.
+    /// Saves the changes of the transaction. A failure with [`Failure::is_saved`] means that
+    /// the primary server has them.
     pub async fn commit(&mut self) -> Result<(), Failure> {
         self.is_in_transaction = false;
         let commit = self.session.commit_transaction().await;
@@ -161,7 +175,8 @@ impl Channel {
             // The driver repeated the request, but no server confirmed the end.
             let is_unknown =
                 error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT);
-            if is_unknown || matches!(failure.error, Error::ConnectionLost(_)) {
+            let is_lost = is_unknown || matches!(failure.error, Error::ConnectionLost(_));
+            if is_lost && !failure.is_saved {
                 failure.error = Error::CommitUnknown;
             }
             failure
@@ -215,19 +230,26 @@ impl Channel {
         Ok((command, readers))
     }
 
+    /// Returns whether a command can change a part of the data before it ends. The server
+    /// discards all changes of a transaction.
+    fn has_parts(&self, command: &Document) -> bool {
+        !self.is_in_transaction && !access::reads_only(command) && !access::is_indivisible(command)
+    }
+
+    /// Translates the failure of a request that changes everything or nothing.
     fn failure(&self, error: &DriverError) -> Failure {
-        self.refine(failure::from_driver(error))
+        self.refine(failure::from_driver(error), false)
     }
 
     /// Adds the knowledge of the session to an error.
-    fn refine(&self, mut failure: Failure) -> Failure {
-        // The server ended the work because Yorozu asked for the end.
-        let is_ended = self.stop.is_cancelled() && matches!(failure.error, Error::Server(_));
-        failure.error = match is_ended && failure.changed == 0 {
-            true => Error::Canceled,
-            false => self.link.explain(failure.error),
-        };
-        failure.is_unsent &= !self.has_changed;
+    fn refine(&self, failure: Failure, has_parts: bool) -> Failure {
+        let mut failure = failure.refined(Progress {
+            // The server ended the work because Yorozu asked for the end.
+            is_canceled: self.stop.is_cancelled(),
+            has_parts,
+            has_changed: self.has_changed,
+        });
+        failure.error = self.link.explain(failure.error);
         failure
     }
 }

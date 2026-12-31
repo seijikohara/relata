@@ -1,13 +1,13 @@
 //! Runs a request, and translates the answers of the server.
 
-use mongodb::bson::{Bson, Document, doc};
+use mongodb::bson::{Bson, Document};
 
 use super::{
     super::{
         access,
         changes::ID,
         channel::{Channel, documents_of},
-        failure::Failure,
+        failure::{self, Failure},
         hub::Parts,
         values,
     },
@@ -22,6 +22,7 @@ const MAX_BYTES: usize = 64 << 20;
 /// The fields that the server adds for the driver.
 const PROTOCOL_FIELDS: [&str; 2] = ["$clusterTime", "operationTime"];
 const NOTHING_FOUND: &str = "No document fits the condition.";
+const STORED: &str = "The server stored the result.";
 /// The note of the server about an index that exists.
 const SAME_INDEXES: &str = "all indexes already exist";
 
@@ -160,7 +161,11 @@ async fn documents(
     limit: usize,
     sink: &mut Sink,
 ) -> Result<(), Failure> {
-    let is_change = !access::reads_only(&command);
+    if access::is_stored(&command) {
+        // A cursor would hide that the other servers do not confirm the change.
+        channel.run(database, command).await?;
+        return sink.message(STORED.to_owned()).await;
+    }
     // One more document shows whether the result is complete.
     let needed = u32::try_from(limit).unwrap_or(u32::MAX).saturating_add(1);
     let batch = needed.min(BATCH);
@@ -188,10 +193,6 @@ async fn documents(
         }
     }
     match count {
-        0 if is_change => {
-            sink.message("The server stored the result.".to_owned())
-                .await
-        }
         // The empty list shows that the command ran.
         0 => sink.push(Reply::Documents(Vec::new())).await,
         _ => Ok(()),
@@ -375,43 +376,41 @@ async fn change(
         return Ok(text);
     }
     let mut changes = Changes::default();
-    let mut first: Option<Failure> = None;
+    let mut failures: Vec<Failure> = Vec::new();
+    // The answer of a command with a failure also counts the documents that it changed.
+    let counted =
+        |failures: &[Failure]| failures.iter().map(|failure| failure.changed).sum::<u64>();
     for command in commands {
         let name = command.keys().next().cloned().unwrap_or_default();
-        let failure = match channel.run(database, command).await {
-            Ok(mut answer) => {
-                changes.add(&name, &mut answer);
-                continue;
+        match channel.run(database, command).await {
+            Ok(mut answer) => changes.add(&name, &mut answer),
+            Err(failure) if is_ordered || !matches!(failure.error, Error::Server(_)) => {
+                let total = changes.total() + counted(&failures);
+                return Err(with_total(failure, total));
             }
-            Err(failure) => failure,
-        };
-        if is_ordered || !matches!(failure.error, Error::Server(_)) {
-            return Err(with_total(failure, changes.total()));
+            Err(failure) => failures.push(failure),
         }
-        if first.is_some() {
-            changes.add(&name, &mut doc! { "n": failure.changed });
-        }
-        first.get_or_insert(failure);
     }
-    match first {
-        Some(failure) => Err(with_total(failure, changes.total())),
-        None => Ok(changes.text()),
+    if failures.is_empty() {
+        return Ok(changes.text());
     }
+    let first = failures.remove(0);
+    Err(with_total(first, changes.total() + counted(&failures)))
 }
 
 /// Adds the number of the changes in the other commands to an error.
 fn with_total(mut failure: Failure, total: u64) -> Failure {
-    if total > 0
-        && let Error::Server(error) = &mut failure.error
-    {
-        let text = format!(" The other parts of the command changed {total} documents.");
-        error.message += &text;
+    if total > 0 {
+        let text = format!("The other parts of the command changed {total} documents.");
+        failure.error = failure::with_sentence(failure.error, &text);
     }
     failure
 }
 
 #[cfg(test)]
 mod tests {
+    use mongodb::bson::doc;
+
     use super::*;
 
     #[test]
@@ -459,6 +458,23 @@ mod tests {
         ] {
             set_batch(&mut command, 6, 5);
             assert_eq!(command, expected);
+        }
+    }
+
+    #[test]
+    fn every_error_tells_the_number_of_the_other_changes() {
+        let count = "The other parts of the command changed 3 documents.";
+        let lost = "The connection to the server was lost: ended. ";
+        for (error, start) in [
+            (Error::Canceled, "The operation was canceled. "),
+            (Error::Incomplete("Ended.".to_owned()), "Ended. "),
+            (Error::ConnectionLost("ended".to_owned()), lost),
+            (Error::NotPossible("ended".to_owned()), "ended. "),
+            (Error::Closed, "The connection is closed. Connect again. "),
+        ] {
+            let text = with_total(error.clone().into(), 3).error.to_string();
+            assert!(text.starts_with(&format!("{start}{count}")), "{text}");
+            assert_eq!(with_total(error.clone().into(), 0).error, error);
         }
     }
 }

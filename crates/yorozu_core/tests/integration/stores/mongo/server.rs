@@ -182,6 +182,13 @@ impl Mongo {
             .block_on(async { client.database(database).run_command(command).await })
     }
 
+    /// Runs a command as another client after a change of the password.
+    pub fn run_with(&self, password: &str, database: &str, command: Document) -> Document {
+        let client = self.client_as(Some((USER, password)));
+        let answer = async { client.database(database).run_command(command).await };
+        self.runtime.block_on(answer).unwrap()
+    }
+
     pub fn admin(&self, command: Document) -> Document {
         self.run("admin", command)
     }

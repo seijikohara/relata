@@ -17,6 +17,8 @@ use crate::{Data, Error, Fields, SyntaxProblem, Typed};
 
 /// The letters after a regular expression that MongoDB knows.
 const PATTERN_FLAGS: &str = "imsux";
+/// The types with a new value for each call without arguments.
+const CREATED: [&str; 4] = ["Date", "ISODate", "ObjectId", "UUID"];
 /// The bytes of a DBPointer before its text: the size of the document, the type, an
 /// empty name, and the length of the text.
 const POINTER_START: usize = 4 + 1 + 1 + 4;
@@ -77,6 +79,38 @@ pub(super) fn to_bson(data: &Data) -> Result<Bson, String> {
             return Err("MongoDB cannot store a part of a graph.".to_owned());
         }
     })
+}
+
+/// Replaces each call that creates another value every time, such as `ObjectId()` or
+/// `new Date()`, with its value.
+pub(super) fn settle(data: Data) -> Result<Data, String> {
+    let all = |parts: Vec<Data>| parts.into_iter().map(settle).collect::<Result<Vec<_>, _>>();
+    Ok(match data {
+        Data::Typed(typed) if typed.arguments.is_empty() && CREATED.contains(&&*typed.name) => {
+            let value = typed_value(&typed)?;
+            from_bson(&value).map_err(|error| error.to_string())?
+        }
+        Data::Typed(typed) => Data::typed(typed.name, all(typed.arguments)?),
+        Data::Array(parts) => Data::Array(all(parts)?),
+        Data::Object(fields) => {
+            let fields = fields
+                .into_iter()
+                .map(|(name, value)| Ok((name, settle(value)?)));
+            Data::Object(fields.collect::<Result<_, String>>()?)
+        }
+        data => data,
+    })
+}
+
+/// Returns whether the server replaces a value with the current time if it is an
+/// outermost field of a new document.
+pub(super) fn is_empty_timestamp(data: &Data) -> bool {
+    let empty = Timestamp {
+        time: 0,
+        increment: 0,
+    };
+    matches!(data, Data::Typed(typed) if typed.name == "Timestamp"
+        && timestamp(&typed.arguments) == Some(empty))
 }
 
 /// Returns a number that counts something. The server uses more than one type for it.

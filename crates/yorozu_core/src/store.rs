@@ -130,7 +130,8 @@ pub struct ChangePlan {
 pub struct ChangeReport<C> {
     /// The number of changes that the server performed, from the first one.
     pub applied: usize,
-    /// Why the next change failed. The later changes did not start.
+    /// Why the next change failed. The later changes did not start. If `applied` is the
+    /// number of all changes, the server performed them, but it could not confirm them.
     pub failure: Option<Error>,
     /// The changes that restore the previous content, in the order to apply them. The
     /// list is empty if the previous content is unknown.

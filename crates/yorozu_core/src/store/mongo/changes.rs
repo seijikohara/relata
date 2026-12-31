@@ -22,8 +22,8 @@ pub(super) struct Step {
     pub text: Option<String>,
     /// The document for the message about a conflict.
     pub subject: String,
-    /// The change that restores the previous content.
-    pub undo: DocumentChange,
+    /// The change that restores the previous content, or `None` if the server cannot do it.
+    pub undo: Option<DocumentChange>,
 }
 
 /// Checks whether the changes are possible for a place.
@@ -42,25 +42,55 @@ pub(super) fn check(place: &Place, changes: &[DocumentChange]) -> Result<(), Err
     Err(Error::NotPossible(text.to_owned()))
 }
 
-/// Adds the identifier to a new document. The change that removes the document needs it.
-pub(super) fn with_id(change: &DocumentChange) -> DocumentChange {
-    let DocumentChange::Insert(Data::Object(fields)) = change else {
-        return change.clone();
-    };
-    let mut fields = fields.clone();
-    if field(&fields, ID).is_none() {
-        let id = Data::typed("ObjectId", [Data::Text(ObjectId::new().to_hex())]);
-        fields.insert(0, (ID.to_owned(), id));
-    }
-    DocumentChange::Insert(Data::Object(fields))
+/// Calculates the values of a change that would be different for each command, and adds the
+/// identifier to a new document. The reversal needs the values that the server received.
+pub(super) fn settled(change: &DocumentChange) -> Result<DocumentChange, Error> {
+    let settle = |value: &Data| values::settle(value.clone()).map_err(Error::NotPossible);
+    Ok(match change {
+        DocumentChange::Insert(value) => {
+            let mut value = settle(value)?;
+            if let Data::Object(fields) = &mut value
+                && field(fields, ID).is_none()
+            {
+                let id = Data::typed("ObjectId", [Data::Text(ObjectId::new().to_hex())]);
+                fields.insert(0, (ID.to_owned(), id));
+            }
+            DocumentChange::Insert(value)
+        }
+        DocumentChange::Replace { before, after } => DocumentChange::Replace {
+            before: before.clone(),
+            after: settle(after)?,
+        },
+        DocumentChange::Delete(document) => DocumentChange::Delete(document.clone()),
+    })
 }
 
 /// Creates the command for a change.
-pub(super) fn step(collection: &str, change: &DocumentChange) -> Result<Step, Error> {
-    match change {
+pub(super) fn step(place: &Place, change: &DocumentChange) -> Result<Step, Error> {
+    let collection = place.name();
+    let mut step = match change {
         DocumentChange::Insert(value) => insert(collection, value),
         DocumentChange::Replace { before, after } => replace(collection, before, after),
         DocumentChange::Delete(document) => delete(collection, document),
+    }?;
+    // A time series accepts no removal of a document.
+    if place.kind == PlaceKind::TimeSeries || (step.command.is_some() && is_adjusted(change)) {
+        step.undo = None;
+    }
+    Ok(step)
+}
+
+/// Returns whether the server stores another content than the one of the change, or of its
+/// reversal.
+fn is_adjusted(change: &DocumentChange) -> bool {
+    let has_empty = |value: &Data| {
+        let mut fields = value.fields().into_iter().flatten();
+        fields.any(|(_, value)| values::is_empty_timestamp(value))
+    };
+    match change {
+        DocumentChange::Insert(value) => has_empty(value),
+        DocumentChange::Replace { before, after } => has_empty(&before.value) || has_empty(after),
+        DocumentChange::Delete(document) => has_empty(&document.value),
     }
 }
 
@@ -72,11 +102,11 @@ fn insert(collection: &str, value: &Data) -> Result<Step, Error> {
         text: Some(text(collection, "insertOne", &[document.clone().into()])),
         command: Some(doc! { "insert": collection, "documents": [document] }),
         subject: subject(&id),
-        undo: DocumentChange::Delete(Document {
+        undo: Some(DocumentChange::Delete(Document {
             id,
             value,
             version: None,
-        }),
+        })),
     })
 }
 
@@ -89,7 +119,7 @@ fn delete(collection: &str, document: &Document) -> Result<Step, Error> {
         text: Some(text(collection, "deleteOne", &arguments)),
         command: Some(doc! { "delete": collection, "deletes": [change] }),
         subject: subject(&document.id),
-        undo: DocumentChange::Insert(document.value.clone()),
+        undo: Some(DocumentChange::Insert(document.value.clone())),
     })
 }
 
@@ -102,14 +132,14 @@ fn replace(collection: &str, before: &Document, after: &Data) -> Result<Step, Er
     }
     let is_equal = before.value == *after;
     let after = id_first(after)?;
-    let undo = DocumentChange::Replace {
+    let undo = Some(DocumentChange::Replace {
         before: Document {
             id: before.id.clone(),
             value: after.clone(),
             version: None,
         },
         after: before.value.clone(),
-    };
+    });
     let subject = subject(&before.id);
     if is_equal {
         return Ok(Step {
@@ -267,6 +297,10 @@ fn text(collection: &str, operation: &str, arguments: &[Bson]) -> String {
 mod tests {
     use super::*;
 
+    fn orders() -> Place {
+        Place::new(PlaceKind::Collection, ["shop", "orders"])
+    }
+
     fn document(text: &str) -> Document {
         let value = Data::parse(text).unwrap();
         Document {
@@ -281,7 +315,7 @@ mod tests {
             before: document(before),
             after: Data::parse(after).unwrap(),
         };
-        step("orders", &change).unwrap()
+        step(&orders(), &change).unwrap()
     }
 
     /// Returns the arguments of the command without the options.
@@ -355,7 +389,7 @@ mod tests {
             r#"{"_id": 1.0, "a": 1}"#,
         ] {
             let (before, after) = (before.clone(), Data::parse(after).unwrap());
-            let error = step("orders", &DocumentChange::Replace { before, after }).unwrap_err();
+            let error = step(&orders(), &DocumentChange::Replace { before, after }).unwrap_err();
             assert!(error.to_string().contains("_id"), "{error}");
         }
         let unchanged = update(r#"{"_id": 1, "a": 1}"#, r#"{"_id": 1, "a": 1}"#);
@@ -367,26 +401,26 @@ mod tests {
     #[test]
     fn every_change_has_an_opposite() {
         let insert = DocumentChange::Insert(Data::parse(r#"{"a": 1}"#).unwrap());
-        let plan = step("orders", &insert).unwrap();
+        let plan = step(&orders(), &insert).unwrap();
         assert_eq!(
             plan.text.as_deref(),
             Some(r#"db.orders.insertOne({"a": 1})"#)
         );
-        let insert = with_id(&insert);
-        let undo = step("orders", &insert).unwrap().undo;
+        let insert = settled(&insert).unwrap();
+        let undo = step(&orders(), &insert).unwrap().undo.unwrap();
         let DocumentChange::Delete(document) = &undo else {
             panic!("{undo:?}");
         };
         assert_eq!(document.id.type_name(), "ObjectId");
-        assert_eq!(step("orders", &undo).unwrap().undo, insert);
-        let text = step("orders", &undo).unwrap().text.unwrap();
+        assert_eq!(step(&orders(), &undo).unwrap().undo, Some(insert));
+        let text = step(&orders(), &undo).unwrap().text.unwrap();
         assert!(
             text.starts_with(r#"db.orders.deleteOne({"_id": {"$eq": ObjectId("#),
             "{text}"
         );
 
         let change = update(r#"{"_id": 1, "a": 1}"#, r#"{"_id": 1, "b": 1}"#).undo;
-        let back = step("orders", &change).unwrap();
+        let back = step(&orders(), &change.unwrap()).unwrap();
         assert!(
             back.text
                 .unwrap()
@@ -404,6 +438,67 @@ mod tests {
         assert!(check(&place(PlaceKind::TimeSeries), &delete).is_err());
         assert!(check(&place(PlaceKind::View), &insert).is_err());
         let text = DocumentChange::Insert(Data::text("x"));
-        assert!(step("orders", &text).is_err());
+        assert!(step(&orders(), &text).is_err());
+    }
+
+    #[test]
+    fn a_change_calculates_its_values_once() {
+        let new = "{ a: ISODate(), b: [new Date(), { c: UUID() }], d: DBRef('x', ObjectId()) }";
+        let insert = DocumentChange::Insert(Data::parse(new).unwrap());
+        let after = format!("{{ _id: 1, {}", &new[1..]);
+        let replace = DocumentChange::Replace {
+            before: document("{ _id: 1, a: 1 }"),
+            after: Data::parse(&after).unwrap(),
+        };
+        for change in [insert, replace] {
+            let change = settled(&change).unwrap();
+            assert_eq!(settled(&change).unwrap(), change);
+            let [first, second] = [(); 2].map(|()| step(&orders(), &change).unwrap());
+            assert!(!first.text.as_deref().unwrap().contains("()"));
+            assert_eq!(first.text, second.text);
+            assert_eq!(first.command, second.command);
+            let stored = match (&change, first.undo.unwrap()) {
+                (DocumentChange::Insert(value), DocumentChange::Delete(document)) => {
+                    assert_eq!(&document.value, value);
+                    document.value
+                }
+                (DocumentChange::Replace { after, .. }, DocumentChange::Replace { before, .. }) => {
+                    assert_eq!(&before.value, after);
+                    before.value
+                }
+                other => panic!("{other:?}"),
+            };
+            // The condition of the reversal contains the value that the server received.
+            let written = values::from_bson(&to_bson(&stored).unwrap()).unwrap();
+            assert_eq!(written, stored);
+        }
+    }
+
+    #[test]
+    fn some_changes_have_no_reversal() {
+        let heat = Place::new(PlaceKind::TimeSeries, ["shop", "heat"]);
+        let insert = |text: &str| DocumentChange::Insert(Data::parse(text).unwrap());
+        assert_eq!(step(&heat, &insert("{ _id: 1 }")).unwrap().undo, None);
+        let has_undo = |change: DocumentChange| step(&orders(), &change).unwrap().undo.is_some();
+        for (value, expected) in [
+            ("Timestamp(0, 0)", false),
+            ("Timestamp({ t: 0, i: 0 })", false),
+            ("Timestamp(0, 1)", true),
+            ("Timestamp(1, 0)", true),
+            // The server replaces only the outermost fields.
+            ("{ b: Timestamp(0, 0) }", true),
+            ("[Timestamp(0, 0)]", true),
+        ] {
+            let text = format!("{{ _id: 1, a: {value} }}");
+            assert_eq!(has_undo(insert(&text)), expected, "{text}");
+            assert_eq!(has_undo(DocumentChange::Delete(document(&text))), expected);
+            for (before, after) in [("{ _id: 1 }", text.as_str()), (&text, "{ _id: 1 }")] {
+                let change = DocumentChange::Replace {
+                    before: document(before),
+                    after: Data::parse(after).unwrap(),
+                };
+                assert_eq!(has_undo(change), expected, "{text}");
+            }
+        }
     }
 }
