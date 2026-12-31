@@ -114,11 +114,13 @@ impl Documents for Mongo {
         })
     }
 
+    fn settle(&self, content: Data) -> Result<Data, Error> {
+        values::settle(content).map_err(Error::NotPossible)
+    }
+
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
         changes::check(place, changes)?;
-        let steps = changes
-            .iter()
-            .map(|change| changes::step(place.name(), change));
+        let steps = changes.iter().map(|change| changes::step(place, change));
         let steps = steps.collect::<Result<Vec<_>, _>>()?;
         Ok(ChangePlan {
             commands: steps.into_iter().filter_map(|step| step.text).collect(),
@@ -134,17 +136,16 @@ impl Documents for Mongo {
         control: &Control,
     ) -> Result<ChangeReport<DocumentChange>, Error> {
         changes::check(place, changes)?;
-        // The identifiers stay the same if the function sends the commands again.
-        let changes: Vec<DocumentChange> = changes.iter().map(changes::with_id).collect();
+        // The commands, their repetition, and the reversal contain the same values.
+        let changes = changes.iter().map(changes::settled);
+        let changes = changes.collect::<Result<Vec<_>, _>>()?;
         let is_atomic = self.is_atomic(place);
         // An invalid value of a later change prevents all changes.
         for change in &changes {
-            changes::step(place.name(), change)?;
+            changes::step(place, change)?;
         }
         self.hub.change(permit, control, |channel| {
-            let steps = changes
-                .iter()
-                .map(|change| changes::step(place.name(), change));
+            let steps = changes.iter().map(|change| changes::step(place, change));
             let steps = steps.collect::<Result<Vec<_>, _>>();
             let database = place.root().to_owned();
             async move {
