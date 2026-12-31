@@ -1,5 +1,5 @@
-//! The selection after the database accepted new rows. The next command must not concern
-//! another row.
+//! The selection after the database accepted new and changed rows. The next command must not
+//! concern another row.
 
 use gpui_kit::ClipboardItem;
 
@@ -9,6 +9,8 @@ use super::*;
 const CITY: usize = 3;
 /// The position of the column "created_at" in the table of the customers.
 const CREATED_AT: usize = 5;
+/// The position of the column "quantity" in the table of the products of the orders.
+const QUANTITY: usize = 3;
 
 impl Desk<'_> {
     /// Adds a customer without a city. The database chooses a key that is `None`. Returns the
@@ -201,4 +203,38 @@ fn a_duplicate_before_the_new_rows_arrive_keeps_the_selection(cx: &mut TestAppCo
     assert_eq!(desk.selected_rows(), [last]);
     desk.press("cmd-backspace");
     assert_eq!(desk.unfinished_work(), None);
+}
+
+#[gpui_kit::test]
+fn a_row_with_a_new_key_keeps_the_selection(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "order_items");
+    assert_eq!(desk.cell(1, 0), Value::Integer(2));
+    // Another row gets the old key in the same step.
+    desk.edit(1, 0, "-5");
+    desk.edit(2, 0, "2");
+    desk.select(1, QUANTITY);
+    desk.apply_changes();
+    assert_eq!(desk.selected_rows(), [0]);
+    assert_eq!(desk.cell(0, 0), Value::Integer(-5));
+    desk.press("cmd-backspace");
+    let statements = desk.statements();
+    assert_eq!(statements.len(), 1, "{statements:?}");
+    let deletion = r#"DELETE FROM "main"."order_items" WHERE "id" = -5 "#;
+    assert!(statements[0].starts_with(deletion), "{statements:?}");
+}
+
+#[gpui_kit::test]
+fn a_deletion_before_the_changed_row_arrives_succeeds(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "order_items");
+    desk.edit(4, QUANTITY, "77");
+    desk.select(4, QUANTITY);
+    desk.apply_without_the_rows();
+    desk.press_without_an_answer("cmd-backspace");
+    desk.finish();
+    // The statement compares all values, because another user can have changed the row.
+    desk.apply_changes();
+    let count = desk.stored("staging", "SELECT count(*) FROM order_items WHERE id = 5");
+    assert_eq!(count, Value::Integer(0));
 }
