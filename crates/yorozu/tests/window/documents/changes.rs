@@ -233,6 +233,29 @@ fn an_unfinished_text_is_unfinished_work(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_text_of_an_open_cell_is_unfinished_work(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_products();
+    desk.select_document(0, "stock");
+    desk.press("enter");
+    assert_eq!(desk.document_work(), None);
+    let stock = desk.of_grid(Grid::field_text).unwrap();
+    desk.press("cmd-a");
+    desk.write("77");
+    let work = desk.document_work().unwrap();
+    assert!(work.contains("not a change yet"), "{work}");
+    desk.press("cmd-w");
+    assert!(desk.has_element("perform"));
+    desk.click("cancel");
+    // The first text is not a change.
+    desk.press("cmd-a");
+    desk.write(&stock);
+    assert_eq!(desk.document_work(), None);
+    desk.press("escape");
+    assert_eq!(desk.document_work(), None);
+}
+
+#[gpui_kit::test]
 fn a_conflict_shows_the_present_value(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let server = desk.open_products();

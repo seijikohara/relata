@@ -231,6 +231,12 @@ impl DocumentsTab {
             let description = self.pending.describe(self.place.name());
             return Some(format!("{description}. {}", self.pending.explain()));
         }
+        if self.field.as_ref().is_some_and(|field| field.is_changed) {
+            let place = self.place.name();
+            return Some(format!(
+                "The text of a field in {place} is not a change yet."
+            ));
+        }
         self.panel.has_changes().then(|| {
             format!(
                 "The text of a {} in {} is not a change yet.",
@@ -379,6 +385,7 @@ impl DocumentsTab {
                 cx.notify();
             }
             GridEvent::Edit(row, column) => self.edit_cell(*row, *column, window, cx),
+            GridEvent::Change => self.follow_field(cx),
             GridEvent::Accept(step) => self.accept_field(*step, window, cx),
             GridEvent::Cancel => self.cancel_field(window, cx),
         }

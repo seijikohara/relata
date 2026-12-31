@@ -13,7 +13,7 @@ use gpui_kit::{
     Styled as _, Subscription, WeakEntity, Window,
     component::{
         ActiveTheme as _, FocusableExt as _, Sizable as _, Size,
-        input::InputState,
+        input::{InputEvent, InputState},
         menu::{ContextMenuExt as _, PopupMenu},
         table::{DataTable, TableEvent, TableState},
     },
@@ -106,6 +106,8 @@ pub enum GridEvent {
     NeedMore,
     Select,
     Edit(usize, usize),
+    /// The user changed the text of the field.
+    Change,
     /// The user finished the field. The number is the distance to the column to edit next.
     Accept(Option<isize>),
     /// The user closed the field without a change.
@@ -133,6 +135,7 @@ pub(super) struct Editing {
     pub column: usize,
     pub input: Entity<InputState>,
     pub problem: Option<SharedString>,
+    _subscription: Subscription,
 }
 
 pub(super) struct Delegate {
@@ -374,12 +377,18 @@ impl Grid {
             input.select_all(window, cx);
             input.value()
         });
+        let changes = cx.subscribe(&input, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.emit(GridEvent::Change);
+            }
+        });
         self.table.update(cx, |table, cx| {
             table.delegate_mut().editing = Some(Editing {
                 row,
                 column,
                 input,
                 problem: None,
+                _subscription: changes,
             });
             cx.notify();
         });

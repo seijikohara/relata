@@ -25,6 +25,8 @@ pub(super) struct Field {
     pub column: Column,
     /// The text without a change of the user.
     pub initial: SharedString,
+    /// Whether the user loses a text if the field closes.
+    pub is_changed: bool,
 }
 
 impl DocumentsTab {
@@ -69,7 +71,17 @@ impl DocumentsTab {
             origin: self.origin(&content),
             column: column_of,
             initial,
+            is_changed: false,
         });
+    }
+
+    /// Follows the text of the open field.
+    pub(super) fn follow_field(&mut self, cx: &mut Context<Self>) {
+        let text = self.grid.read(cx).field_text(cx);
+        if let Some(field) = &mut self.field {
+            field.is_changed = text.is_some_and(|text| text != field.initial);
+            cx.notify();
+        }
     }
 
     /// Explains why the user cannot change a document, or one of its values.
