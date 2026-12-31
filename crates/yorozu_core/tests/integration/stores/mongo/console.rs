@@ -8,7 +8,7 @@ use yorozu_core::{
 };
 
 use super::{
-    documents::SHORT,
+    documents::{SHORT, create_numbers},
     server::{Mongo, collection, find, group, open_cursors, open_operations, single, try_open},
 };
 use crate::servers::wait_until;
@@ -339,13 +339,7 @@ fn of_mongo_runs_the_commands_that_yorozu_writes() {
 fn of_mongo_stops_at_the_limit() {
     let server = Mongo::start(Default::default());
     let name = "shop";
-    let range = doc! { "$range": [0, 5_000] };
-    let numbers = doc! { "$map": { "input": range, "in": { "_id": "$$this" } } };
-    let pipeline = [doc! { "$documents": numbers }, doc! { "$out": "numbers" }].to_vec();
-    server.run(
-        name,
-        doc! { "aggregate": 1, "pipeline": pipeline, "cursor": {} },
-    );
+    create_numbers(&server, name, 5_000);
     let store = server.open();
     for (text, expected, is_truncated) in [
         ("db.numbers.find()", LIMIT, true),

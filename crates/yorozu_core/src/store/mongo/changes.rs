@@ -138,7 +138,7 @@ fn replace(collection: &str, before: &Document, after: &Data) -> Result<Step, Er
 }
 
 /// Creates a condition and a change for only the fields that differ. Returns `None` if
-/// the server cannot create the document `after` in this way.
+/// an update of single fields cannot create the document `after`.
 fn fields_only(before: &Document, after: &Data) -> Result<Option<(Fields, Fields)>, Error> {
     let (Some(old), Some(new)) = (before.value.fields(), after.fields()) else {
         return Ok(None);

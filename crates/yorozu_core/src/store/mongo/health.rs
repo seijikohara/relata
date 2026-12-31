@@ -74,7 +74,7 @@ impl Health {
     }
 
     /// Returns a number that changes after the loss of a server. A cursor from an earlier
-    /// time can belong to the lost server, and the driver would wait for this server.
+    /// time can belong to the lost server, and the driver would wait for its return.
     pub fn losses(&self) -> u64 {
         self.losses.load(Ordering::Acquire)
     }

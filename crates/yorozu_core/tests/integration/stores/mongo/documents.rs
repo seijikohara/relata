@@ -54,15 +54,10 @@ fn read_all(
 }
 
 /// Creates documents with the numbers from 0 as identifiers.
-fn create_numbers(server: &Mongo, database: &str, count: i32) -> Place {
-    let number = doc! { "_id": "$$this", "group": { "$mod": ["$$this", 7] } };
-    let input = doc! { "$range": [0, count] };
-    let documents = doc! { "$documents": { "$map": { "input": input, "in": number } } };
-    let pipeline = [documents, doc! { "$out": "numbers" }].to_vec();
-    server.run(
-        database,
-        doc! { "aggregate": 1, "pipeline": pipeline, "cursor": {} },
-    );
+pub fn create_numbers(server: &Mongo, database: &str, count: i32) -> Place {
+    let numbers = (0..count).map(|number| doc! { "_id": number, "group": number % 7 });
+    let numbers: Vec<_> = numbers.collect();
+    server.run(database, doc! { "insert": "numbers", "documents": numbers });
     collection(database, "numbers")
 }
 

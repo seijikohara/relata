@@ -130,9 +130,13 @@ fn of_mongo_accept_changes_only_on_the_primary_server() {
             .any(|server| open_operations(server, "shop") > 0)
     };
     let control = Control::default();
+    let slow = DocumentQuery {
+        filter: "{ $where: 'while (true) {}' }".to_owned(),
+        sort: Vec::new(),
+        page_size: 1,
+    };
     thread::scope(|scope| {
-        let slow = "{ $where: 'while (true) {}' }";
-        let running = scope.spawn(|| documents.count(&place, slow, &control));
+        let running = scope.spawn(|| documents.page(&place, &slow, None, &control));
         wait_until(is_active);
         assert_eq!(open_operations(&servers[0], "shop"), 0);
         let start = Instant::now();
