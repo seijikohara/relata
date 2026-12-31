@@ -16,8 +16,12 @@ mod demo;
 mod documents;
 mod keys;
 mod parts;
+mod search;
 
-use demo::stores::{CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, SESSIONS};
+use demo::stores::{
+    CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, SEARCH, SESSIONS,
+    SearchServer,
+};
 
 use std::{fs::File, io::BufWriter, path::Path, sync::Arc, time::Duration};
 
@@ -412,6 +416,18 @@ const OTHER: &[(&str, Act)] = &[
         scene.keys_group_deletion()
     }),
     ("other-keys-password", |scene| scene.keys_password()),
+    ("other-search-documents", |scene| scene.search_documents()),
+    ("other-search-query", |scene| scene.search_query()),
+    ("other-search-order", |scene| scene.search_order()),
+    ("other-search-review", |scene| scene.search_review()),
+    ("other-search-structure", |scene| scene.search_structure()),
+    ("other-search-stream", |scene| scene.search_stream()),
+    ("other-search-requests", |scene| scene.search_requests()),
+    ("other-search-indexes", |scene| scene.search_indexes()),
+    ("other-search-problem", |scene| scene.search_problem()),
+    ("other-search-danger", |scene| scene.search_danger()),
+    ("other-search-examples", |scene| scene.search_examples()),
+    ("other-search-connection", |scene| scene.search_connection()),
     ("other-commands", |scene| {
         scene.connect()?;
         scene.press("cmd-k")

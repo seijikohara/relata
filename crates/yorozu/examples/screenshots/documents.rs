@@ -25,7 +25,7 @@ impl Scene<'_> {
     }
 
     /// Changes the tab with the documents.
-    fn documents(
+    pub fn documents(
         &mut self,
         act: impl FnOnce(&mut DocumentsTab, &mut Window, &mut Context<DocumentsTab>),
     ) -> Result<()> {
@@ -51,11 +51,11 @@ impl Scene<'_> {
         column.with_context(|| format!("The table has no column {title}"))
     }
 
-    fn select_document(&mut self, row: usize, title: &str) -> Result<()> {
+    pub fn select_document(&mut self, row: usize, title: &str) -> Result<()> {
         self.select_value(row, title).map(|_| ())
     }
 
-    fn change_document(&mut self, row: usize, title: &str, text: &'static str) -> Result<()> {
+    pub fn change_document(&mut self, row: usize, title: &str, text: &'static str) -> Result<()> {
         self.select_document(row, title)?;
         self.press("enter cmd-a")?;
         self.write(text)?;
