@@ -17,8 +17,8 @@ use gpui_kit::{
 use yorozu_core::ChangeKind;
 
 use super::{
-    Conflict, Current, Description, Direction, FieldChange, Review, SHOWN_CHANGES, State, Subject,
-    separator,
+    Conflict, Current, Description, Direction, End, FieldChange, Review, SHOWN_CHANGES, State,
+    Subject, separator,
 };
 use crate::{
     assets::IconName,
@@ -40,6 +40,10 @@ const NOT_ATOMIC: &str =
     "The server applies the changes one after the other, and stops at the first failure.";
 const UNDO: &str =
     "If Yorozu can restore the earlier content, it offers to undo the changes afterwards.";
+const UNCLEAR: &str = "The server possibly has the changes. Close the sheet, and check the data. \
+                       Then apply the changes again, or discard them.";
+const UNCLEAR_UNDO: &str = "The server possibly has the earlier content again. Check the data \
+                            before you undo the changes again.";
 const NO_COMMANDS: &str = "The changes have no effect, so the server receives no command.";
 
 /// A part of a change with the present value after a conflict.
@@ -125,6 +129,18 @@ fn label(description: &Description, lines: &[Line], problem: Option<&str>) -> St
         label.push_str(&format!("\n{problem}"));
     }
     label
+}
+
+/// Shows a sentence that VoiceOver reads when it appears.
+fn status(id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
+    let text = text.into();
+    div()
+        .id(id)
+        .role(Role::Status)
+        .aria_label(text.clone())
+        .test_support()
+        .min_w_0()
+        .child(text)
 }
 
 fn render_line(line: &Line, cx: &App) -> AnyElement {
@@ -306,6 +322,16 @@ impl<S: Subject> Review<S> {
             let red = cx.theme().red;
             let text = div().min_w_0().child(failure.message.clone());
             banners.push(banner(IconName::CircleAlert, red, text, cx).into_any_element());
+            if failure.end == End::Unclear {
+                let text = match self.direction {
+                    Direction::Apply => UNCLEAR,
+                    Direction::Undo => UNCLEAR_UNDO,
+                };
+                let content = status("unclear-end", text);
+                let yellow = cx.theme().yellow;
+                let banner = banner(IconName::TriangleAlert, yellow, content, cx);
+                banners.push(banner.into_any_element());
+            }
             if self.applied > 0 {
                 banners.push(self.render_progress(cx));
             }
@@ -349,15 +375,7 @@ impl<S: Subject> Review<S> {
             .min_w_0()
             .gap_2()
             .justify_between()
-            .child(
-                div()
-                    .id("progress")
-                    .role(Role::Status)
-                    .aria_label(text.clone())
-                    .test_support()
-                    .min_w_0()
-                    .child(text),
-            )
+            .child(status("progress", text))
             .children(undo);
         let yellow = cx.theme().yellow;
         banner(IconName::TriangleAlert, yellow, content, cx).into_any_element()
@@ -380,12 +398,11 @@ impl<S: Subject> Review<S> {
                 (stop, Some(apply.loading(true)))
             }
             State::Idle | State::Failed(_) => {
-                let is_incomplete = self.is_incomplete();
                 let close = Button::new("close-changes")
                     .outline()
                     .label("Close")
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-                let perform = if is_incomplete {
+                let perform = if !self.can_send() {
                     None
                 } else if is_protected {
                     let button = Button::new("allow-changes")
@@ -405,8 +422,9 @@ impl<S: Subject> Review<S> {
                 (close, perform)
             }
         };
-        let can_discard =
-            self.direction == Direction::Apply && !self.is_running() && !self.is_incomplete();
+        let can_discard = self.direction == Direction::Apply
+            && !self.is_running()
+            && self.end() != Some(End::Incomplete);
         h_flex()
             .gap_2()
             .when(can_discard, |this| {
@@ -425,7 +443,7 @@ impl<S: Subject> Review<S> {
 
 impl<S: Subject> Render for Review<S> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_protected = !self.request.store.allows_changes() && !self.is_incomplete();
+        let is_protected = !self.request.store.allows_changes() && self.can_send();
         v_flex()
             .gap_4()
             .child(

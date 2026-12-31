@@ -48,7 +48,6 @@ const WIDTH: f32 = 880.;
 const SHOWN_CHANGES: usize = 300;
 /// The number of characters of a command on the sheet.
 const SHOWN_CHARACTERS: usize = 20_000;
-const CHECK_DATA: &str = "Check the data before you apply the changes again.";
 
 /// The kind of the changes, and the place that they concern.
 pub trait Subject: Clone + Send + Sync + 'static {
@@ -144,7 +143,9 @@ pub enum ReviewEvent {
     /// closes now, for `unfinished_work`. The next event `Working(None)` ends the work.
     Working(Option<String>),
     /// The server performed the first changes of the list. The owner removes the same
-    /// number of changes from the start of its list, and reads the content again.
+    /// number of changes from the start of its list, and reads the content again. The number
+    /// is 0 if the server possibly has the changes of the list. They stay in the list, and the
+    /// user decides after a look at the present content.
     Applied(usize),
     /// The server possibly performed a part of the changes, and nobody knows which part. The
     /// owner removes this number of changes from the start of its list, and reads the content
@@ -246,9 +247,32 @@ struct Failure {
     position: Option<usize>,
     /// The present content for the changes that can have a conflict.
     conflicts: Vec<Conflict>,
-    /// Whether the server possibly performed a part of the changes. The user cannot send
-    /// them again.
-    is_incomplete: bool,
+    end: End,
+}
+
+/// What Yorozu knows about the remaining changes after a failure.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// The server does not have the changes.
+    Refused,
+    /// The connection ended before the answer, so the server has the changes or not.
+    Unclear,
+    /// The server possibly performed a part of the changes. The user cannot send them again.
+    Incomplete,
+}
+
+impl End {
+    fn of(error: &Error) -> Self {
+        match error {
+            Error::Incomplete(_) => Self::Incomplete,
+            // Yorozu cannot tell whether the connection ended before the server received the
+            // changes.
+            Error::CommitUnknown | Error::ConnectionLost(_) | Error::CancelFailed(_) => {
+                Self::Unclear
+            }
+            _ => Self::Refused,
+        }
+    }
 }
 
 struct Review<S: Subject> {
@@ -399,23 +423,28 @@ fn describe<S: Subject>(request: &Request<S>) -> Vec<Description> {
         .collect()
 }
 
-/// Explains a failure. The server can still perform the changes after a cancellation without
-/// an answer.
-fn explain(error: &Error) -> String {
-    match error {
-        Error::CancelFailed(_) => format!("{error} {CHECK_DATA}"),
-        error => error.to_string(),
-    }
-}
-
 impl<S: Subject> Review<S> {
     fn is_running(&self) -> bool {
         matches!(self.state, State::Running(_))
     }
 
-    /// Returns whether the sheet can only close.
-    fn is_incomplete(&self) -> bool {
-        matches!(&self.state, State::Failed(failure) if failure.is_incomplete)
+    /// Returns what Yorozu knows about the changes after a failure.
+    fn end(&self) -> Option<End> {
+        match &self.state {
+            State::Failed(failure) => Some(failure.end),
+            _ => None,
+        }
+    }
+
+    /// Returns whether the sheet can send its changes. After an unclear end, the user looks at
+    /// the content first, and opens the sheet again. Only the sheet has the changes of a
+    /// reversal, so they stay possible.
+    fn can_send(&self) -> bool {
+        match self.end() {
+            Some(End::Incomplete) => false,
+            Some(End::Unclear) => self.direction == Direction::Undo,
+            Some(End::Refused) | None => true,
+        }
     }
 
     /// Explains what happens if the app quits while the server receives the changes.
@@ -435,7 +464,7 @@ impl<S: Subject> Review<S> {
     }
 
     fn perform(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_running() || self.is_incomplete() || self.request.changes.is_empty() {
+        if self.is_running() || !self.can_send() || self.request.changes.is_empty() {
             return;
         }
         let control = Control::default();
@@ -462,17 +491,20 @@ impl<S: Subject> Review<S> {
         let Outcome { report, conflicts } = outcome;
         let count = self.request.changes.len();
         let applied = report.applied.min(count);
-        let is_incomplete = applied < count && matches!(report.failure, Some(Error::Incomplete(_)));
+        let end = report.failure.as_ref().filter(|_| applied < count);
+        let end = end.map_or(End::Refused, End::of);
         self.state = State::Idle;
         (self.report)(ReviewEvent::Working(None), window, cx);
         let event = match self.direction {
-            Direction::Apply if is_incomplete && self.plan.is_atomic => {
+            Direction::Apply if end == End::Incomplete && self.plan.is_atomic => {
                 Some(ReviewEvent::Incomplete(count))
             }
             // The server stopped during the change after the last complete one.
-            Direction::Apply if is_incomplete => Some(ReviewEvent::Incomplete(applied + 1)),
+            Direction::Apply if end == End::Incomplete => {
+                Some(ReviewEvent::Incomplete(applied + 1))
+            }
             Direction::Apply if applied > 0 => Some(ReviewEvent::Applied(applied)),
-            Direction::Undo if applied > 0 || is_incomplete => Some(ReviewEvent::Reverted),
+            Direction::Undo if applied > 0 || end != End::Refused => Some(ReviewEvent::Reverted),
             _ => None,
         };
         if applied > 0 {
@@ -489,6 +521,9 @@ impl<S: Subject> Review<S> {
         if let Some(event) = event {
             (self.report)(event, window, cx);
         }
+        if self.direction == Direction::Apply && end == End::Unclear {
+            (self.report)(ReviewEvent::Applied(0), window, cx);
+        }
         let error = match report.failure {
             Some(error) if applied < count => error,
             // The server has all changes, so the error is only a warning.
@@ -498,18 +533,18 @@ impl<S: Subject> Review<S> {
                 return;
             }
         };
-        let is_refused = !self.plan.is_atomic && error != Error::Canceled;
+        let is_refused = !self.plan.is_atomic && error != Error::Canceled && end != End::Unclear;
         self.state = State::Failed(Failure {
-            message: explain(&error).into(),
+            message: error.to_string().into(),
             position: is_refused.then_some(0),
             conflicts,
-            is_incomplete,
+            end,
         });
         if applied > 0 {
             self.show_remaining(window, cx);
         }
-        if is_incomplete {
-            // The button that sends the changes disappears.
+        if end != End::Refused {
+            // The Return key must not send the changes again.
             self.focus[0].focus(window, cx);
         }
         cx.notify();
@@ -605,11 +640,18 @@ impl<S: Subject> Review<S> {
     /// Removes the changes after a question.
     fn ask_to_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let count = format::count(self.request.changes.len(), "change");
+        let explanation = if self.end() == Some(End::Unclear) {
+            "Yorozu removes the changes from the tab. The server possibly has them already, and \
+             Yorozu does not revert them there."
+        } else {
+            // The server can have them from an earlier attempt without an answer.
+            "Yorozu removes the changes from the tab, and does not send them to the server."
+        };
         let review = cx.weak_entity();
         Dialog::new(format!("Discard {count}?"), "Discard")
             .dangerous()
             .confirm(
-                "Yorozu removes the changes from the tab. The server does not have them.",
+                explanation,
                 move |window, cx| {
                     let _ = review.update(cx, |review, cx| {
                         (review.report)(ReviewEvent::Discarded, window, cx);
@@ -625,14 +667,6 @@ impl<S: Subject> Review<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_unclear_end_asks_for_a_check() {
-        let error = Error::CancelFailed("The server did not answer.".to_owned());
-        assert!(explain(&error).ends_with(CHECK_DATA));
-        let refusal = Error::NotPossible("The server is a replica.".to_owned());
-        assert_eq!(explain(&refusal), refusal.to_string());
-    }
 
     #[test]
     fn the_text_of_the_commands_has_a_limit() {

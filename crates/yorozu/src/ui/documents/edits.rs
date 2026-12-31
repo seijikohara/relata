@@ -390,6 +390,10 @@ impl DocumentsTab {
     fn handle_review(&mut self, event: ReviewEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ReviewEvent::Working(work) => self.writing = work.map(SharedString::from),
+            ReviewEvent::Applied(0) => {
+                self.pending.doubt();
+                self.reload(window, cx);
+            }
             // The server can have a part of an incomplete change, so the user decides again after
             // the table shows the present content.
             ReviewEvent::Applied(count) | ReviewEvent::Incomplete(count) => {

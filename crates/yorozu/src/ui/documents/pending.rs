@@ -69,6 +69,8 @@ pub struct Pending {
     future: Vec<Vec<Change>>,
     /// The number of the next new document.
     next: u64,
+    /// Whether the server possibly has the changes, because it did not answer.
+    is_unclear: bool,
 }
 
 impl Pending {
@@ -85,6 +87,20 @@ impl Pending {
         self.changes.get(*self.positions.get(key)?)
     }
 
+    /// Remembers that the server possibly has the changes.
+    pub fn doubt(&mut self) {
+        self.is_unclear = true;
+    }
+
+    /// Explains whether the database has the changes.
+    pub fn explain(&self) -> &'static str {
+        if self.is_unclear {
+            "The database possibly has them already."
+        } else {
+            "The database does not have them yet."
+        }
+    }
+
     /// Returns a number for a new document.
     pub fn take_number(&mut self) -> u64 {
         self.next += 1;
@@ -94,6 +110,9 @@ impl Pending {
     /// Adds changes, or replaces the changes of the same rows. The user undoes all of them
     /// with one step.
     pub fn put(&mut self, changes: impl IntoIterator<Item = Change>) {
+        if self.changes.is_empty() {
+            self.is_unclear = false;
+        }
         self.step(|list, positions| {
             for change in changes {
                 let key = change.key();
@@ -170,6 +189,7 @@ impl Pending {
     /// Forgets the first changes, because the server has them. The earlier states have them
     /// too, so "Undo" cannot use the earlier states.
     pub fn forget(&mut self, count: usize) {
+        self.is_unclear = false;
         self.changes.drain(..count.min(self.changes.len()));
         self.past.clear();
         self.future.clear();

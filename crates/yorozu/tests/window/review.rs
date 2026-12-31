@@ -627,3 +627,133 @@ fn incomplete_changes_do_not_reach_the_server_again(cx: &mut TestAppContext) {
     assert!(!desk.shows("apply-changes"));
     assert!(desk.shows("close-changes"));
 }
+
+/// The failures after which the server possibly has the changes.
+fn unclear_ends() -> [Error; 3] {
+    [
+        Error::CommitUnknown,
+        Error::ConnectionLost("The server closed the connection.".to_owned()),
+        Error::CancelFailed("The server did not answer.".to_owned()),
+    ]
+}
+
+#[gpui_kit::test]
+fn an_unclear_end_asks_for_a_check(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let product = read(&server).remove(0);
+    for error in unclear_ends() {
+        server.fail_next(Request::Apply, error);
+        let changes = vec![stock(&product, 1_001)];
+        let events = desk.review(CATALOG, DocumentChanges(products()), changes);
+        assert!(!desk.shows("unclear-end"));
+        desk.click("apply-changes");
+        // The tab keeps the change, and reads the content again.
+        assert_eq!(results(&events), [ReviewEvent::Applied(0)]);
+        let text = desk.act(|window, _| window.find("unclear-end").label().unwrap().to_string());
+        assert!(text.contains("possibly has the changes"), "{text}");
+        // The user checks the data before the next attempt.
+        assert!(!desk.shows("apply-changes"));
+        assert!(desk.change(0).is_some());
+        desk.press("enter");
+        assert!(!desk.shows("discard-changes"));
+        assert_eq!(results(&events), []);
+    }
+    // A refusal is clear.
+    server.fail_next(Request::Apply, Error::NotPossible("No.".to_owned()));
+    let changes = vec![stock(&product, 1_001)];
+    let events = desk.review(CATALOG, DocumentChanges(products()), changes);
+    desk.click("apply-changes");
+    assert!(!desk.shows("unclear-end"));
+    assert_eq!(results(&events), []);
+    desk.click("apply-changes");
+    assert_eq!(results(&events), [ReviewEvent::Applied(1)]);
+}
+
+#[gpui_kit::test]
+fn the_user_can_discard_unclear_changes(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_sessions();
+    server.put("a", KeyItems::Text(b"1".into()));
+    for error in unclear_ends() {
+        server.fail_next(Request::Apply, error);
+        let events = desk.review(SESSIONS, keys(), vec![set_text("a", "1", "2")]);
+        desk.click("apply-changes");
+        assert!(desk.shows("unclear-end"));
+        assert!(!desk.shows("apply-changes"));
+        desk.click("discard-changes");
+        desk.click("perform");
+        assert_eq!(
+            results(&events),
+            [ReviewEvent::Applied(0), ReviewEvent::Discarded]
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn the_keys_stay_in_the_list_after_an_unclear_end(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_sessions();
+    let hash = |fields: &[(&str, &str)]| {
+        let fields = fields.iter();
+        KeyItems::Hash(fields.map(|(f, v)| ((*f).into(), (*v).into())).collect())
+    };
+    server.put("only:one", hash(&[("a", "1")]));
+    desk.open_place(SESSIONS, &Place::new(PlaceKind::KeySpace, ["0"]));
+    desk.press("cmd-f");
+    desk.write("only:one");
+    desk.press("enter");
+    while desk.shows("more-keys") {
+        desk.click("more-keys");
+    }
+    desk.click(("key", 0_usize));
+    let tab = desk.cx.update(|cx| desk.shell.read(cx).keys().cloned());
+    let tab = tab.expect("the tab shows keys");
+    let grid = desk.cx.update(|cx| tab.read(cx).grid().clone());
+    desk.act(|window, cx| {
+        grid.update(cx, |grid, cx| grid.select(0, 1, cx));
+        gpui_kit::Focusable::focus_handle(&grid, cx).focus(window, cx);
+    });
+    for key in ["enter", "cmd-a"] {
+        desk.press(key);
+    }
+    desk.write("2");
+    desk.press("enter");
+    let commands = desk.cx.update(|cx| tab.read(cx).commands());
+    assert_eq!(commands.len(), 3, "{commands:?}");
+
+    server.put("only:one", hash(&[("a", "1"), ("b", "1")]));
+    let lost = Error::CancelFailed("The server did not answer.".to_owned());
+    server.fail_next(Request::Apply, lost);
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    assert!(desk.shows("unclear-end"));
+    assert!(!desk.shows("apply-changes"));
+    desk.click("close-changes");
+    assert_eq!(desk.cx.update(|cx| tab.read(cx).commands()), commands);
+    // The tab shows the present fields of the server.
+    let rows = desk.cx.update(|cx| grid.read(cx).rows(cx).len());
+    assert_eq!(rows, 2);
+}
+
+#[gpui_kit::test]
+fn an_unclear_reversal_stays_possible(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let before = numbers(&server);
+    let product = read(&server).remove(0);
+    let changes = vec![stock(&product, 1_001)];
+    let events = desk.review(CATALOG, DocumentChanges(products()), changes);
+    desk.click("apply-changes");
+    desk.click("continue");
+    server.fail_next(Request::Apply, Error::CommitUnknown);
+    desk.click("apply-changes");
+    assert_eq!(
+        results(&events),
+        [ReviewEvent::Applied(1), ReviewEvent::Reverted]
+    );
+    assert!(desk.shows("unclear-end"));
+    // Only the sheet has the changes that restore the earlier content.
+    desk.click("apply-changes");
+    assert_eq!(numbers(&server), before);
+}

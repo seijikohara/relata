@@ -229,9 +229,7 @@ impl DocumentsTab {
         }
         if !self.pending.is_empty() {
             let description = self.pending.describe(self.place.name());
-            return Some(format!(
-                "{description}. The database does not have them yet."
-            ));
+            return Some(format!("{description}. {}", self.pending.explain()));
         }
         self.panel.has_changes().then(|| {
             format!(

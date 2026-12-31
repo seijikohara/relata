@@ -245,6 +245,34 @@ fn an_incomplete_change_leaves_the_list(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_unclear_change_stays_in_the_list(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_products();
+    let id = on_server(&server, 1, "_id").unwrap();
+    desk.edit_document(0, "stock", "77");
+    server.change(&collection(PRODUCTS), &id, "stock", Data::integer(5));
+    let lost = Error::ConnectionLost("The server closed the connection.".to_owned());
+    server.fail_next(Request::Apply, lost);
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    desk.click("close-changes");
+    // The table shows the present content.
+    assert_eq!(desk.document_value(1, "stock"), Some(Data::integer(5)));
+    assert_eq!(
+        desk.pending_documents().unwrap(),
+        "1 change in products: 1 updated"
+    );
+    let work = desk.document_work().unwrap();
+    assert!(work.contains("possibly has them"), "{work}");
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    assert_eq!(on_server(&server, 0, "stock"), Some(Data::integer(77)));
+    desk.edit_document(0, "stock", "78");
+    let work = desk.document_work().unwrap();
+    assert!(work.contains("does not have them yet"), "{work}");
+}
+
+#[gpui_kit::test]
 fn a_protected_connection_asks_before_the_changes(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.protect(CATALOG);
