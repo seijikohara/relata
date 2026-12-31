@@ -215,30 +215,48 @@ impl DocumentsTab {
         Some((row, column))
     }
 
-    /// Moves the field to its document after the rows changed.
+    /// Moves the field to its document and its column after the content of the table changed.
     pub(super) fn place_field(&mut self, cx: &mut Context<Self>) {
-        if let Some((row, _)) = self.field_position(cx) {
-            self.grid.update(cx, |grid, cx| grid.move_field(row, cx));
+        if let Some((row, column)) = self.field_position(cx) {
+            self.grid
+                .update(cx, |grid, cx| grid.move_field(row, column, cx));
         }
     }
 
     /// Closes the field if the table does not show its document or its column any more. The
-    /// text becomes a change, and the user can copy a text without a value.
+    /// text for a missing document becomes a change. The text for a missing column becomes no
+    /// change, because the document has another form now. The user can copy a text that is not
+    /// in the list of changes.
     pub(super) fn leave_lost_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.field.is_none() || self.field_position(cx).is_some() {
+        let Some(field) = &self.field else {
+            return;
+        };
+        if self.field_position(cx).is_some() {
             return;
         }
         let text = self.grid.read(cx).field_text(cx).unwrap_or_default();
-        if self.settle_field(window, cx) {
-            return;
-        }
-        let problem = self.grid.read(cx).problem(cx).unwrap_or_default();
+        let message = if self.position(&field.origin.key, cx).is_some() {
+            if text == field.initial {
+                self.cancel_field(window, cx);
+                return;
+            }
+            format!(
+                "The table does not show the field “{}” any more. Your text is not in the list of \
+                 changes.",
+                field.column.title()
+            )
+        } else {
+            if self.settle_field(window, cx) {
+                return;
+            }
+            let problem = self.grid.read(cx).problem(cx).unwrap_or_default();
+            format!(
+                "The table does not show the {} any more, and the text is not a valid value. \
+                 {problem}",
+                self.words.one
+            )
+        };
         self.cancel_field(window, cx);
-        let message = format!(
-            "The table does not show the {} or its field any more, and the text is not a valid \
-             value. {problem}",
-            self.words.one
-        );
         let copy = move |window: &mut Window, cx: &mut gpui_kit::App| {
             copy(text.to_string(), "the text", window, cx);
         };

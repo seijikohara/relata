@@ -1,6 +1,7 @@
 //! The tab with the documents of a collection, or with the parts of a graph.
 
 mod changes;
+mod columns;
 mod editing;
 mod files;
 mod graph;

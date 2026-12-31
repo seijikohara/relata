@@ -15,6 +15,7 @@ mod panel;
 pub mod pending;
 mod reading;
 mod render;
+mod selection;
 mod structure;
 mod values;
 
@@ -348,21 +349,9 @@ impl DocumentsTab {
         let rows = self.rows();
         // The new rows are the last ones, so the user asks for the next page.
         let has_more = self.content.next.is_some() && !self.has_new_rows();
-        let selected = self.selected_row(cx).map(|row| row.key);
         self.grid.update(cx, |grid, cx| {
-            let column = grid.selected_cell(cx).map(|(_, column)| column);
             let columns = self.content.columns.list();
             grid.set_content(columns, &self.query.order, rows, has_more, cx);
-            // Another number of documents moves the selected one.
-            let position = grid
-                .rows(cx)
-                .iter()
-                .position(|row| Some(&row.key) == selected.as_ref());
-            if let (Some(row), Some(column)) = (position, column)
-                && grid.selected_cell(cx) != Some((row, column))
-            {
-                grid.select(row, column, cx);
-            }
         });
         self.place_field(cx);
         self.update_panel(cx);
