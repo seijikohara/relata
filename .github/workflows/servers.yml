@@ -1,0 +1,55 @@
+name: Servers
+
+on:
+  push:
+    # Temporary: the feature branches run the workflow during the development.
+    branches: [develop, "feat/stores*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Every commit on develop keeps its result. Another branch needs only the latest.
+  group: servers-${{ github.ref == 'refs/heads/develop' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test with servers
+    # The tests need no part of macOS. The servers have official builds for Linux.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # All pull requests can read the cache of the default branch.
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Get MySQL and PostgreSQL
+        # The image of the runner contains both. MySQL gets a folder of its own, because
+        # the program expects the messages next to itself.
+        run: |
+          servers="$RUNNER_TEMP/servers"
+          mkdir -p "$servers/mysql/bin" "$servers/mysql/share"
+          cp /usr/sbin/mysqld "$servers/mysql/bin/"
+          cp -R /usr/share/mysql/. "$servers/mysql/share/"
+          postgres=$(ls -d /usr/lib/postgresql/*/bin/postgres | tail -n 1)
+          "$servers/mysql/bin/mysqld" --version
+          "$postgres" --version
+          {
+            echo "YOROZU_TEST_MYSQLD=$servers/mysql/bin/mysqld"
+            echo "YOROZU_TEST_POSTGRES=$postgres"
+          } >> "$GITHUB_ENV"
+      - name: Test
+        # SQL Server has license terms that a person has to accept.
+        run: >-
+          cargo test -p yorozu_core --locked --test integration --
+          --ignored --skip speed:: --skip sql_server::
