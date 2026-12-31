@@ -38,7 +38,7 @@ use crate::{
     format,
     theme::BODY,
     ui::{
-        dialogs::{Explanation, hint, take_focus},
+        dialogs::{Explanation, hint},
         notices,
     },
 };
@@ -496,13 +496,13 @@ impl Export {
                     .label("Cancel")
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
-            .child(take_focus(
+            .child(
                 Button::new("export-file")
                     .primary()
+                    .track_focus(&self.focus)
                     .label("Choose a file…")
                     .on_click(cx.listener(|this, _, window, cx| this.select_file(window, cx))),
-                &self.focus,
-            ))
+            )
     }
 }
 

@@ -26,7 +26,7 @@ use crate::{
     model::Entry,
     theme::{BODY, CAPTION},
     ui::{
-        dialogs::{hint, protection, take_focus},
+        dialogs::{hint, protection},
         elements::{boxed_alert, caption},
     },
 };
@@ -333,8 +333,8 @@ impl Sheet {
             .label("Cancel")
             .on_click(|_, window, cx| window.close_dialog(cx));
         buttons
-            .child(take_focus(cancel, &self.focus[0]))
-            .child(take_focus(perform, &self.focus[1]))
+            .child(cancel.track_focus(&self.focus[0]))
+            .child(perform.track_focus(&self.focus[1]))
             .into_any_element()
     }
 }

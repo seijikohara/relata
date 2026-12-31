@@ -30,7 +30,7 @@ use super::{
 use crate::{
     theme::BODY,
     ui::{
-        dialogs::{Explanation, hint, take_focus},
+        dialogs::{Explanation, hint},
         documents::json,
         exchange::export::{self, Insert, Request, Source},
         notices,
@@ -312,16 +312,16 @@ impl Render for Export {
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(take_focus(
+                    .child(
                         Button::new("export-file")
                             .primary()
+                            .track_focus(&self.focus)
                             .label("Choose a file…")
                             .disabled(self.is_running)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.select_file(window, cx)),
                             ),
-                        &self.focus,
-                    )),
+                    ),
             )
     }
 }

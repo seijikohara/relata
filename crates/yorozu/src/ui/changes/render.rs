@@ -26,7 +26,7 @@ use crate::{
     format,
     theme::{BODY, CAPTION, pending_color},
     ui::{
-        dialogs::{protection, take_focus},
+        dialogs::protection,
         elements::{alert, banner, caption, copy, icon_button, tag},
     },
 };
@@ -462,8 +462,8 @@ impl<S: Subject> Review<S> {
                 this.child(discard)
             })
             .child(div().flex_1())
-            .child(take_focus(close, &self.focus[0]))
-            .children(perform.map(|perform| take_focus(perform, &self.focus[1])))
+            .child(close.track_focus(&self.focus[0]))
+            .children(perform.map(|perform| perform.track_focus(&self.focus[1])))
             .into_any_element()
     }
 }

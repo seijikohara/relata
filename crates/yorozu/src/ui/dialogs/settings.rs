@@ -26,7 +26,6 @@ use crate::{
     model::History,
     settings::{PAGE_SIZES, RESULT_LIMITS, Settings, Values},
     theme::{BODY, CAPTION, TITLE},
-    ui::repeats::ignore_foreign_repeats,
 };
 
 const WIDTH: Rems = rems(50.);
@@ -132,7 +131,7 @@ impl Render for SettingsView {
         let height = HEIGHT.to_pixels(window.rem_size()).min(space);
         let theme = cx.theme();
         // The dialog is in front of the content of the window, which has the same commands.
-        text_size_commands(ignore_foreign_repeats(div()))
+        text_size_commands(div())
             .key_context(WINDOW_CONTEXT)
             .h(height)
             .rounded(theme.radius)

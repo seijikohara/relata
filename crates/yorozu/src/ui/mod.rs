@@ -16,7 +16,7 @@ mod history;
 pub mod keys;
 pub(crate) mod notices;
 pub mod palette;
-mod repeats;
+pub mod repeats;
 pub mod shell;
 mod sidebar;
 pub mod sql;

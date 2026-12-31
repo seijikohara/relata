@@ -48,10 +48,6 @@ impl Desk<'_> {
         });
     }
 
-    pub(super) fn has_dialog(&mut self) -> bool {
-        self.act(|window, cx| window.has_active_dialog(cx))
-    }
-
     /// Opens a table, and changes one of its values.
     fn start_work(&mut self) {
         self.open("staging", "customers");

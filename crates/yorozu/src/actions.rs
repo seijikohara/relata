@@ -6,6 +6,8 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
+use crate::ui::repeats;
+
 /// The key context of the main window.
 pub const WINDOW_CONTEXT: &str = "Yorozu";
 /// The key context of the tree in the sidebar.
@@ -151,6 +153,7 @@ pub struct ShowTab(pub usize);
 
 /// Registers the commands that work without a window, the keys, and the menus.
 pub fn init(cx: &mut App) {
+    repeats::init(cx);
     // A dialog has the focus outside the window content, so this handler gets its
     // keys. AppKit asks `QuitQuestion` before the app quits.
     cx.on_action(|_: &Quit, cx| cx.quit());

@@ -1,6 +1,6 @@
 //! Tests of the settings.
 
-use gpui_kit::{KeyDownEvent, Keystroke, PlatformInput, px, test::TestEventExt as _};
+use gpui_kit::px;
 
 use super::*;
 
@@ -53,28 +53,6 @@ impl Desk<'_> {
         let tree = self.accessibility_tree();
         let focus = tree["gpui_focus"].as_str()?;
         Some(tree["nodes"][focus]["aria"]["role"].as_str()?.to_owned())
-    }
-
-    /// Repeats a key like macOS while the user holds it.
-    fn repeat(&mut self, key: &'static str) {
-        let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
-        let character = keystroke.key_char.clone();
-        for _ in 0..3 {
-            let event = KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: true,
-                prefer_character_input: false,
-            };
-            let character = character.clone();
-            self.act(|window, cx| {
-                let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
-                // macOS writes the character if no part of the window uses the key.
-                if let Some(character) = character.filter(|_| result.propagate) {
-                    window.input(&character, cx);
-                }
-            });
-        }
-        self.act(|window, cx| window.key_up(key, cx));
     }
 }
 

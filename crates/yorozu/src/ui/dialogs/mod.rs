@@ -7,8 +7,8 @@ pub mod settings;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, Styled as _, Window,
+    App, Div, Entity, FocusHandle, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, StyledExt as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -118,7 +118,7 @@ impl Dialog {
                 .label("Cancel")
                 .disabled(!is_idle)
                 .on_click(|_, window, cx| window.close_dialog(cx));
-            let cancel = take_focus(cancel, &cancel_focus);
+            let cancel = cancel.track_focus(&cancel_focus);
             dialog
                 .title(self.title.clone())
                 .w(px(self.width))
@@ -140,7 +140,7 @@ impl Dialog {
                 .footer(
                     DialogFooter::new()
                         .child(cancel)
-                        .child(take_focus(button, &button_focus)),
+                        .child(button.track_focus(&button_focus)),
                 )
         });
         // The library would focus the first control.
@@ -204,20 +204,6 @@ pub fn keep_open<T: 'static>(
     dialog
         .close_button(is_closable)
         .on_cancel(move |_, _, cx| !is_running(sheet.read(cx)))
-}
-
-/// Lets a dialog give the first focus to a button.
-///
-/// The key that opened the dialog can still be down. Its release must not click
-/// the button.
-pub fn take_focus(button: Button, focus: &FocusHandle) -> Button {
-    button
-        .track_focus(focus)
-        .capture_key_down(|event, window, _| {
-            if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                window.prevent_default();
-            }
-        })
 }
 
 /// A paragraph in a dialog.

@@ -13,6 +13,7 @@ mod documents;
 mod fields;
 mod files;
 mod graph;
+mod held_keys;
 mod keys;
 mod menu;
 mod quit;
@@ -26,8 +27,11 @@ mod stores;
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext,
-    VisualTestContext, Window, base::Root, test::TestWindowExt as _,
+    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, KeyDownEvent, Keystroke,
+    PlatformInput, TestAppContext, VisualTestContext, Window,
+    base::Root,
+    component::{WindowExt as _, input::AnyInputState},
+    test::{TestEventExt as _, TestWindowExt as _},
 };
 use tempfile::TempDir;
 use yorozu::{
@@ -36,12 +40,14 @@ use yorozu::{
     settings::{Settings, Values},
     store::Store,
     theme,
-    ui::{Shell, sql::SqlTab, table::TableTab},
+    ui::{Shell, repeats::HeldKey, sql::SqlTab, table::TableTab},
 };
 use yorozu_core::{Control, Event, Statement, TableName, Value};
 
 /// Longer than every delay of the window.
 const DELAY: Duration = Duration::from_secs(1);
+/// More than the controls of every tab.
+const FOCUS_LIMIT: usize = 80;
 
 /// The window, and the folder with the databases.
 struct Desk<'a> {
@@ -120,6 +126,74 @@ impl<'a> Desk<'a> {
 
     fn write(&mut self, text: &str) {
         self.act(|window, cx| window.input(text, cx));
+    }
+
+    /// Moves the keyboard focus with Tab until an element has it.
+    fn focus_on(&mut self, id: impl Into<ElementId>) {
+        let id = format!("{:?}", id.into());
+        for _ in 0..FOCUS_LIMIT {
+            if self.focused_element().as_deref() == Some(&id) {
+                return;
+            }
+            self.press("tab");
+        }
+        panic!("the key Tab does not reach {id}");
+    }
+
+    /// Returns the identifier of the element with the keyboard focus.
+    fn focused_element(&mut self) -> Option<String> {
+        let tree = self.accessibility_tree();
+        let focus = tree["gpui_focus"].as_str()?;
+        Some(tree["nodes"][focus]["element_id"].as_str()?.to_owned())
+    }
+
+    /// Repeats a key like macOS while the user holds it, and releases it.
+    fn repeat(&mut self, key: &'static str) {
+        self.cx.update(|cx| cx.set_global(HeldKey(|| true)));
+        let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
+        // macOS writes no text while the user holds the Command key.
+        let types = !keystroke.modifiers.platform;
+        let character = keystroke.key_char.clone().filter(|_| types);
+        for _ in 0..3 {
+            let event = KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: true,
+                prefer_character_input: false,
+            };
+            let character = character.clone();
+            self.act(|window, cx| {
+                let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
+                // macOS writes the character if no part of the window uses the key.
+                if let Some(character) = character.filter(|_| result.propagate) {
+                    window.input(&character, cx);
+                }
+            });
+        }
+        self.cx.update(|cx| cx.set_global(HeldKey(|| false)));
+        self.act(|window, cx| window.key_up(key, cx));
+    }
+
+    /// Presses a key, and holds it.
+    fn hold(&mut self, key: &'static str) {
+        self.act(|window, cx| window.key_down(key, false, cx));
+        self.repeat(key);
+    }
+
+    /// Returns the text of the field with the keyboard focus.
+    fn focused_text(&mut self) -> Option<String> {
+        self.act(|window, cx| {
+            let text = match window.focused_input(cx)? {
+                AnyInputState::Input(state) => state.read(cx).value(),
+                AnyInputState::Textarea(state) => state.read(cx).value(),
+                AnyInputState::Editor(state) => state.read(cx).value(),
+                AnyInputState::Otp(state) => state.read(cx).value().clone(),
+            };
+            Some(text.to_string())
+        })
+    }
+
+    fn has_dialog(&mut self) -> bool {
+        self.act(|window, cx| window.has_active_dialog(cx))
     }
 
     fn click(&mut self, id: impl Into<ElementId>) {

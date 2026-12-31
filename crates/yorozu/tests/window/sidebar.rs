@@ -57,7 +57,8 @@ impl Desk<'_> {
         self.press("enter");
     }
 
-    fn tabs(&mut self) -> usize {
+    /// Returns the number of the tabs.
+    pub(super) fn tabs(&mut self) -> usize {
         self.act(|window, _| {
             (0..ROWS)
                 .filter(|tab| window.try_find(("close-tab", *tab)).is_some())

@@ -33,7 +33,7 @@ use crate::{
     model::{ConnectionId, Connections},
     theme::{BODY, CAPTION, pending_color},
     ui::{
-        dialogs::{keep_open, protection, take_focus},
+        dialogs::{keep_open, protection},
         elements::{alert, caption, tag},
         grid::cell_text,
         notices,
@@ -645,8 +645,8 @@ impl Review {
         h_flex()
             .justify_end()
             .gap_2()
-            .child(take_focus(close, &self.focus[0]))
-            .child(take_focus(perform, &self.focus[1]))
+            .child(close.track_focus(&self.focus[0]))
+            .child(perform.track_focus(&self.focus[1]))
             .into_any_element()
     }
 }
