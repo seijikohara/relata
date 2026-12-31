@@ -6,7 +6,9 @@ use std::{
 };
 
 use gpui_kit::{App, AppContext as _, Context, Window};
-use yorozu_core::{Control, DataStore, Error, KeyEntry, KeyName, KeyPage, KeyQuery, Keys, Mark};
+use yorozu_core::{
+    Control, DataStore, Error, KeyEntry, KeyName, KeyPage, KeyQuery, Keys, Mark, Place,
+};
 
 use super::{KeysTab, Reading, failure};
 use crate::{format, settings::Settings};
@@ -90,13 +92,14 @@ impl Scan {
     }
 
     /// Describes how much of the database the app read. `total` is the number of keys that
-    /// the server reported earlier.
+    /// the server reported earlier. The number of the examined keys is an estimate of the
+    /// server, so the text for the end has no number.
     pub fn summary(&self, total: Option<u64>) -> String {
         let count = format::count(self.keys.len(), "key");
-        let examined = format::digits(self.examined as usize);
         if self.next.is_none() {
-            return format!("{count}, all {examined} examined");
+            return format!("{count}, all examined");
         }
+        let examined = format::digits(self.examined as usize);
         match total.filter(|total| *total >= self.examined) {
             Some(total) => {
                 let total = format::digits(total as usize);
@@ -105,6 +108,28 @@ impl Scan {
             None => format!("{count}, {examined} examined"),
         }
     }
+}
+
+/// Reads the keys after a mark. A condition can need several pages, so the function continues
+/// until the server examined `extent` keys. The function blocks.
+fn read_pages(
+    keys: &dyn Keys,
+    place: &Place,
+    query: &KeyQuery,
+    after: Option<&Mark>,
+    extent: u64,
+    control: &Control,
+) -> Result<KeyPage, Error> {
+    let mut page = keys.scan(place, query, after, control)?;
+    while page.examined < extent
+        && let Some(next) = &page.next
+    {
+        let more = keys.scan(place, query, Some(next), control)?;
+        page.entries.extend(more.entries);
+        page.next = more.next;
+        page.examined += more.examined;
+    }
+    Ok(page)
 }
 
 /// Returns the keys of a store.
@@ -125,18 +150,22 @@ impl KeysTab {
             kind: self.kind,
             page_size: Settings::get(cx).page_size(),
         });
-        self.request_keys(None, window, cx);
+        self.request_keys(None, 0, window, cx);
     }
 
-    /// Reads as many keys as the list has, with the same conditions.
+    /// Reads the part of the database that the list covers, with the same conditions.
     pub(super) fn read_keys_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let size = self.scan.keys.len();
+        let extent = match self.scan.next {
+            Some(_) => self.scan.examined,
+            None => u64::MAX,
+        };
         let Some(query) = &mut self.scan.query else {
             return;
         };
         let page_size = query.page_size;
         query.page_size = page_size.max(size);
-        self.request_keys(None, window, cx);
+        self.request_keys(None, extent, window, cx);
         if let Some(query) = &mut self.scan.query {
             query.page_size = page_size;
         }
@@ -145,7 +174,7 @@ impl KeysTab {
     /// Continues with the keys that the server did not examine yet.
     pub fn read_more_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let (Some(next), false) = (self.scan.next.clone(), self.scan.reading.is_running()) {
-            self.request_keys(Some(next), window, cx);
+            self.request_keys(Some(next), 0, window, cx);
         }
     }
 
@@ -153,7 +182,13 @@ impl KeysTab {
         self.scan.reading.stop();
     }
 
-    fn request_keys(&mut self, after: Option<Mark>, window: &mut Window, cx: &mut Context<Self>) {
+    fn request_keys(
+        &mut self,
+        after: Option<Mark>,
+        extent: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(query) = self.scan.query.clone() else {
             return;
         };
@@ -168,7 +203,8 @@ impl KeysTab {
         };
         let (store, place) = (self.store.clone(), self.place.clone());
         let answer = cx.background_spawn(async move {
-            keys(&store)?.scan(&place, &query, after.as_ref(), &control)
+            let keys = keys(&store)?;
+            read_pages(keys, &place, &query, after.as_ref(), extent, &control)
         });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
@@ -258,7 +294,7 @@ mod tests {
         scan.add(page(&["b", "c"], None, 500), Instant::now());
         assert_eq!(scan.keys.len(), 3);
         assert_eq!(scan.position(&KeyName::new("c")), Some(2));
-        assert_eq!(scan.summary(Some(9)), "3 keys, all 2,000 examined");
+        assert_eq!(scan.summary(Some(9)), "3 keys, all examined");
     }
 
     #[test]

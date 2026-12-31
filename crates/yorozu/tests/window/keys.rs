@@ -221,7 +221,7 @@ fn the_list_shows_how_much_the_server_examined(cx: &mut TestAppContext) {
     desk.click("more-keys");
     assert_eq!(
         desk.label("keys-footer").unwrap(),
-        "1,200 keys, all 1,200 examined"
+        "1,200 keys, all examined"
     );
     assert!(!desk.has("more-keys"));
 }
@@ -235,8 +235,29 @@ fn a_condition_can_need_another_request(cx: &mut TestAppContext) {
     assert!(summary.contains("of 1,200 examined"), "{summary}");
     desk.search_all("tags:*");
     let summary = desk.label("keys-footer").unwrap();
-    assert_eq!(summary, "48 keys, all 1,200 examined");
+    assert_eq!(summary, "48 keys, all examined");
     assert!(desk.key_rows().iter().all(|row| row.contains(", Set, ")));
+}
+
+#[gpui_kit::test]
+fn the_keys_of_later_pages_stay_after_a_change(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    desk.open_keys();
+    // The key is not in the part that the server examines first.
+    desk.search("*:home");
+    assert!(desk.key_rows().is_empty());
+    desk.search_all("*:home");
+    let rows = desk.key_rows();
+    desk.click(("key", 0_usize));
+    desk.edit_text("changed");
+    desk.apply();
+    let names = |rows: &[String]| -> Vec<String> {
+        let names = rows.iter().filter_map(|row| row.split(',').next());
+        names.map(str::to_owned).collect()
+    };
+    assert!(!rows.is_empty());
+    assert_eq!(names(&desk.key_rows()), names(&rows));
+    assert!(!desk.has("more-keys"));
 }
 
 #[gpui_kit::test]
