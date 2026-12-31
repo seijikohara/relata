@@ -175,7 +175,40 @@ fn the_review_shows_the_identifier_of_a_new_document(cx: &mut TestAppContext) {
     );
     desk.click("apply-changes");
     let documents = server.documents_of(&collection(PRODUCTS));
-    assert_eq!(documents.last().unwrap().get("_id"), Some(&id));
+    let stored = documents.last().unwrap();
+    assert_eq!(stored.get("_id"), Some(&id));
+    assert_eq!(stored.get("at").unwrap().to_text(), time);
+}
+
+#[gpui_kit::test]
+fn the_review_shows_the_calculated_values_of_a_text(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_products();
+    let id = on_server(&server, 0, "_id").unwrap();
+    desk.select_document(0, "name");
+    desk.click("edit-document");
+    desk.write_text(&format!(
+        "{{_id: {}, lot: ObjectId(), at: new Date()}}",
+        id.to_text()
+    ));
+    let lot = desk.document_value(0, "lot").unwrap().to_text();
+    let time = desk.document_value(0, "at").unwrap().to_text();
+    assert!(!lot.contains("()") && !time.contains("()"), "{lot} {time}");
+
+    desk.press("cmd-s");
+    let label = desk.act(|window, _| {
+        let row = window.find(("change", 0_usize));
+        row.label().map(ToString::to_string).unwrap()
+    });
+    desk.click("copy-commands");
+    let commands = desk.cx.read_from_clipboard().unwrap().text().unwrap();
+    for value in [&lot, &time] {
+        assert!(label.contains(value.as_str()), "{label}");
+        assert!(commands.contains(value.as_str()), "{commands}");
+    }
+    desk.click("apply-changes");
+    assert_eq!(on_server(&server, 0, "lot").unwrap().to_text(), lot);
+    assert_eq!(on_server(&server, 0, "at").unwrap().to_text(), time);
 }
 
 #[gpui_kit::test]
