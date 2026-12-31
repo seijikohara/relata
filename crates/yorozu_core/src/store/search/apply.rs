@@ -166,7 +166,7 @@ async fn check_content(
 }
 
 /// Returns the index that receives the new documents of a data stream. Returns `None` if the
-/// server does not tell it.
+/// answer of the server contains no index.
 async fn newest_index(work: &Work<'_>, stream: &str) -> Result<Option<String>, Error> {
     let answer = match work.read(&Read::data_stream(stream)).await {
         Err(Error::Server(error)) => {

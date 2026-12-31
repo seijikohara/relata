@@ -1,8 +1,9 @@
 //! The changes of documents that the server finds only with their complete address.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
 
 use super::*;
+use crate::link::CANCEL_TIMEOUT;
 
 /// The documents of the index `orders` with the identifier 1. Each one has another routing.
 type Shards = BTreeMap<Option<String>, (usize, String)>;
@@ -251,4 +252,50 @@ fn only_the_newest_index_of_a_data_stream_gets_its_documents_back() {
     let report = host.apply_to(&alias, &[delete(&old)]).unwrap();
     assert_eq!((report.applied, report.undo.len()), (1, 1));
     assert!(host.requests("_data_stream").is_empty());
+}
+
+#[test]
+fn a_change_has_a_report_without_the_end_of_its_refresh() {
+    let host = Host::start(|line, _| match line {
+        "GET /orders?flat_settings=true" => ok(MAPPING),
+        "GET /_tasks?group_by=none" => ok(NO_TASKS),
+        "POST /orders/_refresh" => {
+            thread::sleep(Duration::from_secs(60));
+            Answer::Close
+        }
+        _ => ok(SAVED),
+    });
+    let control = Control::default();
+    let (report, time) = thread::scope(|scope| {
+        let report = scope.spawn(|| host.apply(&[replace("1")], &control));
+        host.wait_for("_refresh");
+        let start = Instant::now();
+        control.cancel();
+        (report.join().unwrap().unwrap(), start.elapsed())
+    });
+    assert_eq!((report.applied, report.failure), (1, None));
+    assert_eq!(report.undo.len(), 1);
+    assert!(time < CANCEL_TIMEOUT, "{time:?}");
+}
+
+#[test]
+fn a_canceled_check_changes_nothing() {
+    let host = Host::start(|line, _| match line {
+        "GET /orders?flat_settings=true" => {
+            thread::sleep(Duration::from_secs(60));
+            Answer::Close
+        }
+        "GET /_tasks?group_by=none" => ok(NO_TASKS),
+        _ => ok(SAVED),
+    });
+    let control = Control::default();
+    let result = thread::scope(|scope| {
+        let report = scope.spawn(|| host.apply(&[replace("1")], &control));
+        host.wait_for("flat_settings");
+        control.cancel();
+        report.join().unwrap()
+    });
+    assert!(result.is_err(), "{result:?}");
+    assert!(host.requests("PUT").is_empty());
+    assert!(host.requests("_refresh").is_empty());
 }

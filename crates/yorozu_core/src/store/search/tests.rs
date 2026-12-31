@@ -12,13 +12,12 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::{
     ChangeReport, Control, Data, DataStore, Direction, Document, DocumentChange, DocumentQuery,
     Error, Password, Place, PlaceKind, Profile, Server, Target, Tls, connection::lock,
-    link::CANCEL_TIMEOUT,
 };
 
 /// The time between two looks at a condition.
@@ -398,52 +397,6 @@ fn a_canceled_change_reports_what_the_server_did() {
     assert_eq!(host.requests("PUT").len(), 1);
     // The next search of the window shows the change.
     assert_eq!(host.requests("POST /orders/_refresh").len(), 1);
-}
-
-#[test]
-fn a_change_has_a_report_without_the_end_of_its_refresh() {
-    let host = Host::start(|line, _| match line {
-        "GET /orders?flat_settings=true" => ok(MAPPING),
-        "GET /_tasks?group_by=none" => ok(NO_TASKS),
-        "POST /orders/_refresh" => {
-            thread::sleep(Duration::from_secs(60));
-            Answer::Close
-        }
-        _ => ok(SAVED),
-    });
-    let control = Control::default();
-    let (report, time) = thread::scope(|scope| {
-        let report = scope.spawn(|| host.apply(&[replace("1")], &control));
-        host.wait_for("_refresh");
-        let start = Instant::now();
-        control.cancel();
-        (report.join().unwrap().unwrap(), start.elapsed())
-    });
-    assert_eq!((report.applied, report.failure), (1, None));
-    assert_eq!(report.undo.len(), 1);
-    assert!(time < CANCEL_TIMEOUT, "{time:?}");
-}
-
-#[test]
-fn a_canceled_check_changes_nothing() {
-    let host = Host::start(|line, _| match line {
-        "GET /orders?flat_settings=true" => {
-            thread::sleep(Duration::from_secs(60));
-            Answer::Close
-        }
-        "GET /_tasks?group_by=none" => ok(NO_TASKS),
-        _ => ok(SAVED),
-    });
-    let control = Control::default();
-    let result = thread::scope(|scope| {
-        let report = scope.spawn(|| host.apply(&[replace("1")], &control));
-        host.wait_for("flat_settings");
-        control.cancel();
-        report.join().unwrap()
-    });
-    assert!(result.is_err(), "{result:?}");
-    assert!(host.requests("PUT").is_empty());
-    assert!(host.requests("_refresh").is_empty());
 }
 
 #[test]
