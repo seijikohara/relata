@@ -23,6 +23,9 @@ default, because they need programs that this repository does not contain.
 | `YOROZU_TEST_MYSQLD` | The path of `mysqld` or `mariadbd` | `mysql::` |
 | `YOROZU_TEST_POSTGRES` | The path of `postgres`. `initdb` must be in the same folder. | `postgres::`, `tunnel::`, `sign_in::` |
 | `YOROZU_TEST_SQL_SERVER_HOST`, `_PORT`, `_USER`, `_PASSWORD` | A running SQL Server | `sql_server::` |
+| `YOROZU_TEST_REDIS` | The path of `redis-server` with TLS | `stores::redis::` |
+| `YOROZU_TEST_REDIS_MODULES` | The folder with `rejson.so` for the same version | `stores::redis::` |
+| `YOROZU_TEST_VALKEY` | The path of `valkey-server` with TLS | `stores::redis::` |
 
 ```sh
 YOROZU_TEST_POSTGRES="$servers/postgres/bin/postgres" \
