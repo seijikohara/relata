@@ -6,7 +6,7 @@ use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
 use yorozu_core::{Column, Cursor, Event, Kind, Notice, Row, Statement, Value};
 use yorozu_sql::{Dialect, StatementKind, classify};
 
-use super::{SqlTab, log::excerpt};
+use super::SqlTab;
 use crate::{
     format,
     ui::{
@@ -107,7 +107,10 @@ fn kind_of(column: &Column, index: usize, rows: &[Row]) -> Kind {
 }
 
 impl Answer {
+    /// Creates the elements for a result. `statement` is the beginning of the text without
+    /// its passwords.
     pub fn new(
+        statement: SharedString,
         source: Statement,
         columns: Arc<[Column]>,
         rows: Vec<Row>,
@@ -132,7 +135,7 @@ impl Answer {
             grid
         });
         Self {
-            statement: excerpt(&source.text).into(),
+            statement,
             source,
             columns,
             grid,

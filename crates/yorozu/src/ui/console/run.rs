@@ -195,14 +195,14 @@ impl ConsoleTab {
             result,
             time,
         } = finished;
-        let text = &command.text;
+        let masked = destination.store.console().mask_secrets(&command.text);
         let elapsed = result.as_ref().copied().unwrap_or_default();
         let rows = collected.row_count();
         let connections = self.connections.read(cx);
         let entry = self.id.as_ref().and_then(|id| connections.entry(id));
         if let Some(entry) = entry {
             let run = Run {
-                sql: destination.store.console().mask_secrets(text).into(),
+                sql: masked.clone().into(),
                 connection: entry.saved.id.clone(),
                 connection_name: entry.saved.name.clone(),
                 time,
@@ -218,12 +218,12 @@ impl ConsoleTab {
             messages.push("Done".to_owned());
         }
         for message in messages {
-            let line = LogLine::new(Tone::Good, message).detail(excerpt(text));
+            let line = LogLine::new(Tone::Good, message).detail(excerpt(&masked));
             self.log.push(line.elapsed(elapsed));
         }
         for (content, limit) in collected.into_contents(destination.limit) {
             let source = destination.source();
-            let answer = Answer::new(text, content, limit, elapsed, source, window, cx);
+            let answer = Answer::new(&masked, content, limit, elapsed, source, window, cx);
             self.answers.push(answer);
         }
         self.shown = if self.answers.is_empty() {
@@ -235,19 +235,25 @@ impl ConsoleTab {
         match result {
             Ok(_) => true,
             Err(error) => {
-                self.show_error(error, command, cx);
+                self.show_error(error, command, &masked, cx);
                 false
             }
         }
     }
 
-    fn show_error(&mut self, error: Error, command: &Command, cx: &mut Context<Self>) {
+    /// Shows an error. `masked` is the text of the command without its passwords.
+    fn show_error(
+        &mut self,
+        error: Error,
+        command: &Command,
+        masked: &str,
+        cx: &mut Context<Self>,
+    ) {
         let line = match error {
-            Error::Canceled => {
-                LogLine::new(Tone::Warning, "Stopped").detail(excerpt(&command.text))
-            }
+            Error::Canceled => LogLine::new(Tone::Warning, "Stopped"),
             error => LogLine::of_error(&error, &command.text, command.range.start),
         };
+        let line = line.detail(excerpt(masked));
         mark_problem(&self.editor, Some(&line), cx);
         self.log.push(line);
         self.shown = Shown::Log;
@@ -299,26 +305,20 @@ impl ConsoleTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let masked = source.store.console().mask_secrets(&command.text);
         match result {
             Ok(Some(plan)) => {
                 let content = Content::Plan(Arc::new(plan));
-                let answer = Answer::new(
-                    &command.text,
-                    content,
-                    None,
-                    Duration::ZERO,
-                    source,
-                    window,
-                    cx,
-                );
+                let answer =
+                    Answer::new(&masked, content, None, Duration::ZERO, source, window, cx);
                 self.answers.push(answer);
                 self.shown = Shown::Answer(0);
             }
             Ok(None) => {
                 let line = LogLine::new(Tone::Plain, "The database has no plan for the command");
-                self.log.push(line.detail(excerpt(&command.text)));
+                self.log.push(line.detail(excerpt(&masked)));
             }
-            Err(error) => self.show_error(error, command, cx),
+            Err(error) => self.show_error(error, command, &masked, cx),
         }
     }
 }

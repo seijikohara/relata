@@ -179,3 +179,15 @@ fn a_running_statement_keeps_its_tab(cx: &mut TestAppContext) {
     desk.finish();
     assert_eq!(desk.answers(&sql).1, [1]);
 }
+
+#[gpui_kit::test]
+fn the_messages_hide_a_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let statement = "ALTER ROLE leo WITH PASSWORD 'se@cret'";
+    let sql = desk.open_sql("staging", statement);
+    for key in ["cmd-enter", "alt-cmd-e"] {
+        desk.press(key);
+        let texts = desk.cx.update(|cx| sql.read(cx).excerpts());
+        assert_eq!(texts, ["ALTER ROLE leo WITH PASSWORD <hidden>"], "{key}");
+    }
+}

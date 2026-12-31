@@ -83,7 +83,7 @@ impl LogLine {
     }
 
     /// Describes an error. `start` is the position of the statement in the
-    /// script.
+    /// script. The line does not contain the statement, because it can have a password.
     pub fn of_error(error: &Error, statement: &str, start: usize) -> Self {
         let position = match error {
             Error::Server(error) => position(error, statement).map(|offset| start + offset),
@@ -92,7 +92,7 @@ impl LogLine {
         };
         Self {
             position,
-            ..Self::new(Tone::Bad, error.to_string()).detail(excerpt(statement))
+            ..Self::new(Tone::Bad, error.to_string())
         }
     }
 }
@@ -113,7 +113,8 @@ fn position(error: &ServerError, statement: &str) -> Option<usize> {
     Some(start)
 }
 
-/// Returns the beginning of a statement in one line.
+/// Returns the beginning of a statement in one line. The screen shows it after the user
+/// removed the statement from the editor, so the caller hides the passwords first.
 pub(in crate::ui) fn excerpt(statement: &str) -> String {
     let mut excerpt = String::new();
     for word in statement.split_whitespace() {

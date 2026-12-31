@@ -257,6 +257,13 @@ impl ConsoleTab {
         self.log.iter().map(|line| &line.title)
     }
 
+    /// Returns the beginnings of the commands in the messages and in the results.
+    pub fn excerpts(&self) -> Vec<String> {
+        let messages = self.log.iter().map(|line| &line.detail);
+        let results = self.answers.iter().map(|answer| &answer.command);
+        messages.chain(results).map(ToString::to_string).collect()
+    }
+
     /// Returns the view and the number of values of every result.
     pub fn results(&self) -> impl Iterator<Item = (View, usize)> {
         let answers = self.answers.iter();

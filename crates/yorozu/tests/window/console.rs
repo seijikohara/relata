@@ -518,3 +518,24 @@ fn the_history_does_not_stop_a_running_command(cx: &mut TestAppContext) {
     desk.finish();
     assert_eq!(desk.console_results(&console).len(), 1);
 }
+
+#[gpui_kit::test]
+fn the_results_hide_a_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_sessions();
+    let console = desk.open_console(SESSIONS, "AUTH leo s3cret");
+    let details = |desk: &mut Desk<'_>| -> Vec<String> {
+        let texts = desk.cx.update(|cx| console.read(cx).excerpts());
+        assert!(texts.iter().any(|text| text.starts_with("AUTH")));
+        texts
+    };
+    desk.press("cmd-enter");
+    let texts = details(&mut desk);
+    assert!(!texts.concat().contains("s3cret"), "{texts:?}");
+    for error in [Error::Closed, Error::Canceled] {
+        server.fail_next(Request::Run, error);
+        desk.press("cmd-enter");
+        let texts = details(&mut desk);
+        assert!(!texts.concat().contains("s3cret"), "{texts:?}");
+    }
+}

@@ -187,6 +187,13 @@ impl SqlTab {
         self.log.iter().map(|line| &line.title)
     }
 
+    /// Returns the beginnings of the statements in the messages and in the results.
+    pub fn excerpts(&self) -> Vec<String> {
+        let messages = self.log.iter().map(|line| &line.detail);
+        let results = self.answers.iter().map(|answer| &answer.statement);
+        messages.chain(results).map(ToString::to_string).collect()
+    }
+
     /// Returns the grids with the results.
     pub fn grids(&self) -> impl Iterator<Item = &Entity<Grid>> {
         self.answers.iter().map(|answer| &answer.grid)
