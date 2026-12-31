@@ -187,6 +187,23 @@ pub(super) fn literal(data: &Data) -> Result<String, Error> {
     })
 }
 
+/// Returns the type of a number or of a list of numbers in Cypher. The operator `=` ignores
+/// the type, so 1 is equal to 1.0.
+pub(super) fn cypher_number_type(data: &Data) -> Option<String> {
+    let name = |data: &Data| match data {
+        Data::Number(text) => Some(format!(
+            "{} NOT NULL",
+            number_type(text).ok()?.to_uppercase()
+        )),
+        _ => None,
+    };
+    match data {
+        // All values of a list in a property have the same type.
+        Data::Array(parts) => Some(format!("LIST<{}> NOT NULL", name(parts.first()?)?)),
+        data => name(data),
+    }
+}
+
 /// Returns the type of a number, and checks that the server can store it.
 fn number_type(text: &str) -> Result<&'static str, Error> {
     if text.parse::<i64>().is_ok() {

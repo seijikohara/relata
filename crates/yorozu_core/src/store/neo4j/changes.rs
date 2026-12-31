@@ -5,7 +5,7 @@ use serde_json::Map;
 use super::{
     ChangePlan, Document, DocumentChange, Place,
     message::Statement,
-    value::{literal, write},
+    value::{cypher_number_type, literal, write},
     words::quote,
 };
 use crate::{Data, Error, Fields, Node, Relationship, data::field};
@@ -197,6 +197,9 @@ impl Command {
             Some(value) => {
                 self.push(&format!("{property} = "));
                 self.push_value(value.clone());
+                if let Some(kind) = cypher_number_type(value) {
+                    self.push(&format!(" AND {property} IS :: {kind}"));
+                }
             }
         }
     }
@@ -281,6 +284,13 @@ fn delete(document: &Document) -> Result<Draft, Error> {
         draft.expect(variable, name, Some(value));
     }
     draft.push(&format!(" AND size(keys({variable})) = {}", fields.len()));
+    // The undo creates the node with the labels that the user saw.
+    if let Data::Node(node) = &document.value {
+        for label in &node.labels {
+            draft.push(&format!(" AND n:{}", quote(label)));
+        }
+        draft.push(&format!(" AND size(labels(n)) = {}", node.labels.len()));
+    }
     let end = Command::new(format!(" DELETE {variable} RETURN 1 AS done"));
     Ok(Draft::existing(id, true, is_node, draft, &end))
 }
