@@ -9,7 +9,9 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use tempfile::NamedTempFile;
-use yorozu_core::{Control, DataStore, Error, KeyContent, KeyItems, KeyName, Keys, Place};
+use yorozu_core::{
+    Control, DataStore, Error, KeyContent, KeyItems, KeyName, Keys, Place, ServerError,
+};
 
 use crate::{
     format,
@@ -81,7 +83,8 @@ pub fn write_keys(
             if control.is_canceled() {
                 return Err(Error::Canceled);
             }
-            if let Some(content) = read_all(keys, place, name, control)? {
+            let content = read_all(keys, place, name, control);
+            if let Some(content) = content.map_err(|error| name_key(error, name))? {
                 write(file, if count == 0 { b"\n  " } else { b",\n  " })?;
                 write_key(file, &content).map_err(|error| failure(&error))?;
                 count += 1;
@@ -91,6 +94,18 @@ pub fn write_keys(
         write(file, b"\n]\n")?;
         Ok(count)
     })
+}
+
+/// Adds the key to an error of the server. The user can then remove the key from the selection,
+/// for example without a permission for the key.
+fn name_key(error: Error, name: &KeyName) -> Error {
+    match error {
+        Error::Server(error) => Error::Server(ServerError {
+            message: format!("The key {name}: {}", error.message),
+            ..error
+        }),
+        error => error,
+    }
 }
 
 /// Writes the complete text of a key to a file. The function blocks.

@@ -1,4 +1,4 @@
-use yorozu_core::{Data, KeyEntry, KeyKind, StreamEntry, TypeName};
+use yorozu_core::{Data, KeyEntry, KeyKind, ServerError, StreamEntry, TypeName};
 
 use super::*;
 
@@ -75,6 +75,23 @@ fn every_type_has_a_form() {
     );
     let document = Data::Object(vec![("a".to_owned(), Data::Number("1.50".to_owned()))]);
     assert_eq!(value(KeyItems::Json(document)), r#"{"a":1.50}"#);
+}
+
+#[test]
+fn a_refusal_names_its_key() {
+    let error = |code: &str| {
+        Error::Server(ServerError {
+            code: code.to_owned(),
+            message: "No permissions to access a key".to_owned(),
+            ..ServerError::default()
+        })
+    };
+    assert_eq!(
+        name_key(error("NOPERM"), &KeyName::new("salary")).to_string(),
+        "The key salary: No permissions to access a key (NOPERM)"
+    );
+    let other = Error::ConnectionLost("the end".to_owned());
+    assert_eq!(name_key(other.clone(), &KeyName::new("salary")), other);
 }
 
 #[test]
