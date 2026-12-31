@@ -228,11 +228,21 @@ pub fn place_icon(kind: PlaceKind) -> IconName {
     }
 }
 
-/// Returns the name of a part of a database for the screen. A Redis database has only a number.
+/// Returns the name of a part of a database for the screen.
 pub fn place_name(place: &Place) -> SharedString {
+    name_with(place, "Database").into()
+}
+
+/// Returns the name of a part of a database for the middle of a sentence.
+pub fn place_in_sentence(place: &Place) -> String {
+    name_with(place, "database")
+}
+
+/// Returns the name of a place. A Redis database has only a number, which needs a noun.
+fn name_with(place: &Place, noun: &str) -> String {
     match place.kind {
-        PlaceKind::KeySpace => format!("Database {}", place.name()).into(),
-        _ => place.name().to_owned().into(),
+        PlaceKind::KeySpace => format!("{noun} {}", place.name()),
+        _ => place.name().to_owned(),
     }
 }
 
