@@ -21,6 +21,7 @@ log.workspace = true
 mysql_async.workspace = true
 postgres-protocol.workspace = true
 yorozu_sql.workspace = true
+redis.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
