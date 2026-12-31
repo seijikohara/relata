@@ -127,6 +127,18 @@ fn the_parts_of_a_graph_keep_their_identifiers() {
 }
 
 #[test]
+fn a_map_can_have_a_field_with_the_name_of_the_type() {
+    let fields =
+        json!({ "$type": typed("String", json!("x")), "b": typed("Boolean", json!(true)) });
+    let map = Data::Object(vec![
+        ("$type".to_owned(), Data::text("x")),
+        ("b".to_owned(), Data::Bool(true)),
+    ]);
+    assert_eq!(read(typed("Map", fields)), map);
+    assert_eq!(read(write(&map).unwrap()), map);
+}
+
+#[test]
 fn a_plan_contains_plain_values() {
     let plan = json!({ "operatorType": "Scan", "dbHits": 7, "arguments": {
         "Rows": typed("Float", json!("1.5")) }, "children": [{ "time": 1.5 }] });

@@ -1,5 +1,7 @@
 //! Converts values between the typed JSON of the server, [`Data`], and Cypher.
 
+use std::mem;
+
 use serde_json::{Map, Value as Json, json};
 
 use super::words::{quote, quote_text};
@@ -31,8 +33,12 @@ pub(super) fn read(json: Json) -> Data {
         Json::Number(number) => Data::Number(number.to_string()),
         Json::String(text) => Data::Text(text),
         Json::Array(parts) => Data::Array(parts.into_iter().map(read).collect()),
-        Json::Object(mut fields) => match fields.remove(TYPE) {
-            Some(Json::String(name)) => read_typed(name, fields.remove(VALUE).unwrap_or_default()),
+        Json::Object(mut fields) => match fields.get_mut(TYPE) {
+            Some(Json::String(name)) => {
+                let name = mem::take(name);
+                read_typed(name, fields.remove(VALUE).unwrap_or_default())
+            }
+            // A map of the user can have a field with the same name.
             _ => Data::Object(read_fields(fields)),
         },
     }
