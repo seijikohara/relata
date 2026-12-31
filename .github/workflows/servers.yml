@@ -83,14 +83,7 @@ jobs:
           VALKEY: 9.2.2
           NEO4J: 2026.11.0-community
       - name: Test
-        # Temporary: checks old versions of Redis.
-        run: |
-          sed -i 's/ &\* / /' crates/yorozu_core/tests/integration/stores/redis.rs
-          for version in 6.0; do
-            container=$(docker create "redis:$version")
-            docker cp --follow-link "$container:/usr/local/bin/redis-server" "$RUNNER_TEMP/redis-$version"
-            docker rm "$container" > /dev/null
-            "$RUNNER_TEMP/redis-$version" --version
-            YOROZU_TEST_REDIS="$RUNNER_TEMP/redis-$version" cargo test -p yorozu_core --locked \
-              --test integration -- --ignored on_redis || true
-          done
+        # SQL Server has license terms that a person has to accept.
+        run: >-
+          cargo test -p yorozu_core --locked --test integration --
+          --ignored --skip speed:: --skip sql_server::
