@@ -318,16 +318,23 @@ impl TableTab {
         }
     }
 
+    /// Returns whether two rows of the database are the same. The rows of a view have no key.
+    pub(super) fn is_same_row(&self, first: &Row, second: &Row) -> bool {
+        match self.changes() {
+            Some(changes) => changes.is_same_row(first, second),
+            None => first == second,
+        }
+    }
+
     /// Returns the position of a row in the grid.
-    fn position_of(&self, row: &RowId) -> Option<usize> {
-        let changes = self.changes()?;
+    pub(super) fn position_of(&self, row: &RowId) -> Option<usize> {
         match row {
             RowId::Stored(row) => {
                 let mut rows = self.content.rows.iter();
-                rows.position(|other| changes.is_same_row(row, other))
+                rows.position(|other| self.is_same_row(row, other))
             }
             RowId::New(row) => {
-                let mut rows = changes.new_rows();
+                let mut rows = self.changes()?.new_rows();
                 let position = rows.position(|(other, _)| other == *row)?;
                 Some(self.content.rows.len() + position)
             }
