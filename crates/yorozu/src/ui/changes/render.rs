@@ -339,7 +339,7 @@ impl<S: Subject> Review<S> {
         let mut banners = Vec::new();
         if let State::Failed(failure) = &self.state {
             let red = cx.theme().red;
-            let text = div().min_w_0().child(failure.message.clone());
+            let text = status("failure", failure.message.clone());
             banners.push(banner(IconName::CircleAlert, red, text, cx).into_any_element());
             if failure.end == End::Unclear {
                 let text = match self.direction {
