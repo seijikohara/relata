@@ -3,6 +3,7 @@
 mod apply;
 mod cancel;
 mod changes;
+mod check;
 mod commands;
 mod console;
 mod hub;
@@ -41,7 +42,7 @@ pub(super) fn open(context: Context, control: &Control) -> Result<Box<dyn Backen
     let first = first_database(&context)?;
     let hub = Hub::new(context);
     let descriptions = Arc::new(OnceLock::new());
-    let (table, info, is_cluster) = hub.run(control, async |token| {
+    let (table, info, is_cluster, misses_expiry) = hub.run(control, async |token| {
         let wire = hub.shared(first, token).await?;
         let commands = [
             command(["COMMAND"]),
@@ -51,6 +52,7 @@ pub(super) fn open(context: Context, control: &Control) -> Result<Box<dyn Backen
         let answers = wire.requests(&commands).await?;
         let info = Info::read(answers.iter().skip(1));
         let (product, version) = info.product(wire.greeting.as_ref())?;
+        let misses_expiry = info.misses_expiry(wire.greeting.as_ref());
         let server = ServerInfo {
             product,
             version,
@@ -61,13 +63,14 @@ pub(super) fn open(context: Context, control: &Control) -> Result<Box<dyn Backen
             async move { suggest::describe(&wire, &descriptions).await }
         });
         let table = CommandTable::read(answers.first());
-        Ok((table, server, info.is_cluster()))
+        Ok((table, server, info.is_cluster(), misses_expiry))
     })?;
     Ok(Box::new(RedisStore {
         hub,
         info,
         first,
         is_cluster,
+        misses_expiry,
         table,
         descriptions,
         seen: SeenKeys::default(),
@@ -102,6 +105,8 @@ struct RedisStore {
     /// The database of the profile.
     first: u32,
     is_cluster: bool,
+    /// Whether a transaction ignores the end of a key that it watches.
+    misses_expiry: bool,
     table: CommandTable,
     /// What the commands do. The server supplies the texts in the background.
     descriptions: Arc<OnceLock<Descriptions>>,
@@ -254,7 +259,15 @@ impl Keys for RedisStore {
     ) -> Result<ChangeReport<KeyChange>, Error> {
         let database = self.database(Some(place))?;
         let _running = self.running.read().unwrap_or_else(PoisonError::into_inner);
-        apply::apply(&self.hub, &self.table, database, changes, control)
+        let table = &self.table;
+        apply::apply(
+            &self.hub,
+            table,
+            self.misses_expiry,
+            database,
+            changes,
+            control,
+        )
     }
 }
 

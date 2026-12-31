@@ -5,7 +5,8 @@ use std::{thread, time::Duration};
 use yorozu_core::{Control, DataStore, Error, KeyChange, KeyItems, KeyName};
 
 use super::{
-    Product, TestServer, apply, content, elements, for_both, place, run, try_apply, value,
+    Product, TestServer, apply, content, elements, for_both, place, run,
+    transactions::open_without, try_apply, value,
 };
 
 for_both!(
@@ -15,19 +16,20 @@ for_both!(
     two_users_lose_no_change,
     several_changes_are_one_transaction,
     a_change_keeps_the_expiry,
+    the_expiry_of_a_field_stays_or_prevents_the_change,
     a_change_without_an_exact_undo_gives_none,
     a_plan_runs_in_the_console,
 );
 
-fn bytes(text: &str) -> Vec<u8> {
+pub fn bytes(text: &str) -> Vec<u8> {
     text.as_bytes().to_vec()
 }
 
-fn name(text: &str) -> KeyName {
+pub fn name(text: &str) -> KeyName {
     KeyName::new(text)
 }
 
-fn set_text(key: &str, before: &str, after: &str) -> KeyChange {
+pub fn set_text(key: &str, before: &str, after: &str) -> KeyChange {
     KeyChange::SetText {
         name: name(key),
         before: bytes(before),
@@ -35,7 +37,7 @@ fn set_text(key: &str, before: &str, after: &str) -> KeyChange {
     }
 }
 
-fn set_field(key: &str, field: &str, before: Option<&str>, after: Option<&str>) -> KeyChange {
+pub fn set_field(key: &str, field: &str, before: Option<&str>, after: Option<&str>) -> KeyChange {
     KeyChange::SetField {
         name: name(key),
         field: bytes(field),
@@ -53,7 +55,7 @@ fn set_item(key: &str, index: u64, before: &str, after: Option<&str>) -> KeyChan
     }
 }
 
-fn set_score(key: &str, member: &str, before: Option<&str>, after: Option<&str>) -> KeyChange {
+pub fn set_score(key: &str, member: &str, before: Option<&str>, after: Option<&str>) -> KeyChange {
     KeyChange::SetScore {
         name: name(key),
         member: bytes(member),
@@ -70,7 +72,7 @@ fn set_member(key: &str, member: &str, is_member: bool) -> KeyChange {
     }
 }
 
-fn push(key: &str, item: &str, is_first: bool) -> KeyChange {
+pub fn push(key: &str, item: &str, is_first: bool) -> KeyChange {
     KeyChange::Push {
         name: name(key),
         item: bytes(item),
@@ -162,8 +164,10 @@ fn each_change_has_an_undo(product: Product) {
                 name: name("text"),
                 expires_in: Some(Duration::from_secs(1000)),
             },
-            "GET text",
-            "\"one\"",
+            // The remaining time is not exact.
+            "EVAL \"local t = redis.call('PTTL', 'text') \
+             return t > 900000 and t <= 1000000 and 1 or 0\" 0",
+            "1",
         ),
         (
             KeyChange::Rename {
@@ -385,6 +389,45 @@ fn a_change_keeps_the_expiry(product: Product) {
     };
     apply(&store, &[keep]);
     assert_eq!(value(&store, "TTL text").as_integer(), Some(-1));
+}
+
+/// Returns the seconds until the server deletes a field.
+fn field_time(store: &DataStore, key: &str, field: &str) -> i64 {
+    let script = "return redis.call('HTTL', KEYS[1], 'FIELDS', 1, ARGV[1])[1]";
+    let time = value(store, &format!("EVAL \"{script}\" 1 {key} {field}"));
+    time.as_integer().unwrap()
+}
+
+fn the_expiry_of_a_field_stays_or_prevents_the_change(product: Product) {
+    let server = TestServer::start(product, &["--rename-command", "COMMAND", ""]);
+    let store = server.open();
+    run(&store, "HSET hash f v g w");
+    run(&store, "HEXPIRE hash 1000 FIELDS 1 f");
+    // The second change replaces a value that the first one wrote.
+    let changes = [
+        set_field("hash", "f", Some("v"), Some("x")),
+        set_field("hash", "f", Some("x"), Some("y")),
+        set_field("hash", "n", None, Some("z")),
+    ];
+    let undo = apply(&store, &changes);
+    assert_eq!(value(&store, "HGET hash f").as_text(), Some("y"));
+    assert!((900..=1000).contains(&field_time(&store, "hash", "f")));
+    assert_eq!(field_time(&store, "hash", "n"), -1);
+    apply(&store, &undo);
+    assert_eq!(value(&store, "HGET hash f").as_text(), Some("v"));
+    assert!((900..=1000).contains(&field_time(&store, "hash", "f")));
+
+    // The server does not tell this user whether the field has an expiry.
+    let limited = open_without(&server, "hpexpiretime");
+    let change = set_field("hash", "f", Some("v"), Some("x"));
+    let error = try_apply(&limited, &[change]).unwrap_err();
+    assert!(
+        matches!(&error, Error::NotPossible(text) if text.contains("expiry")),
+        "{error:?}"
+    );
+    assert_eq!(value(&store, "HGET hash f").as_text(), Some("v"));
+    // A new field has no expiry that the change can remove.
+    apply(&limited, &[set_field("hash", "n", None, Some("z"))]);
 }
 
 fn a_change_without_an_exact_undo_gives_none(product: Product) {

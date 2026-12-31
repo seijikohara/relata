@@ -1,20 +1,21 @@
 //! Performs changes in one transaction.
 
-mod check;
 mod draft;
 mod state;
+mod undo;
 
-use redis::Value;
+use redis::{Cmd, Value};
 
 use super::{
     ChangeReport, KeyChange, KeyName,
     commands::CommandTable,
     hub::Hub,
-    reply::{items, text},
+    reply::items,
     wire::{Wire, command, convert},
 };
 use crate::{Control, Error, link::CANCEL_TIMEOUT};
-use draft::{Draft, Undo};
+use draft::Draft;
+use undo::Undo;
 
 /// Why Yorozu does not know whether the changes happened.
 const NO_ANSWER: &str = "The server did not confirm the end of the transaction in time.";
@@ -26,6 +27,7 @@ const NO_ANSWER: &str = "The server did not confirm the end of the transaction i
 pub(super) fn apply(
     hub: &Hub,
     table: &CommandTable,
+    misses_expiry: bool,
     database: u32,
     changes: &[KeyChange],
     control: &Control,
@@ -41,7 +43,7 @@ pub(super) fn apply(
         let wire = hub.open(database, token).await?;
         wire.send(&watch(changes)).await?;
         let reader = hub.shared(database, token).await?;
-        let mut draft = Draft::new(&wire, reader, table);
+        let mut draft = Draft::new(&wire, reader, table, misses_expiry);
         for change in changes {
             draft.add(change).await?;
         }
@@ -50,7 +52,6 @@ pub(super) fn apply(
     })?;
     let answers = run(hub, &wire, &draft, control)?;
     let mut answers = answers.into_iter();
-    answers.next();
     let queued: Vec<Value> = answers.by_ref().take(draft.commands.len()).collect();
     let result = answers.next().unwrap_or_default();
     // A command that the server does not accept ends the transaction. The explanation of
@@ -61,7 +62,7 @@ pub(super) fn apply(
     match result {
         Value::Nil => Err(Error::Conflict(describe(changes))),
         Value::ServerError(error) => Err(convert(&error)),
-        result => Ok(report(changes, draft, &items(result))),
+        result => report(changes, draft, &items(result)),
     }
 }
 
@@ -69,20 +70,18 @@ pub(super) fn apply(
 #[derive(Debug)]
 struct Prepared {
     commands: Vec<Vec<Vec<u8>>>,
-    /// The number of commands until the end of each change.
-    ends: Vec<usize>,
     undo: Vec<Undo>,
 }
 
-/// Sends the transaction. The server performs it completely or not at all, so a
-/// cancellation after this moment waits for the answer.
+/// Sends the transaction, and returns the answers after the one of `MULTI`. The server
+/// performs the commands together, so a cancellation after this moment waits for the answer.
 fn run(hub: &Hub, wire: &Wire, draft: &Prepared, control: &Control) -> Result<Vec<Value>, Error> {
-    let mut commands = vec![command(["MULTI"])];
-    commands.extend(draft.commands.iter().map(command));
+    let mut commands: Vec<Cmd> = draft.commands.iter().map(command).collect();
     commands.push(command(["EXEC"]));
     let mut answers = Box::pin(wire.requests(&commands));
     let mut is_sent = false;
     let result = hub.run(control, async |_| {
+        wire.start_transaction().await?;
         is_sent = true;
         (&mut answers).await
     });
@@ -97,33 +96,24 @@ fn run(hub: &Hub, wire: &Wire, draft: &Prepared, control: &Control) -> Result<Ve
 }
 
 /// Reads the answers of the commands in the transaction.
-fn report(changes: &[KeyChange], draft: Prepared, answers: &[Value]) -> ChangeReport<KeyChange> {
-    // The other commands of a transaction also run after an error.
-    let failure = answers
-        .iter()
-        .enumerate()
-        .find_map(|(index, answer)| Some((index, server_error(answer)?)));
-    if let Some((index, error)) = failure {
-        return ChangeReport {
-            applied: draft.ends.iter().filter(|end| **end <= index).count(),
-            failure: Some(error),
-            undo: Vec::new(),
-        };
+fn report(
+    changes: &[KeyChange],
+    draft: Prepared,
+    answers: &[Value],
+) -> Result<ChangeReport<KeyChange>, Error> {
+    // The server also performs the commands after an error, so a report with the number of
+    // the changes before the error would be wrong.
+    if let Some(error) = answers.iter().find_map(server_error) {
+        return Err(Error::Incomplete(format!("{error}.")));
     }
-    let undo = draft.undo.into_iter().rev().map(|undo| match undo {
-        Undo::Change(change) => Some(change),
-        Undo::Entry { name, command } => Some(KeyChange::RemoveEntry {
-            name,
-            id: text(answers.get(command)?)?,
-        }),
-        Undo::Impossible => None,
-    });
-    ChangeReport {
+    let undo = draft.undo.into_iter().rev();
+    let undo = undo.map(|undo| undo.change(answers));
+    Ok(ChangeReport {
         applied: changes.len(),
         failure: None,
         // A list with a gap would restore a state that never existed.
         undo: undo.collect::<Option<Vec<_>>>().unwrap_or_default(),
-    }
+    })
 }
 
 fn server_error(answer: &Value) -> Option<Error> {
@@ -176,7 +166,8 @@ fn name(change: &KeyChange) -> &KeyName {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{undo::Document, *};
+    use crate::Data;
 
     fn change(name: &str) -> KeyChange {
         KeyChange::Delete {
@@ -187,7 +178,6 @@ mod tests {
     fn prepared(undo: Vec<Undo>) -> Prepared {
         Prepared {
             commands: vec![Vec::new(); 3],
-            ends: vec![1, 3],
             undo,
         }
     }
@@ -207,7 +197,7 @@ mod tests {
             Value::BulkString("5-0".into()),
             Value::Int(1),
         ];
-        let report = report(&changes, prepared(undo), &answers);
+        let report = report(&changes, prepared(undo), &answers).unwrap();
         let entry = KeyChange::RemoveEntry {
             name: KeyName::new("s"),
             id: "5-0".to_owned(),
@@ -219,18 +209,54 @@ mod tests {
     #[test]
     fn a_change_without_a_way_back_removes_the_undo_of_all() {
         let undo = vec![Undo::Change(change("c")), Undo::Impossible];
-        let report = report(&[change("a"), change("b")], prepared(undo), &[]);
+        let report = report(&[change("a"), change("b")], prepared(undo), &[]).unwrap();
         assert_eq!((report.applied, report.undo.len()), (2, 0));
     }
 
     #[test]
-    fn a_failed_command_ends_the_count() {
+    fn a_failed_command_warns_about_the_other_ones() {
         let error = redis::parse_redis_value(b"-OOM no memory\r\n").unwrap();
         let answers = [Value::Int(1), Value::Int(1), error];
         let changes = [change("a"), change("b")];
-        let report = report(&changes, prepared(Vec::new()), &answers);
-        assert_eq!(report.applied, 1);
-        assert_eq!(report.failure.unwrap().to_string(), "no memory (OOM)");
+        let error = report(&changes, prepared(Vec::new()), &answers).unwrap_err();
+        assert_eq!(error, Error::Incomplete("no memory (OOM).".to_owned()));
+        let text = error.to_string();
+        assert!(
+            text.starts_with("no memory (OOM). The server can"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_undo_of_a_document_expects_the_text_of_the_server() {
+        let answer = |text: &str| Value::BulkString(text.into());
+        let answers = [
+            Value::Okay,
+            answer("[1000.0]"),
+            Value::Okay,
+            answer("[1.5]"),
+        ];
+        let undo = |before, after| Undo::Document {
+            name: KeyName::new("a"),
+            before,
+            after,
+        };
+        let first = Data::parse("[0]").unwrap();
+        let undo = vec![
+            undo(1, Document::Known(first.clone())),
+            undo(3, Document::Stored(1)),
+        ];
+        let changes = [change("a"), change("a")];
+        let report = report(&changes, prepared(undo), &answers).unwrap();
+        let set = |before: &str, after: &str| KeyChange::SetJson {
+            name: KeyName::new("a"),
+            before: Data::parse(before).unwrap(),
+            after: Data::parse(after).unwrap(),
+        };
+        assert_eq!(
+            report.undo,
+            [set("[1.5]", "[1000.0]"), set("[1000.0]", "[0]")]
+        );
     }
 
     #[test]

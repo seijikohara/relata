@@ -29,6 +29,8 @@ fn table() -> CommandTable {
         row("keys", &["readonly"], Vec::new()),
         row("eval", &["noscript"], Vec::new()),
         row("eval_ro", &["noscript", "readonly"], Vec::new()),
+        row("evalsha_ro", &["noscript", "readonly"], Vec::new()),
+        row("fcall_ro", &["noscript", "readonly"], Vec::new()),
         row("config", &[], config),
         row("xinfo", &[], xinfo),
         row("odd", &["readonly", "write"], Vec::new()),
@@ -48,7 +50,6 @@ fn only_a_command_that_reads_for_certain_is_a_reader() {
         "get a",
         "\"GET\" a",
         "KEYS *",
-        "EVAL_RO x 0",
         "XINFO STREAM s",
         "PING",
         "INFO",
@@ -64,6 +65,9 @@ fn only_a_command_that_reads_for_certain_is_a_reader() {
     for line in [
         "SET a 1",
         "EVAL x 0",
+        "EVAL_RO x 0",
+        "evalsha_ro x 0",
+        "FCALL_RO x 0",
         "CONFIG SET a 1",
         "CONFIG",
         "XINFO UNKNOWN",
@@ -116,6 +120,7 @@ fn a_command_that_does_not_fit_has_an_explanation() {
         "QUIT",
         "CLIENT REPLY OFF",
         "CLIENT TRACKING ON",
+        "SCRIPT DEBUG YES",
         "WATCH a",
         "EXEC",
     ] {
@@ -137,6 +142,7 @@ fn a_command_that_destroys_has_a_danger() {
         "SHUTDOWN",
         "CONFIG SET a 1",
         "CONFIG REWRITE",
+        "FT.CONFIG SET TIMEOUT 100",
         "SWAPDB 0 1",
         "REPLICAOF NO ONE",
         "SCRIPT FLUSH",
@@ -153,8 +159,78 @@ fn a_command_that_destroys_has_a_danger() {
         "CLUSTER INFO",
         "RESTORE replace 0 x",
         "CONFIG GET a",
+        "FT.CONFIG GET TIMEOUT",
         "DEL a",
     ] {
         assert_eq!(rate(&table, line).danger, None, "{line}");
     }
+}
+
+/// The commands of the extensions, as Redis Stack 7 marks them.
+fn stack_7() -> CommandTable {
+    let names = [
+        "FT.SEARCH",
+        "FT.CONFIG",
+        "FT.CURSOR",
+        "FT.DICTADD",
+        "FT.DICTDEL",
+        "FT.DICTDUMP",
+        "SEARCH.CLUSTERREFRESH",
+        "JSON.GET",
+        "OTHER.READ",
+    ];
+    let rows = names.map(|name| row(name, &["readonly"], Vec::new()));
+    CommandTable::read(Some(&Value::Array(rows.to_vec())))
+}
+
+/// The commands of the extensions, as Redis 8.4 marks them.
+fn redis_8_4() -> CommandTable {
+    let answer = Value::Array(vec![
+        row("FT.SEARCH", &["readonly"], Vec::new()),
+        row("FT.CONFIG", &["readonly"], Vec::new()),
+        row("FT.CURSOR", &["readonly"], Vec::new()),
+        row("FT.DICTADD", &["write"], Vec::new()),
+        row("FT.DICTDUMP", &["readonly"], Vec::new()),
+        row("SEARCH.CLUSTERSET", &["readonly"], Vec::new()),
+        row("JSON.GET", &["readonly"], Vec::new()),
+        // The mark of the server also counts.
+        row("TS.GET", &["write"], Vec::new()),
+    ]);
+    CommandTable::read(Some(&answer))
+}
+
+#[test]
+fn an_extension_reads_only_with_the_known_commands() {
+    let built_in = CommandTable::read(None);
+    let tables = [stack_7(), redis_8_4(), built_in];
+    for table in &tables {
+        for line in [
+            "FT.SEARCH index *",
+            "ft.config get TIMEOUT",
+            "FT.CONFIG HELP TIMEOUT",
+            "FT.CURSOR READ index 1",
+            "FT.DICTDUMP words",
+            "JSON.GET doc",
+        ] {
+            assert_eq!(rate(table, line).access, Access::Read, "{line}");
+        }
+        for line in [
+            "FT.CONFIG SET TIMEOUT 100",
+            "FT.CONFIG",
+            "FT.CURSOR DEL index 1",
+            "FT.DICTADD words a",
+            "FT.DICTDEL words a",
+            "SEARCH.CLUSTERSET a",
+            "SEARCH.CLUSTERREFRESH",
+            "JSON.SET doc $ 1",
+            "OTHER.READ a",
+        ] {
+            assert_eq!(rate(table, line).access, Access::Write, "{line}");
+        }
+    }
+    let [stack, new, built_in] = &tables;
+    // The first table does not contain the command, and the second one marks it as a change.
+    assert_eq!(rate(stack, "TS.GET a").access, Access::Write);
+    assert_eq!(rate(new, "TS.GET a").access, Access::Write);
+    assert_eq!(rate(built_in, "TS.GET a").access, Access::Read);
 }

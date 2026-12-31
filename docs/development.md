@@ -25,8 +25,9 @@ default, because they need programs that this repository does not contain.
 | `YOROZU_TEST_MONGOD` | The path of `mongod` | `stores::mongo::` |
 | `YOROZU_TEST_SQL_SERVER_HOST`, `_PORT`, `_USER`, `_PASSWORD` | A running SQL Server | `sql_server::` |
 | `YOROZU_TEST_REDIS` | The path of `redis-server` with TLS | `stores::redis::` |
-| `YOROZU_TEST_REDIS_MODULES` | The folder with `rejson.so` for the same version | `stores::redis::` |
+| `YOROZU_TEST_REDIS_MODULES` | The folder with `rejson.so`, `redisearch.so`, `redistimeseries.so`, and `redisbloom.so` for the same version | `stores::redis::` |
 | `YOROZU_TEST_VALKEY` | The path of `valkey-server` with TLS | `stores::redis::` |
+| `YOROZU_TEST_NEO4J` | The folder of Neo4j with `bin/neo4j`. The server needs Java 21 or later. | `stores::neo4j::` |
 
 ```sh
 YOROZU_TEST_POSTGRES="$servers/postgres/bin/postgres" \

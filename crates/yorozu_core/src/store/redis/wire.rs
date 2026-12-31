@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     info::Info,
     reply::{integer, text},
+    secrets::hide_values,
 };
 use crate::{Error, Server, ServerError, connection::Connector, tls};
 
@@ -44,8 +45,6 @@ const DENIED: &str = "DENIED";
 const FULL: &str = "max number of clients";
 /// The explanation for a connection without a password.
 const NO_PASSWORD: &str = "The server needs a password. Add it to the settings.";
-/// Replaces a password in the text of a server.
-const HIDDEN: &str = "***";
 
 /// A connection to one database of a server. The connection ends when it is dropped.
 #[derive(Debug)]
@@ -142,7 +141,7 @@ impl Wire {
         let is_closed =
             |error: &redis::ServerError| error.code() == DENIED || message(error).contains(FULL);
         let explain = |error: &redis::ServerError| {
-            let text = hide(message(error), secret);
+            let text = hide_values(&message(error), secret.map(str::as_bytes));
             if is_closed(error) {
                 connector.unreachable(text)
             } else if needs_sign_in {
@@ -182,7 +181,10 @@ impl Wire {
             command(["CLIENT", "SETNAME", CLIENT_NAME]),
             command(["CLIENT", "ID"]),
             command(["INFO", "server"]),
+            command(["INFO", "cluster"]),
+            command(["INFO", "replication"]),
         ];
+        let first = commands.len();
         if database > 0 {
             commands.push(command(["SELECT", &database.to_string()]));
         }
@@ -193,12 +195,16 @@ impl Wire {
         }
         // A server can forbid the first commands. The work does not need them.
         self.id = self.id.or_else(|| answers.get(1).and_then(integer));
-        let info = Info::read(answers.get(2));
+        let info = Info::read(answers.iter().take(first).skip(2));
         self.server = info.get("run_id").map(str::to_owned);
-        match answers.into_iter().nth(3) {
-            Some(Value::ServerError(error)) => Err(convert(&error)),
-            _ => Ok(()),
+        if let Some(Value::ServerError(error)) = answers.get(first) {
+            return Err(convert(error));
         }
+        if info.is_cluster_replica(self.greeting.as_ref()) {
+            // Without the permission, the server explains the problem at the first key.
+            self.request(&command(["READONLY"])).await?;
+        }
+        Ok(())
     }
 
     /// Returns whether the server did not close the connection yet.
@@ -220,6 +226,17 @@ impl Wire {
         let mut connection = self.connection.clone();
         let result = connection.send_packed_command(command).await;
         result.map_err(|error| self.explain(&error))
+    }
+
+    /// Starts a transaction, so the server collects the next commands. If the server rejects
+    /// the command, it would perform the next ones immediately.
+    pub async fn start_transaction(&self) -> Result<(), Error> {
+        match self.send(&command(["MULTI"])).await? {
+            Value::Okay => Ok(()),
+            _ => Err(Error::NotPossible(
+                "The server did not start a transaction, so Yorozu changed nothing.".to_owned(),
+            )),
+        }
     }
 
     /// Sends several commands at once, and returns one answer for each of them. An error
@@ -380,15 +397,6 @@ fn message(error: &redis::ServerError) -> String {
     }
 }
 
-/// Removes the password from a text. A server without the command `AUTH` repeats the
-/// arguments of the command.
-fn hide(text: String, secret: Option<&str>) -> String {
-    match secret {
-        Some(secret) if !secret.is_empty() => text.replace(secret, HIDDEN),
-        _ => text,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, duplex};
@@ -413,16 +421,6 @@ mod tests {
         let moved = convert(&error("MOVED 3999 10.0.0.2:7001")).to_string();
         assert!(moved.contains("Connect to 10.0.0.2:7001"), "{moved}");
         assert_eq!(convert(&error("CUSTOM")).to_string(), "CUSTOM (CUSTOM)");
-    }
-
-    #[test]
-    fn a_text_of_the_server_does_not_show_the_password() {
-        let text = hide(
-            "unknown command, args: `hunter2`".to_owned(),
-            Some("hunter2"),
-        );
-        assert_eq!(text, "unknown command, args: `***`");
-        assert_eq!(hide("text".to_owned(), Some("")), "text");
     }
 
     #[tokio::test]
