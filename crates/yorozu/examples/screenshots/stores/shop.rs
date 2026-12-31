@@ -1,4 +1,4 @@
-//! The content of the invented shop. The three servers describe the same products,
+//! The content of the invented shop. The servers describe the same products,
 //! customers, and orders.
 
 use super::super::{PRODUCTS, STATUSES, city, identity};
