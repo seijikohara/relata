@@ -98,12 +98,22 @@ fn a_refusal_names_its_key() {
 fn a_failure_keeps_the_earlier_file() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("keys.json");
-    write_bytes(b"earlier", &path).unwrap();
-    let result: Result<(), Error> = replace_file(&path, |file| {
+    write_bytes(b"earlier", &path, &Control::default()).unwrap();
+    let result: Result<(), Error> = replace_file(&path, &Control::default(), |file| {
         write(file, b"new")?;
-        Err(Error::Canceled)
+        Err(Error::ConnectionLost(String::new()))
     });
-    assert_eq!(result, Err(Error::Canceled));
+    assert_eq!(result, Err(Error::ConnectionLost(String::new())));
     assert_eq!(std::fs::read(&path).unwrap(), b"earlier");
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_stop_after_the_last_part_leaves_no_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let control = Control::default();
+    control.cancel();
+    let result = write_bytes(b"new", &folder.path().join("value.txt"), &control);
+    assert_eq!(result, Err(Error::Canceled));
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
 }

@@ -1,6 +1,7 @@
 //! The tab with the keys of a Redis database.
 
 mod changes;
+mod files;
 mod lifetime;
 mod menu;
 mod password;
@@ -13,7 +14,7 @@ use std::{
 };
 
 use yorozu::ui::keys::KeysTab;
-use yorozu_core::{Error, KeyItems, Place, PlaceKind};
+use yorozu_core::{Error, KeyItems, Place, PlaceKind, StreamEntry};
 
 use super::{
     demo::stores::{KeyServer, Request, SESSIONS},

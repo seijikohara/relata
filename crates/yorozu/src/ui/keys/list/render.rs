@@ -166,8 +166,14 @@ impl KeysTab {
             _ => menu,
         };
         let keys = format::count(count, "key");
+        // The server does not have the new keys. The command explains it if no other key is
+        // selected.
+        let exported = match self.exported_keys().len() {
+            0 => keys.clone(),
+            exported => format::count(exported, "key"),
+        };
         menu.separator()
-            .item(item(format!("Export {keys}…"), Self::export))
+            .item(item(format!("Export {exported}…"), Self::export))
             .separator()
             .item(item(
                 format!("Delete or keep {keys}"),
