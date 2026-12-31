@@ -11,7 +11,9 @@
 //! `--all`, the example also renders the states that the documentation does not
 //! show.
 
+mod consoles;
 mod demo;
+mod documents;
 mod parts;
 
 use demo::stores::{CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, SESSIONS};
@@ -356,6 +358,35 @@ const OTHER: &[(&str, Act)] = &[
     }),
     ("other-part-keys", |scene| scene.show_key_changes()),
     ("other-stores", |scene| scene.open_stores()),
+    ("other-console-documents", |scene| scene.console_documents()),
+    ("other-console-table", |scene| scene.console_table()),
+    ("other-console-messages", |scene| scene.console_messages()),
+    ("other-console-problem", |scene| scene.console_problem()),
+    ("other-console-danger", |scene| scene.console_danger()),
+    ("other-console-examples", |scene| scene.console_examples()),
+    ("other-console-names", |scene| scene.console_names()),
+    ("other-console-export", |scene| scene.console_export()),
+    ("other-graph-node", |scene| scene.graph()),
+    ("other-graph-elements", |scene| scene.graph_elements()),
+    ("other-graph-lines", |scene| scene.graph_lines()),
+    ("other-documents-table", |scene| scene.documents_table()),
+    ("other-documents-changes", |scene| scene.documents_changes()),
+    ("other-documents-review", |scene| scene.documents_review()),
+    ("other-documents-text", |scene| scene.documents_text()),
+    ("other-documents-problem", |scene| scene.documents_problem()),
+    ("other-documents-wrong-value", |scene| {
+        scene.documents_wrong_value()
+    }),
+    ("other-documents-structure", |scene| {
+        scene.documents_structure()
+    }),
+    ("other-documents-empty", |scene| scene.documents_empty()),
+    ("other-documents-menu", |scene| scene.documents_menu()),
+    ("other-documents-nodes", |scene| scene.documents_nodes()),
+    ("other-documents-relationship", |scene| {
+        scene.documents_relationship()
+    }),
+    ("other-documents-export", |scene| scene.documents_export()),
     ("other-commands", |scene| {
         scene.connect()?;
         scene.press("cmd-k")
