@@ -93,6 +93,36 @@ fn the_order_keeps_the_positions_and_the_key() {
 }
 
 #[test]
+fn a_list_is_never_empty_between_two_changes() {
+    let all = [item(0, "a", None), item(1, "b", None)];
+    let mut changes = pending([push("x", true), push("y", true)]);
+    changes.add_all(all.clone());
+    // The server deletes a list without elements, and with it the time of the key.
+    let expected = [item(1, "b", None), item(0, "a", Some("x")), push("y", true)];
+    assert_eq!(changes.ordered(), expected);
+    assert_eq!(changes.len(), expected.len());
+    changes.applied(1);
+    assert_eq!(changes.ordered(), expected[1..]);
+
+    // The element at the end keeps the list.
+    let [first, second] = all;
+    let changes = pending([push("x", true), push("z", false), first, second]);
+    assert_eq!(
+        changes.ordered(),
+        [
+            push("z", false),
+            item(1, "b", None),
+            item(0, "a", None),
+            push("x", true),
+        ]
+    );
+    // The element at the start stays.
+    let changes = [push("x", true), item(1, "b", None)];
+    let expected = [item(1, "b", None), push("x", true)];
+    assert_eq!(pending(changes).ordered(), expected);
+}
+
+#[test]
 fn a_new_key_takes_the_later_changes() {
     let create = |items, key: &str, seconds| KeyChange::Create {
         name: KeyName::new(key),

@@ -116,6 +116,40 @@ fn rank(change: &KeyChange) -> (u8, u64) {
     }
 }
 
+/// Puts a new first element in the place of the element at the start, if the changes delete
+/// every element from the start. The list then never becomes empty, because the server deletes
+/// an empty list with the time of the key. The elements get the order that the user saw.
+/// `changes` has the order for the server.
+fn keep_list(changes: &mut Changes, name: &KeyName) {
+    let (mut deleted, mut added) = (Vec::new(), None);
+    for (at, change) in changes.iter().enumerate() {
+        if key_of(change) != name {
+            continue;
+        }
+        match &**change {
+            KeyChange::SetItem {
+                index, after: None, ..
+            } => deleted.push((at, *index)),
+            // The element at the end keeps the list.
+            KeyChange::Push {
+                is_first: false, ..
+            } => return,
+            KeyChange::Push { item, .. } if added.is_none() => added = Some((at, item.clone())),
+            _ => {}
+        }
+    }
+    // The last positions come first, and each position occurs once.
+    let count = deleted.len() as u64;
+    let is_complete = deleted.first().is_some_and(|(_, last)| *last + 1 == count);
+    let start = deleted.last().filter(|_| is_complete);
+    if let (Some((start, _)), Some((added, item))) = (start, added)
+        && let KeyChange::SetItem { after, .. } = Rc::make_mut(&mut changes[*start])
+    {
+        *after = Some(item);
+        changes.remove(added);
+    }
+}
+
 /// Puts a named value or a number in the place of the earlier one with the same name.
 fn set<T>(items: &mut Vec<(Vec<u8>, T)>, name: Vec<u8>, value: Option<T>) {
     let position = items.iter().position(|(other, _)| *other == name);
@@ -180,9 +214,9 @@ impl Pending {
         self.changes.is_empty()
     }
 
-    /// Returns the number of changes.
+    /// Returns the number of changes for the server.
     pub fn len(&self) -> usize {
-        self.changes.len()
+        self.sorted().len()
     }
 
     /// Adds a change as one step.
@@ -323,6 +357,13 @@ impl Pending {
         }
         let mut changes = self.changes.clone();
         changes.sort_by_key(|change| (positions[key_of(change)], rank(change)));
+        let lists = self.changes.iter().filter_map(|change| match &**change {
+            KeyChange::Push { name, .. } => Some(name),
+            _ => None,
+        });
+        for name in lists.collect::<HashSet<_>>() {
+            keep_list(&mut changes, name);
+        }
         changes
     }
 

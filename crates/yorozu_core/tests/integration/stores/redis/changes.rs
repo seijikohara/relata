@@ -16,6 +16,7 @@ for_both!(
     two_users_lose_no_change,
     several_changes_are_one_transaction,
     a_change_keeps_the_expiry,
+    a_list_can_get_other_elements,
     the_expiry_of_a_field_stays_or_prevents_the_change,
     a_change_without_an_exact_undo_gives_none,
     a_plan_runs_in_the_console,
@@ -360,6 +361,31 @@ fn several_changes_are_one_transaction(product: Product) {
     let list = ["a", "b", "a", "c"].map(bytes).to_vec();
     assert_eq!(elements(&store, "list"), KeyItems::List(list));
     assert_eq!(content(&store, &name("moved")), None);
+}
+
+/// The server deletes a list without elements, so the app replaces the first one.
+fn a_list_can_get_other_elements(product: Product) {
+    let server = TestServer::start(product, &[]);
+    let store = server.open();
+    run(&store, "RPUSH list a b c");
+    run(&store, "PEXPIRE list 1000000");
+    let before = elements(&store, "list");
+    let undo = apply(
+        &store,
+        &[
+            set_item("list", 2, "c", None),
+            set_item("list", 1, "b", None),
+            set_item("list", 0, "a", Some("x")),
+            push("list", "y", true),
+        ],
+    );
+    let items = KeyItems::List(vec![bytes("y"), bytes("x")]);
+    assert_eq!(elements(&store, "list"), items);
+    let has_time = "EVAL \"return redis.call('PTTL', 'list') > 900000 and 1 or 0\" 0";
+    assert_eq!(value(&store, has_time).to_text(), "1");
+    apply(&store, &undo);
+    assert_eq!(elements(&store, "list"), before);
+    assert_eq!(value(&store, has_time).to_text(), "1");
 }
 
 fn a_change_keeps_the_expiry(product: Product) {

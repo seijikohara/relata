@@ -163,3 +163,35 @@ fn a_key_gets_another_name_and_another_time(cx: &mut TestAppContext) {
         "{facts}"
     );
 }
+
+#[gpui_kit::test]
+fn a_list_can_get_other_elements(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    let list = |items: &[&str]| {
+        KeyItems::List(items.iter().map(|item| item.as_bytes().to_vec()).collect())
+    };
+    server.put("q", list(&["a", "b"]));
+    desk.open_key("q");
+    desk.select_element(0, 1);
+    desk.press("shift-down");
+    desk.press("cmd-backspace");
+    for item in ["x", "y"] {
+        desk.click("add-element");
+        desk.write(item);
+        desk.select_tab("element-position", 1);
+        desk.click("perform");
+    }
+    assert_eq!(
+        desk.elements(),
+        [
+            "Added First|y",
+            "Added First|x",
+            "Deleted 0|a",
+            "Deleted 1|b"
+        ]
+    );
+    desk.apply();
+    assert_eq!(server.items("q"), Some(list(&["y", "x"])));
+    assert_eq!(desk.unfinished_keys(), None);
+}
