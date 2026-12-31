@@ -53,6 +53,8 @@ const NAME_NODES: usize = 80;
 const NAME_WIDTH: f32 = 72.;
 /// The space between a node and the name below it in points.
 const NAME_SPACE: f32 = 3.;
+/// The opacity of the area behind a name. The lines stay visible through it.
+const NAME_OPACITY: f32 = 0.7;
 /// The size of the area for the name of a relationship. The name is in its middle.
 const LINK_LABEL: (f32, f32) = (160., 18.);
 const LINE_WIDTH: Pixels = px(1.25);
@@ -263,7 +265,7 @@ impl GraphView {
             .truncate()
             .px_1()
             .rounded_sm()
-            .bg(theme.background)
+            .bg(theme.background.opacity(NAME_OPACITY))
             .text_size(CAPTION)
             .text_color(theme.foreground)
             .child(self.graph.nodes()[index].caption());
