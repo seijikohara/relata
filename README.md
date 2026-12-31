@@ -291,9 +291,9 @@ Yorozu opens network connections only to your databases and SSH servers.
 
 | State | Measurement | Value |
 | --- | --- | --- |
-| Open SQLite database | Memory | MEASURE |
-| Open SQLite database without use | CPU time in 10 min | MEASURE |
-| On the disk | Size of the app | MEASURE |
+| Open SQLite database | Memory | 28 MB |
+| Open SQLite database without use | CPU time in 10 min | 0.01 s |
+| On the disk | Size of the app | 44 MB |
 
 <details>
 <summary>Conditions of the measurement</summary>
