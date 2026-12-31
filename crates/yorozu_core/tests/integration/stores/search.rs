@@ -2,6 +2,7 @@
 //! Elasticsearch have license terms that a person has to accept.
 
 mod changes;
+mod console;
 mod documents;
 mod places;
 mod sign_in;
