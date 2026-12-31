@@ -22,12 +22,10 @@ use gpui_kit::{
 use yorozu_core::{Data, Direction, Document};
 
 use super::{cells::cell_menu, columns::Column, pending::Key, values};
-use crate::ui::grid::RowMark;
+use crate::ui::grid::{MARK_WIDTH, RowMark, text_width};
 
 const ROW_HEIGHT: f32 = 28.;
 const HEADER_HEIGHT: f32 = 32.;
-/// The average width of a digit in the size of the body. Digits are wider than most letters.
-const CHARACTER_WIDTH: f32 = 8.;
 pub(super) const CELL_PADDING: f32 = 10.;
 /// The space for the padding, the gap, and the sort control of a header.
 const HEADER_EXTRA: f32 = 52.;
@@ -159,12 +157,12 @@ fn header(column: &Column, rows: &[Row], scale: f32) -> Header {
     let mut type_name = None;
     let mut is_mixed = false;
     let (mut numbers, mut others) = (0, 0);
-    let mut longest = 0;
+    let mut content: f32 = 0.;
     for row in rows.iter().take(MEASURED_ROWS) {
         let Some(value) = column.value(&row.value) else {
             continue;
         };
-        longest = longest.max(values::cell_text(&value).chars().count());
+        content = content.max(text_width(&values::cell_text(&value)));
         if *value == Data::Null {
             continue;
         }
@@ -178,11 +176,10 @@ fn header(column: &Column, rows: &[Row], scale: f32) -> Header {
         type_name = Some(name);
     }
     let type_name = type_name.filter(|_| !is_mixed).unwrap_or_default();
-    let width = |characters: usize| characters as f32 * CHARACTER_WIDTH;
-    let title = width(column.title().chars().count())
-        + width(type_name.chars().count()) * TYPE_SCALE
-        + HEADER_EXTRA;
-    let content = width(longest) + 2. * CELL_PADDING;
+    let mark = if column.is_key() { MARK_WIDTH } else { 0. };
+    let title =
+        text_width(column.title()) + text_width(&type_name) * TYPE_SCALE + mark + HEADER_EXTRA;
+    let content = content + 2. * CELL_PADDING;
     let largest = match column {
         Column::Id | Column::From | Column::To => IDENTIFIER_WIDTH,
         Column::Labels | Column::Field(_) => COLUMN_WIDTHS.1,
@@ -458,7 +455,11 @@ impl Render for Grid {
                 .bordered(false)
                 .focus_ring(has_ring),
         );
-        // The cells have a menu for the pointer, and Shift-F10 opens the menu here.
+        let content = content.when(selected.is_some(), |this| {
+            let anchor = self.table.read(cx).delegate().menu_anchor.clone();
+            this.on_action(open_at_anchor(anchor))
+        });
+        // Shift-F10 opens the menu here if the selected cell is not visible.
         content.context_menu(move |menu, window, cx| match selected {
             Some((row, _)) if window.last_input_was_keyboard() => {
                 cell_menu(table.clone(), row)(menu, window, cx)
@@ -497,3 +498,12 @@ mod tests {
         assert_eq!(wide.width, px(COLUMN_WIDTHS.1));
     }
 }
+
+    #[test]
+    fn a_column_is_as_wide_as_its_characters() {
+        let column = Column::Field("a".to_owned());
+        let width = |text: String| header(&column, &[row(Data::text(text))], 1.).width;
+        // A digit is wider than a letter, and a Japanese character is even wider.
+        assert!(width("8".repeat(20)) > width("b".repeat(20)));
+        assert!(width("港".repeat(20)) > width("8".repeat(20)));
+    }

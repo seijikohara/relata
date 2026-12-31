@@ -44,7 +44,7 @@ const CELL_PADDING: f32 = 10.;
 /// The space for the padding and the sort control of a header.
 const HEADER_EXTRA: f32 = 46.;
 /// The space for the mark of a key in a header.
-const MARK_WIDTH: f32 = 18.;
+pub const MARK_WIDTH: f32 = 18.;
 /// The size of the type in a header, as a part of the size of the name.
 const TYPE_SCALE: f32 = 0.85;
 /// The text size for which the widths are correct.
@@ -201,7 +201,7 @@ pub fn tabular_figures() -> FontFeatures {
 }
 
 /// Returns about the width of a text in the size of the body.
-fn text_width(text: &str) -> f32 {
+pub fn text_width(text: &str) -> f32 {
     text.chars()
         .map(|character| match character {
             '0'..='9' | 'A'..='Z' => LARGE_CHARACTER_WIDTH,
