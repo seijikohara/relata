@@ -228,6 +228,14 @@ pub fn place_icon(kind: PlaceKind) -> IconName {
     }
 }
 
+/// Returns the name of a part of a database for the screen. A Redis database has only a number.
+pub fn place_name(place: &Place) -> SharedString {
+    match place.kind {
+        PlaceKind::KeySpace => format!("Database {}", place.name()).into(),
+        _ => place.name().to_owned().into(),
+    }
+}
+
 /// Explains a tree without names below a connection.
 fn empty_text(kind: StoreKind) -> &'static str {
     match kind {
@@ -378,7 +386,7 @@ impl Sidebar {
     /// Returns the databases and the collections of a database without SQL.
     fn place_rows(&self, id: &ConnectionId, open: &OpenStore, query: &str) -> Vec<Row> {
         let has = |entry: &&PlaceEntry| {
-            query.is_empty() || entry.place.name().to_lowercase().contains(query)
+            query.is_empty() || place_name(&entry.place).to_lowercase().contains(query)
         };
         let content = |entry: &PlaceEntry, depth: usize| Row::Place {
             connection: id.clone(),
@@ -639,7 +647,7 @@ impl Sidebar {
                 is_reading,
                 ..
             } => {
-                let name = SharedString::from(entry.place.name().to_owned());
+                let name = place_name(&entry.place);
                 if row.is_group() {
                     group(line(*depth), name, *is_open, *is_reading)
                 } else {

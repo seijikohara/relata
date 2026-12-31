@@ -21,8 +21,14 @@ use crate::{
     model::ConnectionId,
     theme::{BODY, connection_color},
     ui::{
-        compare::CompareTab, console::ConsoleTab, documents::DocumentsTab, elements::Placeholder,
-        keys::KeysTab, sidebar::place_icon, sql::SqlTab, table::TableTab,
+        compare::CompareTab,
+        console::ConsoleTab,
+        documents::DocumentsTab,
+        elements::Placeholder,
+        keys::KeysTab,
+        sidebar::{place_icon, place_name},
+        sql::SqlTab,
+        table::TableTab,
     },
 };
 
@@ -73,8 +79,8 @@ impl Content {
             Self::Table(tab) => tab.read(cx).table().name.clone().into(),
             Self::Sql(tab) => tab.read(cx).title(),
             Self::Compare(_) => "Comparison".into(),
-            Self::Documents(tab) => tab.read(cx).place().name().to_owned().into(),
-            Self::Keys(tab) => tab.read(cx).place().name().to_owned().into(),
+            Self::Documents(tab) => place_name(tab.read(cx).place()),
+            Self::Keys(tab) => place_name(tab.read(cx).place()),
             Self::Console(tab) => tab.read(cx).title(),
         }
     }

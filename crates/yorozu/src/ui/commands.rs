@@ -6,7 +6,7 @@ use yorozu_core::{PlaceKind, RelationKind};
 use super::{
     Shell,
     palette::{self, Entry},
-    sidebar::place_icon,
+    sidebar::{place_icon, place_name},
 };
 use crate::{
     actions::{
@@ -105,7 +105,7 @@ impl Shell {
                     _ => entry.saved.name.to_string(),
                 };
                 let (shell, id) = (shell.clone(), entry.saved.id.clone());
-                let (name, icon) = (place.name().to_owned(), place_icon(place.kind));
+                let (name, icon) = (place_name(place), place_icon(place.kind));
                 let place = place.clone();
                 let group = group_name(place.kind);
                 let run = move |window: &mut Window, cx: &mut gpui_kit::App| {
