@@ -8,6 +8,7 @@ mod inspector;
 mod menu;
 mod render;
 mod review;
+mod selection;
 mod structure;
 mod trail;
 
@@ -23,7 +24,9 @@ use yorozu_core::{
 };
 
 pub use self::trail::{Link, Station};
-use self::{field::Field, filters::Filters, inspector::Referrer, trail::is_reference};
+use self::{
+    field::Field, filters::Filters, inspector::Referrer, selection::Selected, trail::is_reference,
+};
 use super::grid::{Grid, GridColumn, GridEvent, Mark};
 use crate::{
     model::{ConnectionId, Connections},
@@ -268,6 +271,7 @@ impl TableTab {
     ) {
         match page {
             Ok(page) => {
+                let selected = self.selected(cx);
                 self.reading = Reading::Done;
                 self.content = Content {
                     columns: page.columns,
@@ -277,7 +281,7 @@ impl TableTab {
                 };
                 let count = (self.content.rows.len(), self.content.next.is_some());
                 self.trail[self.current].rows = Some(count);
-                self.show_content(window, cx);
+                self.show_content(window, selected.as_ref(), cx);
                 self.select_departure(cx);
             }
             Err(error) => self.fail(&error, cx),
@@ -319,10 +323,11 @@ impl TableTab {
                 }
                 match result {
                     Ok(page) => {
+                        let selected = this.selected(cx);
                         this.reading = Reading::Done;
                         this.content.rows.extend(page.rows);
                         this.content.next = page.next;
-                        this.show_content(window, cx);
+                        this.show_content(window, selected.as_ref(), cx);
                     }
                     Err(error) => this.fail(&error, cx),
                 }
@@ -332,8 +337,13 @@ impl TableTab {
         cx.notify();
     }
 
-    /// Passes the rows to the grid.
-    fn show_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Passes the rows to the grid. `selected` is the selection before the rows changed.
+    fn show_content(
+        &mut self,
+        window: &mut Window,
+        selected: Option<&Selected>,
+        cx: &mut Context<Self>,
+    ) {
         let columns = self.grid_columns();
         let rows = self.grid_rows();
         // The new rows are the last ones, so the user asks for the next page.
@@ -341,6 +351,9 @@ impl TableTab {
         self.grid.update(cx, |grid, cx| {
             grid.set_content(columns, rows, has_more, cx);
         });
+        if let Some(selected) = selected {
+            self.follow_selection(selected, cx);
+        }
         self.place_field(window, cx);
         self.update_referrers(cx);
         cx.notify();
@@ -489,7 +502,7 @@ impl TableTab {
         self.order.clear();
         self.content = Content::default();
         self.referrers.clear();
-        self.show_content(window, cx);
+        self.show_content(window, None, cx);
         self.load(window, cx);
         self.grid.focus_handle(cx).focus(window, cx);
     }

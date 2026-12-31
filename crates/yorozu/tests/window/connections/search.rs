@@ -6,12 +6,15 @@ use super::*;
 
 const PATH_IGNORED: &str = "Yorozu uses only the host and the port of the URL. It does not \
                             support a path, for example the path of a reverse proxy.";
-/// The position of the search engines in the second line of the databases.
-const SEARCH: usize = 3;
+/// The positions in the choice of the databases.
+const MONGO_DB: usize = 4;
+const REDIS: usize = 5;
+const NEO4J: usize = 6;
+const SEARCH: usize = 7;
 
 impl Desk<'_> {
     fn select_search(&mut self) {
-        self.select_tab(("kinds", 1_usize), SEARCH);
+        self.select_value("kinds", SEARCH);
     }
 }
 
@@ -30,11 +33,11 @@ fn a_note_names_the_other_product(cx: &mut TestAppContext) {
     assert_eq!(desk.label("other-product"), None);
     for (index, expected) in [
         (SEARCH, Some("The connection also works with OpenSearch.")),
-        (1, Some("The connection also works with Valkey.")),
-        (0, None),
-        (2, None),
+        (REDIS, Some("The connection also works with Valkey.")),
+        (MONGO_DB, None),
+        (NEO4J, None),
     ] {
-        desk.select_tab(("kinds", 1_usize), index);
+        desk.select_value("kinds", index);
         assert_eq!(desk.label("other-product").as_deref(), expected, "{index}");
     }
 }
@@ -81,7 +84,7 @@ fn a_path_of_a_url_has_an_explanation(cx: &mut TestAppContext) {
     desk.paste_url("https://elastic:cat@example.com/search");
     assert_eq!(desk.label("test-result").as_deref(), Some(PATH_IGNORED));
     // The next change of a field removes the explanation, and the user can save.
-    desk.select_tab("encryption", 1);
+    desk.select_value("encryption", 1);
     assert_eq!(desk.label("test-result"), None);
     desk.click("perform");
     let saved = desk.last_connection();
@@ -118,7 +121,7 @@ fn a_saved_search_engine_can_change(cx: &mut TestAppContext) {
 
     // Another kind takes the common fields.
     desk.shell(|shell, window, cx| shell.edit_connection(&id, window, cx));
-    desk.select_tab(("kinds", 0_usize), 0);
+    desk.select_value("kinds", 0);
     desk.click("perform");
     let other = desk.cx.update(|cx| {
         let connections = desk.shell.read(cx).connections().read(cx);

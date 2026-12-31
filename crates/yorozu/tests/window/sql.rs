@@ -121,6 +121,7 @@ fn the_history_stays_until_the_user_confirms(cx: &mut TestAppContext) {
             .len()
     };
     desk.press("cmd-,");
+    desk.select_page(1);
     desk.click("clear-history");
     desk.press("enter");
     assert_eq!(runs(), 1);

@@ -2,10 +2,10 @@
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, Window,
+    IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Sizable as _, StyledExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::{Input, InputEvent, InputState},
@@ -29,8 +29,8 @@ use crate::{
     ui::{
         data_editor::{DataEditor, DataEditorEvent},
         data_tree::DataTree,
-        dialogs::field,
-        elements::{caption, copy, icon_button},
+        dialogs::{form, input_field},
+        elements::{boxed_alert, caption, copy, icon_button, note},
         notices,
     },
 };
@@ -315,7 +315,7 @@ impl DocumentsTab {
         let refusal = self.document_refusal(&row.key);
         panel
             .child(self.render_panel_header(&row, cx))
-            .children(refusal.map(|reason| refusal_line(reason, cx)))
+            .children(refusal.map(|reason| note("document-refusal", IconName::Lock, reason, cx)))
             .child(div().flex_1().min_h_0().child(self.panel.tree.clone()))
             .into_any_element()
     }
@@ -364,21 +364,23 @@ impl DocumentsTab {
         };
         let ends = editing.ends.as_ref().map(|[start, end]| {
             let input = |id: &'static str, label: &'static str, state: &Entity<InputState>| {
-                field(label, Input::new(state).id(id).small().aria_label(label))
+                input_field(label, Input::new(state).id(id).small())
             };
             v_flex()
                 .flex_none()
                 .gap_2()
                 .px_4()
                 .pb_3()
-                .child(input("start-node", "From", start))
-                .child(input("end-node", "To", end))
-                .children(
-                    editing
-                        .problem
-                        .clone()
-                        .map(|problem| problem_line(problem, cx)),
+                .child(
+                    form()
+                        .child(input("start-node", "From", start))
+                        .child(input("end-node", "To", end)),
                 )
+                .children(editing.problem.clone().map(|problem| {
+                    let icon = IconName::CircleAlert;
+                    boxed_alert("relationship-problem", icon, AlertVariant::Error, problem)
+                        .text_size(CAPTION)
+                }))
         });
         v_flex()
             .size_full()
@@ -412,37 +414,4 @@ fn panel_title(text: impl Into<SharedString>) -> impl IntoElement {
         .text_size(BODY)
         .font_semibold()
         .child(text.into())
-}
-
-/// Shows why the user cannot change the document.
-fn refusal_line(reason: SharedString, cx: &App) -> impl IntoElement {
-    h_flex()
-        .id("document-refusal")
-        .role(Role::Status)
-        .aria_label(reason.clone())
-        .test_support()
-        .flex_none()
-        .items_start()
-        .gap_1p5()
-        .px_4()
-        .pb_2()
-        .text_size(CAPTION)
-        .text_color(cx.theme().muted_foreground)
-        .child(Icon::new(IconName::Lock).xsmall().flex_none().mt_0p5())
-        .child(div().min_w_0().child(reason))
-}
-
-/// Shows why the place does not accept a new relationship.
-fn problem_line(problem: SharedString, cx: &App) -> impl IntoElement {
-    let red = cx.theme().red;
-    h_flex()
-        .id("relationship-problem")
-        .role(Role::Status)
-        .aria_label(problem.clone())
-        .test_support()
-        .gap_1p5()
-        .text_size(CAPTION)
-        .text_color(red)
-        .child(Icon::new(IconName::CircleAlert).xsmall().flex_none())
-        .child(div().min_w_0().child(problem))
 }

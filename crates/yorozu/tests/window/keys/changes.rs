@@ -149,7 +149,7 @@ fn a_key_gets_another_name_and_another_time(cx: &mut TestAppContext) {
     desk.click("perform");
     assert_eq!(desk.pending(), ["RENAMENX config:shop config:store"]);
     desk.click("change-expiry");
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.write("2 h");
     desk.click("perform");
     assert_eq!(desk.pending().len(), 2);
@@ -179,7 +179,7 @@ fn a_list_can_get_other_elements(cx: &mut TestAppContext) {
     for item in ["x", "y"] {
         desk.click("add-element");
         desk.write(item);
-        desk.select_tab("element-position", 1);
+        desk.select_value("element-position", 1);
         desk.click("perform");
     }
     assert_eq!(
@@ -233,4 +233,22 @@ fn an_unclear_end_changes_the_explanation(cx: &mut TestAppContext) {
     desk.click("discard");
     desk.edit_text("third");
     assert_eq!(desk.unfinished_keys().as_deref(), Some(absent));
+}
+
+#[gpui_kit::test]
+fn held_keys_delete_a_key_once(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    desk.open_key("page:home");
+    // A second operation would keep the key.
+    desk.hold("cmd-backspace");
+    assert_eq!(desk.pending().len(), 1);
+    assert!(server.items("page:home").is_some());
+
+    // The button for the changes has the first focus.
+    desk.press("cmd-s");
+    desk.hold("enter");
+    assert!(!desk.has_dialog());
+    assert_eq!(server.items("page:home"), None);
+    assert!(desk.pending().is_empty());
 }

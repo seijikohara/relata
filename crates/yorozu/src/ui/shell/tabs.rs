@@ -24,7 +24,7 @@ use crate::{
         compare::CompareTab,
         console::ConsoleTab,
         documents::DocumentsTab,
-        elements::Placeholder,
+        elements::empty,
         keys::KeysTab,
         sidebar::{place_icon, place_name},
         sql::SqlTab,
@@ -449,12 +449,13 @@ impl Shell {
             )
     }
 
-    pub(super) fn render_no_tab(&self, cx: &App) -> impl IntoElement + use<> {
-        Placeholder::new(IconName::Table2, "Select a name on the left")
-            .explanation(
-                "Connect to a database, and click a name to see its content. Press ⌘K to search \
-                 all names, and ⌘T to write a statement.",
-            )
-            .render(cx)
+    pub(super) fn render_no_tab() -> impl IntoElement + use<> {
+        let explanation = "Connect to a database, and click a name to see its content. Press ⌘K \
+                           to search all names, and ⌘T to write a statement.";
+        empty(
+            IconName::Table2,
+            "Select a name on the left",
+            Some(explanation.into()),
+        )
     }
 }

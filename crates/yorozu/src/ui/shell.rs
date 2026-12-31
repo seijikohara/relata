@@ -32,21 +32,21 @@ use super::{
     notices,
     sidebar::{Sidebar, SidebarEvent},
     table::TableTab,
+    welcome,
 };
 use crate::{
     actions::{
         About, AddConnection, CloseTab, CloseWindow, DiscardChanges, Export, FilterSidebar, Find,
-        Import, LargerText, Minimize, NewComparison, NewEditor, NextTab, OpenFile, PreviousTab,
-        Quit, Refresh, ResetTextSize, ReviewChanges, ShowCommands, ShowHistory, ShowSettings,
-        ShowTab, SmallerText, ToggleInspector, ToggleProtection, ToggleSidebar, WINDOW_CONTEXT,
-        Zoom,
+        Import, Minimize, NewComparison, NewEditor, NextTab, OpenFile, PreviousTab, Quit, Refresh,
+        ReviewChanges, ShowCommands, ShowHistory, ShowSettings, ShowTab, ToggleInspector,
+        ToggleProtection, ToggleSidebar, WINDOW_CONTEXT, Zoom,
     },
     model::{
         ConnectionId, Connections, ConnectionsEvent, Entry, History, PasswordSource,
         SavedConnection, State,
     },
     secrets::Secrets,
-    settings::{Settings, Values},
+    settings::Settings,
     store::Store,
     theme::{self, protected_color},
 };
@@ -111,6 +111,7 @@ impl Shell {
             cx.observe(&connections, |_, _, cx| cx.notify()),
             cx.subscribe_in(&connections, window, Self::handle_connection),
             cx.subscribe_in(&sidebar, window, Self::handle_sidebar),
+            cx.on_focus_lost(window, Self::keep_focus),
         ];
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -146,6 +147,21 @@ impl Shell {
         };
         shell.restore_editors(window, cx);
         shell
+    }
+
+    /// Moves the keyboard focus to the window after the element with the focus
+    /// disappeared. Without a focus, the commands of the window have no keys.
+    ///
+    /// The window itself has no operation for the key Return, so a second press performs
+    /// nothing.
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The library keeps the focus in an open dialog.
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        self.focus.focus(window, cx);
+        // GPUI draws no frame for a focus that changes now.
+        window.defer(cx, |window, _| window.refresh());
     }
 
     /// Returns the connections.
@@ -562,7 +578,7 @@ impl Shell {
     fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_connections = !self.connections.read(cx).entries().is_empty();
         if !has_connections && self.tabs.is_empty() {
-            return self.render_welcome(cx).into_any_element();
+            return welcome::render().into_any_element();
         }
         let page = v_flex()
             .size_full()
@@ -571,7 +587,7 @@ impl Shell {
             .children(self.render_tabs(cx))
             .child(div().flex_1().min_h_0().child(match self.tab() {
                 Some(tab) => tab.content.view(),
-                None => self.render_no_tab(cx).into_any_element(),
+                None => Self::render_no_tab().into_any_element(),
             }));
         if Settings::get(cx).hides_sidebar {
             return page.into_any_element();
@@ -589,7 +605,7 @@ impl Shell {
 
     /// Adds the commands that work in every state of the window.
     fn add_app_commands<E: gpui_kit::InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
-        element
+        dialogs::settings::text_size_commands(element)
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.close(window, cx)))
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
@@ -598,15 +614,6 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
                 dialogs::settings::open(&this.history, window, cx);
             }))
-            .on_action(|_: &LargerText, _, cx| {
-                Settings::update(cx, |values| values.change_text_size(true));
-            })
-            .on_action(|_: &SmallerText, _, cx| {
-                Settings::update(cx, |values| values.change_text_size(false));
-            })
-            .on_action(|_: &ResetTextSize, _, cx| {
-                Settings::update(cx, Values::reset_text_size);
-            })
             .on_action(cx.listener(|this, _: &AddConnection, window, cx| {
                 dialogs::connection::add(&this.connections, window, cx);
             }))
@@ -766,7 +773,7 @@ impl Render for Shell {
                     .absolute()
                     .inset_2()
                     .invisible()
-                    .rounded_lg()
+                    .rounded(cx.theme().radius_lg)
                     .border_2()
                     .border_color(accent)
                     .bg(accent.opacity(0.12))

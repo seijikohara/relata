@@ -7,20 +7,27 @@ pub mod settings;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, Styled as _, Window,
+    App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Pixels, Rems, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, StyledExt as _, WindowExt as _,
+        Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::{self, DialogEntrance, DialogFooter, DialogId},
-        v_flex,
+        form::{Field, Form},
+        input::Input,
+        radio::{Radio, RadioGroup},
     },
-    div, px, relative,
+    div,
+    prelude::FluentBuilder as _,
+    px, relative, rems,
 };
 
-use crate::theme::{BODY, CAPTION};
+use crate::theme::BODY;
 
 const WIDTH: f32 = 480.;
+/// The space for the title, the buttons, and the edges of a dialog with changes.
+const HEIGHT_AROUND_CHANGES: Rems = rems(8.5);
 
 /// The words and the behavior of a dialog.
 #[derive(Clone)]
@@ -118,7 +125,7 @@ impl Dialog {
                 .label("Cancel")
                 .disabled(!is_idle)
                 .on_click(|_, window, cx| window.close_dialog(cx));
-            let cancel = take_focus(cancel, &cancel_focus);
+            let cancel = cancel.track_focus(&cancel_focus);
             dialog
                 .title(self.title.clone())
                 .w(px(self.width))
@@ -140,7 +147,7 @@ impl Dialog {
                 .footer(
                     DialogFooter::new()
                         .child(cancel)
-                        .child(take_focus(button, &button_focus)),
+                        .child(button.track_focus(&button_focus)),
                 )
         });
         // The library would focus the first control.
@@ -206,18 +213,10 @@ pub fn keep_open<T: 'static>(
         .on_cancel(move |_, _, cx| !is_running(sheet.read(cx)))
 }
 
-/// Lets a dialog give the first focus to a button.
-///
-/// The key that opened the dialog can still be down. Its release must not click
-/// the button.
-pub fn take_focus(button: Button, focus: &FocusHandle) -> Button {
-    button
-        .track_focus(focus)
-        .capture_key_down(|event, window, _| {
-            if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                window.prevent_default();
-            }
-        })
+/// Returns the height of the changes in a review. The buttons below them stay in a low window.
+pub fn review_height(height: f32, window: &Window) -> Pixels {
+    let around = HEIGHT_AROUND_CHANGES.to_pixels(window.rem_size());
+    px(height).min(window.viewport_size().height - around)
 }
 
 /// A paragraph in a dialog.
@@ -233,19 +232,65 @@ impl RenderOnce for Explanation {
     }
 }
 
-/// Shows a field with its label.
-pub fn field(label: impl Into<SharedString>, input: impl IntoElement) -> Div {
-    v_flex()
-        .gap_1p5()
-        .child(div().text_size(BODY).font_medium().child(label.into()))
-        .child(input)
+/// Returns a form with the text size of the other controls for the names of its fields.
+pub fn form() -> Form {
+    Form::new().large().label_text_size(BODY)
 }
 
-/// Shows the explanation of an option below it.
-pub fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+/// Shows an input below its name. VoiceOver also reads the name.
+pub fn input_field(name: impl Into<SharedString>, input: Input) -> Field {
+    let name = name.into();
+    Field::new()
+        .label(name.clone())
+        .child(input.aria_label(name))
+}
+
+/// Shows a choice between a few values. `name` is for VoiceOver.
+///
+/// `on_select` also gets the selected value when the user presses it again.
+pub fn choice(
+    id: &'static str,
+    name: &'static str,
+    values: impl IntoIterator<Item = impl Into<SharedString>>,
+    selected: Option<usize>,
+    on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let on_select = Rc::new(on_select);
+    let radios = values.into_iter().enumerate().map(|(index, value)| {
+        let radio = Radio::new(index)
+            .small()
+            .text_size(BODY)
+            .label(value.into());
+        // The component ignores a press on the selected value.
+        let on_select = (selected == Some(index)).then(|| on_select.clone());
+        radio.when_some(on_select, |radio, on_select| {
+            StatefulInteractiveElement::on_click(radio, move |_, window, cx| {
+                on_select(&index, window, cx);
+            })
+        })
+    });
+    let group = RadioGroup::horizontal(id)
+        .gap_x_4()
+        .gap_y_1p5()
+        .selected_index(selected)
+        .children(radios)
+        .on_change({
+            let on_select = on_select.clone();
+            move |index, window, cx| on_select(index, window, cx)
+        });
+    // The component `RadioGroup` has no name for VoiceOver.
     div()
-        .text_size(CAPTION)
-        .line_height(relative(1.4))
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
+        .id(SharedString::from(format!("{id}-options")))
+        .role(Role::Group)
+        .aria_label(name)
+        .on_key_down(keep_return)
+        .child(group)
+}
+
+/// Keeps the key Return for the selected value of a choice. The library would perform the
+/// operation of the dialog.
+fn keep_return(event: &KeyDownEvent, window: &mut Window, _: &mut App) {
+    if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+        window.prevent_default();
+    }
 }

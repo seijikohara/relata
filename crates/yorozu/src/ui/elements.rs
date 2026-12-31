@@ -1,28 +1,46 @@
 //! Small elements that several parts of the window share.
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Rems, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        alert::{Alert, AlertVariant},
         button::{Button, ButtonVariants as _},
+        empty::{
+            Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant,
+            EmptyTitle,
+        },
         h_flex,
         notification::{Notification, NotificationType},
+        scroll::ScrollableElement as _,
         spinner::Spinner,
+        status_bar::StatusBar,
+        table::{Table, TableBody, TableCell, TableHeader, TableRow},
+        tag::Tag,
+        tooltip::Tooltip,
         v_flex,
     },
-    div,
-    prelude::FluentBuilder as _,
-    px, relative,
+    div, px, relative, rems,
 };
 
+use super::grid::tabular_figures;
 use crate::{
+    actions::{ReviewChanges, WINDOW_CONTEXT},
     assets::IconName,
-    theme::{BODY, CAPTION, TITLE},
+    theme::{BODY, CAPTION, TITLE, pending_color},
 };
 
 /// The widest line of an explanation.
-const EXPLANATION_WIDTH: f32 = 440.;
+const EXPLANATION_WIDTH: Rems = rems(27.5);
+
+/// The space for the focus ring of a button. The component `StatusBar` cuts its content.
+const FOCUS_RING: Pixels = px(3.);
+/// The distance between a bar and its content, without the space for the focus ring.
+const BAR_PADDING: Pixels = px(13.);
+/// The distance in a bar below a list or an editor with a smaller padding.
+pub const NARROW_BAR_PADDING: Pixels = px(9.);
 
 /// Shows text in the font for code.
 pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -47,91 +65,127 @@ pub fn quiet_icon(icon: IconName, cx: &App) -> Icon {
 }
 
 /// Shows a short state, such as "Protected".
-pub fn badge(text: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
+pub fn tag(text: impl Into<SharedString>, color: Hsla) -> Tag {
+    Tag::custom(color.opacity(0.08), color, color.opacity(0.4))
+        .small()
         .flex_none()
         .max_w_64()
-        .truncate()
-        .px_1p5()
-        .rounded_sm()
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .bg(color.opacity(0.08))
+        .overflow_hidden()
         .text_size(CAPTION)
-        .text_color(color)
-        .child(text.into())
+        .child(div().min_w_0().truncate().child(text.into()))
 }
 
-/// Shows an explanation in the middle of a page without content.
-pub struct Placeholder {
+/// Explains in the middle of a page why the page is empty, or what the user can do.
+pub fn empty(
     icon: IconName,
-    title: SharedString,
+    title: impl Into<SharedString>,
     explanation: Option<SharedString>,
-    actions: Vec<AnyElement>,
+) -> EmptyPage {
+    let header = EmptyHeader::new()
+        .max_w(EXPLANATION_WIDTH)
+        .media(
+            EmptyMedia::new()
+                .with_variant(EmptyMediaVariant::Icon)
+                .child(Icon::new(icon)),
+        )
+        .title(empty_title(title));
+    EmptyPage::new(match explanation {
+        Some(text) => header.description(empty_description(text)),
+        None => header,
+    })
 }
 
-impl Placeholder {
-    pub fn new(icon: IconName, title: impl Into<SharedString>) -> Self {
-        Self {
-            icon,
-            title: title.into(),
-            explanation: None,
-            actions: Vec::new(),
-        }
+/// A page without content. The user can scroll it if the area is low.
+#[derive(IntoElement)]
+pub struct EmptyPage(Empty);
+
+impl EmptyPage {
+    pub fn new(header: EmptyHeader) -> Self {
+        Self(Empty::new().p_4().header(header))
     }
 
-    /// Explains why the page is empty, or what the user can do.
-    pub fn explanation(mut self, text: impl Into<SharedString>) -> Self {
-        self.explanation = Some(text.into());
-        self
+    /// Adds the commands below the explanation.
+    pub fn content(self, content: EmptyContent) -> Self {
+        Self(self.0.content(content))
     }
+}
 
-    /// Adds a button.
-    pub fn action(mut self, button: impl IntoElement) -> Self {
-        self.actions.push(button.into_any_element());
-        self
-    }
-
-    pub fn render(self, cx: &App) -> Div {
+impl RenderOnce for EmptyPage {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // The component `Empty` has a flexible height, which must not be less than its content.
         v_flex()
             .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_6()
-            .child(
-                Icon::new(self.icon)
-                    .size_8()
-                    .text_color(cx.theme().muted_foreground.opacity(0.6)),
-            )
-            .child(
-                v_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(TITLE)
-                            .font_semibold()
-                            .text_center()
-                            .child(self.title),
-                    )
-                    .children(self.explanation.map(|text| {
-                        div()
-                            .max_w(px(EXPLANATION_WIDTH))
-                            .text_size(BODY)
-                            .line_height(relative(1.5))
-                            .text_center()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(text)
-                    })),
-            )
-            .when(!self.actions.is_empty(), |this| {
-                this.child(h_flex().gap_2().pt_1().children(self.actions))
-            })
+            .overflow_y_scrollbar()
+            .child(self.0.flex_shrink_0())
     }
 }
 
-/// Shows that a page reads its content.
+/// Returns the title of an area without content. The component `EmptyTitle` has no role for
+/// VoiceOver.
+pub fn empty_title(title: impl Into<SharedString>) -> EmptyTitle {
+    let title = title.into();
+    let heading = div()
+        .id(title.clone())
+        .role(Role::Heading)
+        .test_support()
+        .child(title);
+    EmptyTitle::new().text_size(TITLE).child(heading)
+}
+
+/// Returns the explanation of an area without content.
+pub fn empty_description(text: impl Into<SharedString>) -> EmptyDescription {
+    let text = div().id("explanation").test_support().child(text.into());
+    EmptyDescription::new().text_size(BODY).child(text)
+}
+
+/// Explains below the column titles of a table why the table has no rows.
+pub fn empty_rows(text: impl Into<SharedString>) -> Div {
+    div()
+        .absolute()
+        .top(px(56.))
+        .left_0()
+        .right_0()
+        .px_4()
+        .text_center()
+        .child(empty_description(text))
+}
+
+/// Shows the parts of a structure below their title. The rows have no cells to select.
+pub fn facts(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    header: Option<TableHeader>,
+    rows: impl IntoIterator<Item = TableRow>,
+    cx: &App,
+) -> Table {
+    Table::new()
+        .id(id)
+        .accessibility_label(name)
+        .small()
+        .border_y_1()
+        .border_color(cx.theme().table_row_border)
+        .text_size(BODY)
+        .children(header)
+        .child(TableBody::new().children(rows))
+}
+
+/// Returns a cell with a text. A long text continues on the next line. `weight` is the part of
+/// the row, compared with the other cells.
+pub fn fact(text: impl Into<SharedString>, weight: f32) -> TableCell {
+    TableCell::new()
+        .min_w_0()
+        .flex_basis(relative(weight))
+        .child(readable(text).flex_1().min_w_0())
+}
+
+/// Shows a text that VoiceOver reads. GPUI does not tell VoiceOver about other texts.
+pub fn readable(text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    let element = div().id("text").role(Role::Label);
+    element.aria_value(text.clone()).child(text)
+}
+
+/// Shows that a page reads its content. The component `Spinner` has no text.
 pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
     h_flex()
         .size_full()
@@ -144,7 +198,51 @@ pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Shows an important state above the content of a page.
+/// Shows an important state above the content of a page. The text must also name the state.
+pub fn alert(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    variant: AlertVariant,
+    text: impl Into<SharedString>,
+) -> Alert {
+    boxed_alert(id, icon, variant, text)
+        .banner()
+        .flex_none()
+        .px_4()
+        .border_x_0()
+        .border_t_0()
+}
+
+/// Shows an important state between the other parts of a dialog.
+pub fn boxed_alert(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    variant: AlertVariant,
+    text: impl Into<SharedString>,
+) -> Alert {
+    Alert::new(id, text.into())
+        .with_variant(variant)
+        .icon(Icon::new(icon))
+        .small()
+        .text_size(BODY)
+        .line_height(relative(1.45))
+}
+
+/// Shows a fact about the content of a page. The user does not have to act.
+pub fn note(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> Alert {
+    alert(id, icon, AlertVariant::Default, text)
+        .py_1p5()
+        .text_size(CAPTION)
+        .text_color(cx.theme().muted_foreground)
+}
+
+/// Shows an important state with the buttons that answer it. The component `Alert` accepts
+/// only a text.
 pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) -> Div {
     h_flex()
         .flex_none()
@@ -157,7 +255,134 @@ pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) 
         .bg(color.opacity(0.08))
         .text_size(BODY)
         .child(Icon::new(icon).small().text_color(color))
-        .child(content)
+        // A long text must not push the buttons out of the window.
+        .child(div().flex_1().min_w_0().child(content))
+}
+
+/// Returns a bar for the names and the commands of a page or of a part of it. The parts that do
+/// not fit continue on the next line.
+pub fn top_bar(height: f32, cx: &App) -> Div {
+    h_flex()
+        .flex_none()
+        .flex_wrap()
+        .min_h(px(height))
+        .py_1()
+        .gap_x_2()
+        .gap_y_1()
+        .px_4()
+        .border_b_1()
+        .border_color(cx.theme().border)
+}
+
+/// Returns the group of commands at the end of a [`top_bar`].
+pub fn bar_end() -> Div {
+    h_flex()
+        .ml_auto()
+        .max_w_full()
+        .flex_wrap()
+        .justify_end()
+        .gap_y_1()
+}
+
+/// Shows the name of a place below its `root`. The tooltip has the end of a long name.
+pub fn place_name(root: Option<&str>, name: &str, cx: &App) -> impl IntoElement + use<> {
+    let root = root.map(|root| format!("{root}."));
+    let whole = format!("{}{name}", root.as_deref().unwrap_or_default());
+    let muted = cx.theme().muted_foreground;
+    h_flex()
+        .id("place-name")
+        .role(Role::Heading)
+        .aria_label(whole.clone())
+        .test_support()
+        .min_w_0()
+        .max_w_full()
+        .text_size(TITLE)
+        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+        .children(root.map(|root| div().flex_none().text_color(muted).child(root)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_semibold()
+                .child(SharedString::from(name.to_owned())),
+        )
+}
+
+/// Shows the state of a page, with small buttons. `state` fills the line, and `end` stays at
+/// the end of the line. The parts of `state` that do not fit continue on the next line.
+pub fn status_bar(state: Div, end: Div) -> StatusBar {
+    let part = |part: Div| part.gap_3().p(FOCUS_RING);
+    StatusBar::new()
+        .flex_none()
+        // The bar keeps its height when a button appears.
+        .min_h_7()
+        .py_0()
+        .px(BAR_PADDING)
+        .text_size(CAPTION)
+        .font_features(tabular_figures())
+        .child(part(state).w_full().min_w_0().flex_wrap().gap_y_0())
+        .right(part(end))
+}
+
+/// Shows a task of the user, with the buttons that end it.
+pub fn command_bar(state: Div, end: Div) -> StatusBar {
+    let part = |part: Div| part.gap_2().p(FOCUS_RING);
+    StatusBar::new()
+        .flex_none()
+        .py_1p5()
+        .px(BAR_PADDING)
+        .child(part(state).w_full().min_w_0())
+        .right(part(end))
+}
+
+/// Lets VoiceOver read the text of a bar when it changes. The component `StatusBar` has no
+/// role.
+pub fn announced(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    bar: StatusBar,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Status)
+        .aria_label(text.into())
+        .test_support()
+        .flex_none()
+        .child(bar)
+}
+
+/// Shows the changes that the database does not have yet. `review_hint` explains the button
+/// that opens the review.
+pub fn changes_bar(
+    text: impl Into<SharedString>,
+    review_hint: &'static str,
+    on_discard: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_review: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let text = text.into();
+    let color = pending_color(cx);
+    let state = h_flex()
+        .text_size(BODY)
+        .text_color(cx.theme().foreground)
+        .child(div().flex_none().size_2().rounded_full().bg(color))
+        .child(div().min_w_0().truncate().font_medium().child(text.clone()));
+    let discard = Button::new("discard")
+        .ghost()
+        .small()
+        .label("Discard")
+        .tooltip("Discard the changes. ⌘Z returns them.")
+        .on_click(on_discard);
+    let review = Button::new("review")
+        .primary()
+        .small()
+        .label("Review…")
+        .tooltip_with_action(review_hint, &ReviewChanges, Some(WINDOW_CONTEXT))
+        .on_click(on_review);
+    let bar = command_bar(state, h_flex().child(discard).child(review))
+        .border_color(color.opacity(0.5))
+        .bg(color.opacity(0.13));
+    announced("pending-changes", text, bar).into_any_element()
 }
 
 /// Shows the title and the commands of a page or of a part of it.

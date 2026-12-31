@@ -1,11 +1,12 @@
 //! The layout of a tab with documents.
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    AnyElement, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Window,
     component::{
-        ActiveTheme as _, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         resizable::{h_resizable, resizable_panel},
         spinner::Spinner,
@@ -22,15 +23,14 @@ use super::{Count, DocumentsTab, Reading, View};
 use crate::{
     actions::{
         DeleteRows, DuplicateRows, EditCell, Export, InsertRow, ROWS_CONTEXT, RedoChange, Refresh,
-        ReviewChanges, SetNull, ToggleInspector, UndoChange, WINDOW_CONTEXT, dispatch,
+        SetNull, ToggleInspector, UndoChange, WINDOW_CONTEXT, dispatch,
     },
     assets::IconName,
     format,
     settings::Settings,
-    theme::{BODY, TITLE, pending_color},
-    ui::{
-        elements::{Placeholder, badge, banner, caption, quiet_icon, reading},
-        grid::tabular_figures,
+    ui::elements::{
+        banner, bar_end, caption, changes_bar, empty, empty_rows, note, place_name, reading,
+        status_bar, tag, top_bar,
     },
 };
 
@@ -38,9 +38,6 @@ use crate::{
 const PANEL_WIDTH: f32 = 340.;
 const PANEL_WIDTHS: (f32, f32) = (240., 640.);
 const HEADER_HEIGHT: f32 = 44.;
-const FOOTER_HEIGHT: f32 = 28.;
-/// The height of the band with the changes.
-const CHANGES_HEIGHT: f32 = 44.;
 
 impl DocumentsTab {
     /// Returns the number of documents that the sidebar shows.
@@ -65,111 +62,98 @@ impl DocumentsTab {
         );
         let words = self.words;
         // An index of a search engine belongs to no database.
-        let root = (self.place.path.len() > 1).then(|| format!("{}.", self.place.root()));
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .text_size(TITLE)
-                    .children(root.map(|root| {
-                        div()
-                            .flex_none()
-                            .text_color(theme.muted_foreground)
-                            .child(SharedString::from(root))
-                    }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_semibold()
-                            .child(SharedString::from(self.place.name().to_owned())),
-                    ),
-            )
+        let root = (self.place.path.len() > 1).then(|| self.place.root());
+        top_bar(HEADER_HEIGHT, cx)
+            .gap_x_3()
+            .child(place_name(root, self.place.name(), cx))
             .when(is_special, |this| {
-                this.child(badge(self.place.kind.name(), theme.muted_foreground))
+                this.child(tag(self.place.kind.name(), theme.muted_foreground))
             })
             .children(self.estimate(cx).map(|count| {
                 let text = format!("about {} {}s", format::rough(count), words.one);
                 caption(text, cx).flex_none()
             }))
-            .child(div().flex_1())
             .child(
-                TabBar::new("view")
-                    .segmented()
-                    .small()
-                    .selected_index(match self.view {
-                        View::Documents => 0,
-                        View::Structure => 1,
-                    })
-                    .on_click(cx.listener(|this, index: &usize, window, cx| {
-                        let view = if *index == 0 {
-                            View::Documents
-                        } else {
-                            View::Structure
-                        };
-                        this.show(view, window, cx);
-                    }))
-                    .child(Tab::new().label(words.title))
-                    .child(Tab::new().label("Structure")),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_0p5()
+                bar_end()
+                    .gap_x_3()
                     .child(
-                        icon_command("refresh", IconName::RefreshCw, "Refresh")
-                            .loading(self.is_reading())
-                            .tooltip_with_action(
-                                format!("Read the {}s again", words.one),
-                                &Refresh,
-                                Some(WINDOW_CONTEXT),
-                            )
-                            .on_click(dispatch(Refresh)),
-                    )
-                    .when(self.refusals.insert.is_none(), |this| {
-                        this.child(
-                            Button::new("add-document")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Plus)
-                                .label(words.new)
-                                .tooltip_with_action(
-                                    format!("Write a new {}", words.one),
-                                    &InsertRow,
-                                    Some(ROWS_CONTEXT),
-                                )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.insert(window, cx);
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new("export")
-                            .ghost()
+                        TabBar::new("view")
+                            .segmented()
                             .small()
-                            .icon(IconName::Download)
-                            .label("Export…")
-                            .tooltip_with_action(
-                                format!("Write the {}s to a file", words.one),
-                                &Export,
-                                Some(WINDOW_CONTEXT),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                            .selected_index(match self.view {
+                                View::Documents => 0,
+                                View::Structure => 1,
+                            })
+                            .on_click(cx.listener(|this, index: &usize, window, cx| {
+                                let view = if *index == 0 {
+                                    View::Documents
+                                } else {
+                                    View::Structure
+                                };
+                                this.show(view, window, cx);
+                            }))
+                            .child(Tab::new().label(words.title))
+                            .child(Tab::new().label("Structure")),
                     )
                     .child(
-                        icon_command("inspector", IconName::PanelRight, "Show or hide the panel")
-                            .tooltip_with_action(
-                                "Show or hide the panel",
-                                &ToggleInspector,
-                                Some(WINDOW_CONTEXT),
+                        h_flex()
+                            .flex_none()
+                            .gap_0p5()
+                            .child(
+                                icon_command("refresh", IconName::RefreshCw, "Refresh")
+                                    .loading(self.is_reading())
+                                    .tooltip_with_action(
+                                        format!("Read the {}s again", words.one),
+                                        &Refresh,
+                                        Some(WINDOW_CONTEXT),
+                                    )
+                                    .on_click(dispatch(Refresh)),
                             )
-                            .on_click(dispatch(ToggleInspector)),
+                            .when(self.refusals.insert.is_none(), |this| {
+                                this.child(
+                                    Button::new("add-document")
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::Plus)
+                                        .label(words.new)
+                                        .tooltip_with_action(
+                                            format!("Write a new {}", words.one),
+                                            &InsertRow,
+                                            Some(ROWS_CONTEXT),
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.insert(window, cx);
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new("export")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Download)
+                                    .label("Export…")
+                                    .tooltip_with_action(
+                                        format!("Write the {}s to a file", words.one),
+                                        &Export,
+                                        Some(WINDOW_CONTEXT),
+                                    )
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.export(window, cx)),
+                                    ),
+                            )
+                            .child(
+                                icon_command(
+                                    "inspector",
+                                    IconName::PanelRight,
+                                    "Show or hide the panel",
+                                )
+                                .tooltip_with_action(
+                                    "Show or hide the panel",
+                                    &ToggleInspector,
+                                    Some(WINDOW_CONTEXT),
+                                )
+                                .on_click(dispatch(ToggleInspector)),
+                            ),
                     ),
             )
             .into_any_element()
@@ -206,22 +190,31 @@ impl DocumentsTab {
         }
     }
 
+    /// Returns whether the tab has an answer for the table. Otherwise it shows a text.
+    fn has_table(&self, cx: &App) -> bool {
+        self.content.query.is_some() || !self.grid.read(cx).rows(cx).is_empty()
+    }
+
     fn render_table(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_rows = !self.grid.read(cx).rows(cx).is_empty();
-        if self.content.query.is_none() && !has_rows {
+        if !self.has_table(cx) {
             let title = format!("Yorozu cannot read the {}s", self.words.one);
             return match &self.reading {
-                Reading::Failed(error) => Placeholder::new(IconName::CircleAlert, title)
-                    .explanation(error.clone())
-                    .action(self.read_again(cx))
-                    .render(cx),
-                Reading::Stopped => Placeholder::new(IconName::Braces, "You stopped the request")
-                    .explanation(format!("The table has no {}s yet.", self.words.one))
-                    .action(self.read_again(cx))
-                    .render(cx),
-                _ => reading(format!("Reading the {}s…", self.words.one), cx),
-            }
-            .into_any_element();
+                Reading::Failed(error) => empty(IconName::CircleAlert, title, Some(error.clone()))
+                    .content(EmptyContent::new().child(self.read_again(cx)))
+                    .into_any_element(),
+                Reading::Stopped => {
+                    let explanation = format!("The table has no {}s yet.", self.words.one);
+                    empty(
+                        IconName::Braces,
+                        "You stopped the request",
+                        Some(explanation.into()),
+                    )
+                    .content(EmptyContent::new().child(self.read_again(cx)))
+                    .into_any_element()
+                }
+                _ => reading(format!("Reading the {}s…", self.words.one), cx).into_any_element(),
+            };
         }
         let is_first = matches!(self.reading, Reading::First(_));
         div()
@@ -229,16 +222,7 @@ impl DocumentsTab {
             .size_full()
             .child(self.grid.clone())
             .when(!has_rows && !is_first, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top(px(56.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(caption(self.empty_text(), cx)),
-                )
+                this.child(empty_rows(self.empty_text()))
             })
             .into_any_element()
     }
@@ -282,22 +266,14 @@ impl DocumentsTab {
             )
         });
         let refusal = self.refusals.change.as_ref().map(ToString::to_string);
-        let notes = [(IconName::Eye, refusal), (IconName::ListOrdered, limit)];
+        let notes = [
+            ("change-refusal", IconName::Eye, refusal),
+            ("field-limit", IconName::ListOrdered, limit),
+        ];
         let notes = notes
             .into_iter()
-            .filter_map(|(icon, text)| Some((icon, text?)));
-        banners.extend(notes.map(|(icon, text)| {
-            h_flex()
-                .flex_none()
-                .gap_2()
-                .px_4()
-                .py_1p5()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(quiet_icon(icon, cx).xsmall())
-                .child(caption(text, cx).min_w_0())
-                .into_any_element()
-        }));
+            .filter_map(|(id, icon, text)| Some(note(id, icon, text?, cx).into_any_element()));
+        banners.extend(notes);
         banners
     }
 
@@ -306,55 +282,13 @@ impl DocumentsTab {
         if self.pending.is_empty() {
             return None;
         }
-        let color = pending_color(cx);
-        let description = SharedString::from(self.pending.describe(self.place.name()));
-        Some(
-            h_flex()
-                .id("pending-changes")
-                .role(Role::Status)
-                .aria_label(description.clone())
-                .test_support()
-                .flex_none()
-                .h(px(CHANGES_HEIGHT))
-                .gap_2()
-                .px_4()
-                .border_t_1()
-                .border_color(color.opacity(0.5))
-                .bg(color.opacity(0.13))
-                .text_size(BODY)
-                .child(div().flex_none().size_2().rounded_full().bg(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_medium()
-                        .child(description),
-                )
-                .child(
-                    Button::new("discard")
-                        .ghost()
-                        .small()
-                        .label("Discard")
-                        .tooltip("Discard the changes. ⌘Z returns them.")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.discard_pending(window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("review")
-                        .primary()
-                        .small()
-                        .label("Review…")
-                        .tooltip_with_action(
-                            "See the commands before they run",
-                            &ReviewChanges,
-                            Some(WINDOW_CONTEXT),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.review(window, cx))),
-                )
-                .into_any_element(),
-        )
+        let text = self.pending.describe(self.place.name());
+        let discard = cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.discard_pending(window, cx);
+        });
+        let review = cx.listener(|this, _: &ClickEvent, window, cx| this.review(window, cx));
+        let hint = "See the commands before they run";
+        Some(changes_bar(text, hint, discard, review, cx))
     }
 
     fn render_count(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -385,7 +319,6 @@ impl DocumentsTab {
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let shown = format::count(self.content.documents.len(), self.words.one);
         let has_next = self.content.next.is_some();
         // The table asks for the next page only once, and only below the last stored document.
@@ -393,16 +326,7 @@ impl DocumentsTab {
             && !self.is_reading()
             && (self.has_new_rows() || !matches!(self.reading, Reading::Done));
         let suffix = if has_next { " shown, more below" } else { "" };
-        h_flex()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY)
-            .font_features(tabular_figures())
+        let state = h_flex()
             .child(caption(format!("{shown}{suffix}"), cx))
             .when(has_next, |this| this.child(self.render_count(cx)))
             .when(needs_command, |this| {
@@ -413,8 +337,8 @@ impl DocumentsTab {
                         .label("Load more")
                         .on_click(cx.listener(|this, _, window, cx| this.load_more(window, cx))),
                 )
-            })
-            .child(div().flex_1())
+            });
+        let end = h_flex()
             .when(self.is_reading(), |this| {
                 this.child(Spinner::new().xsmall()).child(
                     Button::new("stop-reading")
@@ -424,8 +348,8 @@ impl DocumentsTab {
                         .on_click(cx.listener(|this, _, _, _| this.stop_reading())),
                 )
             })
-            .child(caption(format::duration(self.content.elapsed), cx))
-            .into_any_element()
+            .child(caption(format::duration(self.content.elapsed), cx));
+        status_bar(state, end).into_any_element()
     }
 
     /// Adds the commands for the selected documents to an element with the keyboard focus.
@@ -481,6 +405,7 @@ impl DocumentsTab {
 
 impl Render for DocumentsTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shows_grid = self.view == View::Documents && self.has_table(cx);
         let content = match self.view {
             View::Structure => self.render_structure(cx),
             View::Documents => self.render_documents(cx),
@@ -488,6 +413,8 @@ impl Render for DocumentsTab {
         v_flex()
             .id("documents")
             .size_full()
+            // The tab keeps the keyboard focus until the grid appears.
+            .when(!shows_grid, |this| this.track_focus(&self.focus_handle(cx)))
             .bg(cx.theme().background)
             .child(self.render_header(cx))
             .child(div().flex_1().min_h_0().child(content))

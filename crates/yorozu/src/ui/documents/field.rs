@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{Context, Focusable as _, SharedString, Window};
 use yorozu_core::{Data, Document, DocumentChange, StoreKind};
 
 use super::{
@@ -32,6 +32,11 @@ pub(super) struct Field {
 impl DocumentsTab {
     /// Opens the editor for the selected value.
     pub(super) fn edit_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.grid.focus_handle(cx).is_focused(window) {
+            // The key Return presses the button with the keyboard focus.
+            cx.propagate();
+            return;
+        }
         if let Some((row, column)) = self.grid.read(cx).selected_cell(cx) {
             self.edit_cell(row, column, window, cx);
         }

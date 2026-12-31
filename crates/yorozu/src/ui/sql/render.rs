@@ -6,6 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         input::Editor,
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -29,15 +30,13 @@ use crate::{
     format,
     model::State,
     settings::Settings,
-    theme::{BODY, connection_color, protected_color},
-    ui::{
-        elements::{Placeholder, badge, banner, caption, icon_button, reading},
-        grid::tabular_figures,
+    theme::{connection_color, protected_color},
+    ui::elements::{
+        banner, bar_end, caption, empty, icon_button, reading, status_bar, tag, top_bar,
     },
 };
 
 const HEADER_HEIGHT: f32 = 44.;
-const FOOTER_HEIGHT: f32 = 28.;
 const EDITOR_HEIGHT: f32 = 300.;
 const EDITOR_HEIGHTS: (f32, f32) = (96., 2_000.);
 
@@ -122,13 +121,8 @@ impl SqlTab {
                 .label(label)
                 .disabled(!is_ready)
         };
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_1()
-            .px_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        top_bar(HEADER_HEIGHT, cx)
+            .gap_x_1()
             .child(self.render_connection(cx))
             .child(div().w_2())
             .child(self.render_run(is_ready, cx))
@@ -156,7 +150,6 @@ impl SqlTab {
                     )
                     .on_click(cx.listener(|this, _, window, cx| this.format(window, cx))),
             )
-            .child(div().flex_1())
             .when(self.is_in_transaction(), |this| {
                 this.child(self.render_transaction(cx))
             })
@@ -173,10 +166,9 @@ impl SqlTab {
                 .label(label)
                 .disabled(is_running)
         };
-        h_flex()
-            .flex_none()
-            .gap_2()
-            .child(badge("Transaction open", cx.theme().blue))
+        bar_end()
+            .gap_x_2()
+            .child(tag("Transaction open", cx.theme().blue))
             .child(
                 command("commit", "Commit")
                     .tooltip_with_action("Save the changes", &Commit, Some(SQL_CONTEXT))
@@ -281,33 +273,37 @@ impl SqlTab {
     fn render_start(&self, cx: &mut Context<Self>) -> AnyElement {
         let connections = self.connections.read(cx);
         let Some(entry) = self.id.as_ref().and_then(|id| connections.entry(id)) else {
-            return Placeholder::new(IconName::FileCode, "Select a connection")
-                .explanation("The connection above the editor runs the statements.")
-                .render(cx)
-                .into_any_element();
+            let explanation = "The connection above the editor runs the statements.";
+            return empty(
+                IconName::FileCode,
+                "Select a connection",
+                Some(explanation.into()),
+            )
+            .into_any_element();
         };
         match entry.state {
-            State::Open(_) => Placeholder::new(IconName::Play, "The results appear here")
-                .explanation(
-                    "Press ⌘Return to run the statement at the cursor, or ⇧⌘Return to run all \
-                     statements.",
+            State::Open(_) => {
+                let explanation = "Press ⌘Return to run the statement at the cursor, or \
+                                   ⇧⌘Return to run all statements.";
+                empty(
+                    IconName::Play,
+                    "The results appear here",
+                    Some(explanation.into()),
                 )
-                .render(cx)
-                .into_any_element(),
+                .into_any_element()
+            }
             State::Closed => {
                 let id = entry.saved.id.clone();
                 let name = &entry.saved.name;
-                Placeholder::new(IconName::Unplug, format!("{name} is not connected"))
-                    .action(
-                        Button::new("connect")
-                            .outline()
-                            .small()
-                            .label("Connect")
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(SqlEvent::Connect(id.clone()));
-                            })),
-                    )
-                    .render(cx)
+                let connect = Button::new("connect")
+                    .outline()
+                    .small()
+                    .label("Connect")
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SqlEvent::Connect(id.clone()));
+                    }));
+                empty(IconName::Unplug, format!("{name} is not connected"), None)
+                    .content(EmptyContent::new().child(connect))
                     .into_any_element()
             }
             _ => reading("Connecting…", cx).into_any_element(),
@@ -381,23 +377,13 @@ impl SqlTab {
     }
 
     fn render_footer(&self, index: usize, answer: &Answer, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let suffix = if answer.rest.is_some() {
             " shown, more below"
         } else {
             ""
         };
         let limit = format::digits(Settings::get(cx).result_limit());
-        h_flex()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY)
-            .font_features(tabular_figures())
+        let state = h_flex()
             .child(caption(
                 format!("{}{suffix}", format::count(answer.count, "row")),
                 cx,
@@ -421,17 +407,17 @@ impl SqlTab {
                 answer
                     .problem
                     .clone()
-                    .map(|problem| caption(problem, cx).truncate().text_color(theme.red)),
-            )
-            .child(div().flex_1())
+                    .map(|problem| caption(problem, cx).min_w_0().text_color(cx.theme().red)),
+            );
+        let end = h_flex()
             .child(caption(format::duration(answer.elapsed), cx))
             .child(
                 icon_button("export-result", IconName::Download, "Export the result…")
                     .xsmall()
                     .tooltip_with_action("Export the result…", &Export, Some(WINDOW_CONTEXT))
                     .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
-            )
-            .into_any_element()
+            );
+        status_bar(state, end).into_any_element()
     }
 }
 

@@ -9,23 +9,35 @@ mod connections;
 mod console;
 mod data_editor;
 mod data_tree;
+mod dialogs;
 mod documents;
 mod fields;
 mod files;
+mod focus;
 mod graph;
+mod held_keys;
 mod keys;
 mod menu;
+mod menu_keys;
+mod narrow;
 mod quit;
 mod review;
+mod selection;
+mod settings;
+mod sidebar;
 mod sql;
 mod stage;
 mod stores;
+mod structure;
 
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext, Window,
-    base::Root, test::TestWindowExt as _,
+    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, KeyDownEvent, Keystroke,
+    PlatformInput, TestAppContext, VisualTestContext, Window,
+    base::Root,
+    component::{WindowExt as _, input::AnyInputState},
+    test::{TestEventExt as _, TestWindowExt as _},
 };
 use tempfile::TempDir;
 use yorozu::{
@@ -34,12 +46,14 @@ use yorozu::{
     settings::{Settings, Values},
     store::Store,
     theme,
-    ui::{Shell, sql::SqlTab, table::TableTab},
+    ui::{Shell, repeats::HeldKey, sql::SqlTab, table::TableTab},
 };
 use yorozu_core::{Control, Event, Statement, TableName, Value};
 
 /// Longer than every delay of the window.
 const DELAY: Duration = Duration::from_secs(1);
+/// More than the controls of every tab.
+const FOCUS_LIMIT: usize = 80;
 
 /// The window, and the folder with the databases.
 struct Desk<'a> {
@@ -109,12 +123,83 @@ impl<'a> Desk<'a> {
         self.cx.run_until_parked();
     }
 
-    fn press(&mut self, key: &str) {
-        self.act(|window, cx| window.press(key, cx));
+    /// Presses keys one after another. Spaces separate the keys.
+    fn press(&mut self, keys: &str) {
+        for key in keys.split(' ') {
+            self.act(|window, cx| window.press(key, cx));
+        }
     }
 
     fn write(&mut self, text: &str) {
         self.act(|window, cx| window.input(text, cx));
+    }
+
+    /// Moves the keyboard focus with Tab until an element has it.
+    fn focus_on(&mut self, id: impl Into<ElementId>) {
+        let id = format!("{:?}", id.into());
+        for _ in 0..FOCUS_LIMIT {
+            if self.focused_element().as_deref() == Some(&id) {
+                return;
+            }
+            self.press("tab");
+        }
+        panic!("the key Tab does not reach {id}");
+    }
+
+    /// Returns the identifier of the element with the keyboard focus.
+    fn focused_element(&mut self) -> Option<String> {
+        let tree = self.accessibility_tree();
+        let focus = tree["gpui_focus"].as_str()?;
+        Some(tree["nodes"][focus]["element_id"].as_str()?.to_owned())
+    }
+
+    /// Repeats a key like macOS while the user holds it, and releases it.
+    fn repeat(&mut self, key: &'static str) {
+        self.cx.update(|cx| cx.set_global(HeldKey(|| true)));
+        let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
+        // macOS writes no text while the user holds the Command key.
+        let types = !keystroke.modifiers.platform;
+        let character = keystroke.key_char.clone().filter(|_| types);
+        for _ in 0..3 {
+            let event = KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: true,
+                prefer_character_input: false,
+            };
+            let character = character.clone();
+            self.act(|window, cx| {
+                let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
+                // macOS writes the character if no part of the window uses the key.
+                if let Some(character) = character.filter(|_| result.propagate) {
+                    window.input(&character, cx);
+                }
+            });
+        }
+        self.cx.update(|cx| cx.set_global(HeldKey(|| false)));
+        self.act(|window, cx| window.key_up(key, cx));
+    }
+
+    /// Presses a key, and holds it.
+    fn hold(&mut self, key: &'static str) {
+        self.act(|window, cx| window.key_down(key, false, cx));
+        self.repeat(key);
+    }
+
+    /// Returns the text of the field with the keyboard focus.
+    fn focused_text(&mut self) -> Option<String> {
+        self.act(|window, cx| {
+            let text = match window.focused_input(cx)? {
+                AnyInputState::Input(state) => state.read(cx).value(),
+                AnyInputState::Textarea(state) => state.read(cx).value(),
+                AnyInputState::Editor(state) => state.read(cx).value(),
+                AnyInputState::Otp(state) => state.read(cx).value().clone(),
+            };
+            Some(text.to_string())
+        })
+    }
+
+    fn has_dialog(&mut self) -> bool {
+        self.act(|window, cx| window.has_active_dialog(cx))
     }
 
     fn click(&mut self, id: impl Into<ElementId>) {
@@ -134,9 +219,35 @@ impl<'a> Desk<'a> {
         self.act(|window, _| window.try_find(id).is_some())
     }
 
+    /// Returns the tree that VoiceOver reads.
+    fn accessibility_tree(&mut self) -> serde_json::Value {
+        VisualTestContext::from_window(self.window, self.cx).simulate_accessibility_activation();
+        let tree = self.act(|window, _| window.debug_a11y_tree_json().unwrap());
+        serde_json::from_str(&tree).unwrap()
+    }
+
+    /// Returns the text of an important state. The component `Alert` keeps its text only for
+    /// VoiceOver, so a test cannot find it by its identifier.
+    fn alert(&mut self, id: &'static str) -> Option<String> {
+        let id = format!("{:?}", ElementId::from(id));
+        let tree = self.accessibility_tree();
+        let nodes = &tree["nodes"];
+        let is_alert = |node: &&serde_json::Value| {
+            node["element_id"] == id.as_str() && node["aria"]["role"] == "Alert"
+        };
+        let alert = nodes.as_object()?.values().find(is_alert)?;
+        let text = alert["children"][0].as_str()?;
+        Some(nodes[text]["aria"]["value"].as_str()?.to_owned())
+    }
+
     /// Clicks a choice of a bar.
     fn select_tab(&mut self, bar: impl Into<ElementId>, index: usize) {
         self.act(|window, cx| window.within(bar).click(index, cx));
+    }
+
+    /// Clicks a value of a choice in a dialog.
+    fn select_value(&mut self, choice: &'static str, index: usize) {
+        self.act(|window, cx| window.within(choice).click(index, cx));
     }
 
     /// Clicks the control in a header that changes the order of the rows.

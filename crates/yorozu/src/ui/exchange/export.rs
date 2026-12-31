@@ -9,13 +9,14 @@ use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, Window,
     component::{
-        ActiveTheme as _, Sizable as _, WindowExt as _,
+        Sizable as _, WindowExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
+        form::Field,
         h_flex,
         input::{Input, InputState},
         spinner::Spinner,
-        tab::{Tab, TabBar},
         v_flex,
     },
     div,
@@ -28,10 +29,12 @@ use yorozu_core::{
 };
 
 use crate::{
+    assets::IconName,
     format,
     theme::BODY,
     ui::{
-        dialogs::{Explanation, field, hint, take_focus},
+        dialogs::{Explanation, choice, form, input_field},
+        elements::boxed_alert,
         notices,
     },
 };
@@ -296,13 +299,13 @@ impl Export {
                     .label("Cancel")
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
-            .child(take_focus(
+            .child(
                 Button::new("export-file")
                     .primary()
+                    .track_focus(&self.focus)
                     .label("Choose a file…")
                     .on_click(cx.listener(|this, _, window, cx| this.select_file(window, cx))),
-                &self.focus,
-            ))
+            )
     }
 }
 
@@ -311,41 +314,40 @@ impl Render for Export {
         let position = self.kinds.iter().position(|kind| *kind == self.kind);
         let needs_name =
             self.kind == Kind::Insert && matches!(self.request.insert, Insert::Named(..));
+        let formats = choice(
+            "format",
+            "Format",
+            self.kinds.iter().map(|kind| kind.label()),
+            position,
+            cx.listener(|this, index: &usize, _, cx| {
+                this.kind = this.kinds[*index];
+                cx.notify();
+            }),
+        );
         v_flex()
             .gap_4()
             .child(Explanation(self.request.explanation.clone()))
             .child(
-                v_flex()
-                    .items_start()
-                    .gap_2()
+                form()
                     .child(
-                        TabBar::new("format")
-                            .segmented()
-                            .small()
-                            .selected_index(position.unwrap_or_default())
-                            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                                this.kind = this.kinds[*index];
-                                cx.notify();
-                            }))
-                            .children(self.kinds.iter().map(|kind| Tab::new().label(kind.label()))),
+                        Field::new()
+                            .label("Format")
+                            .child(formats)
+                            .description(self.kind.explanation()),
                     )
-                    .child(hint(self.kind.explanation(), cx)),
+                    .child(
+                        input_field("Name of the table", Input::new(&self.table))
+                            .visible(needs_name),
+                    ),
             )
-            .when(needs_name, |this| {
-                this.child(field("Name of the table", Input::new(&self.table)))
-            })
             .when_some(
                 match &self.state {
                     State::Failed(problem) => Some(problem.clone()),
                     _ => None,
                 },
                 |this, problem| {
-                    this.child(
-                        div()
-                            .text_size(BODY)
-                            .text_color(cx.theme().red)
-                            .child(problem),
-                    )
+                    let icon = IconName::CircleAlert;
+                    this.child(boxed_alert("failure", icon, AlertVariant::Error, problem))
                 },
             )
             .child(self.render_buttons(cx))

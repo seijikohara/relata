@@ -1,22 +1,20 @@
 //! The fields for a new key and for a new element.
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement,
+    ParentElement as _, Render, SharedString, Subscription, WeakEntity, Window,
     component::{
-        Sizable as _,
+        form::Field,
         input::{Input, InputState, Textarea, TextareaState},
-        tab::{Tab, TabBar},
-        v_flex,
     },
     prelude::FluentBuilder as _,
     px,
 };
 use yorozu_core::{Data, KeyChange, KeyItems, KeyKind, KeyName, StreamEntry};
 
-use super::{EXPIRY_EXAMPLE, note};
+use super::EXPIRY_EXAMPLE;
 use crate::ui::{
-    dialogs::field,
+    dialogs::{choice, form, input_field},
     keys::{KeysTab, bytes, edits::score, json, period},
 };
 
@@ -227,54 +225,53 @@ impl Form {
         explanation: &'static str,
         problem: Option<&(Place, SharedString)>,
         cx: &App,
-    ) -> gpui_kit::Div {
+    ) -> Field {
         // A field without a text is not wrong yet.
         let is_empty = input.read(cx).value().is_empty();
         let problem = problem.filter(|(at, _)| *at == place && !is_empty);
-        let problem = problem.map(|(_, problem)| problem.as_ref());
-        field(label, Input::new(input).aria_label(label)).child(note(problem, explanation, cx))
+        input_field(label, Input::new(input))
+            .description(explanation)
+            .when_some(problem, |field, (_, problem)| field.error(problem.clone()))
     }
 
-    fn render_kinds(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_kinds(&self, cx: &mut Context<Self>) -> Field {
         let selected = KeyKind::CREATABLE
             .iter()
             .position(|kind| *kind == self.kind);
-        let kinds = TabBar::new("key-kind")
-            .segmented()
-            .small()
-            .selected_index(selected.unwrap_or_default())
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
+        let kinds = choice(
+            "key-kind",
+            "Type",
+            KeyKind::CREATABLE.iter().map(KeyKind::name),
+            selected,
+            cx.listener(|this, index: &usize, _, cx| {
                 this.kind = KeyKind::CREATABLE[*index];
                 cx.notify();
-            }))
-            .children(KeyKind::CREATABLE.map(|kind| Tab::new().label(kind.name())));
-        field("Type", kinds).items_start().into_any_element()
+            }),
+        );
+        Field::new().label("Type").child(kinds)
     }
 
-    fn render_position(&self, cx: &mut Context<Self>) -> AnyElement {
-        let positions = TabBar::new("element-position")
-            .segmented()
-            .small()
-            .selected_index(usize::from(self.is_first))
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
+    fn render_position(&self, cx: &mut Context<Self>) -> Field {
+        let positions = choice(
+            "element-position",
+            "Position",
+            ["At the end", "At the start"],
+            Some(usize::from(self.is_first)),
+            cx.listener(|this, index: &usize, _, cx| {
                 this.is_first = *index == 1;
                 cx.notify();
-            }))
-            .child(Tab::new().label("At the end"))
-            .child(Tab::new().label("At the start"));
-        field("Position", positions)
-            .items_start()
-            .into_any_element()
+            }),
+        );
+        Field::new().label("Position").child(positions)
     }
 
     fn render_value(
         &self,
         problem: Option<&(Place, SharedString)>,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Field> {
         let input = |label, input, place, explanation| {
             self.render_input(label, input, place, explanation, problem, cx)
-                .into_any_element()
         };
         let (first, second) = (&self.first, &self.second);
         match self.kind {
@@ -286,12 +283,16 @@ impl Form {
                 };
                 let is_empty = self.text.read(cx).value().is_empty();
                 let problem = problem.filter(|(at, _)| *at == Place::Text && !is_empty);
-                let problem = problem.map(|(_, problem)| problem.as_ref());
                 let text = Textarea::new(&self.text)
                     .h(px(TEXT_HEIGHT))
                     .aria_label("Value");
-                let text = field("Value", text).child(note(problem, explanation, cx));
-                vec![text.into_any_element()]
+                vec![
+                    Field::new()
+                        .label("Value")
+                        .child(text)
+                        .description(explanation)
+                        .when_some(problem, |field, (_, problem)| field.error(problem.clone())),
+                ]
             }
             KeyKind::List | KeyKind::Set | KeyKind::Unknown(_) | KeyKind::Hidden => {
                 vec![input("Value", first, Place::First, bytes::HINT)]
@@ -319,8 +320,7 @@ impl Render for Form {
         let problem = problem.as_ref();
         let is_new_key = self.key.is_none();
         let value = self.render_value(problem, cx);
-        v_flex()
-            .gap_4()
+        form()
             .when(is_new_key, |this| {
                 let name =
                     self.render_input("Name", &self.name, Place::Name, bytes::HINT, problem, cx);

@@ -45,7 +45,7 @@ fn the_menu_changes_the_expiry_of_the_selected_key(cx: &mut TestAppContext) {
     let (mut desk, _) = select_another_key(cx);
     desk.select_command("m:2", 3);
     assert_eq!(desk.label("changed-key").as_deref(), Some("m:2"));
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.write("5 s");
     desk.click("perform");
     assert_eq!(desk.pending(), ["PEXPIRE m:2 5000"]);
@@ -85,4 +85,33 @@ fn the_buttons_change_the_open_key(cx: &mut TestAppContext) {
     desk.click("cancel");
     desk.click("rename-key");
     assert_eq!(desk.label("changed-key").as_deref(), Some("m:1"));
+}
+
+#[gpui_kit::test]
+fn the_keys_of_the_menu_change_no_selected_key(cx: &mut TestAppContext) {
+    let (mut desk, _) = select_another_key(cx);
+    let row = desk.key_row("m:2");
+    desk.press_in_menu(("key", row));
+    assert!(desk.pending().is_empty(), "{:?}", desk.pending());
+    assert_eq!(desk.label("key-name").as_deref(), Some("m:1"));
+    assert!(!desk.has_dialog());
+}
+
+#[gpui_kit::test]
+fn the_selected_key_stays_after_a_refresh(cx: &mut TestAppContext) {
+    let (mut desk, server) = select_another_key(cx);
+    let row = desk.key_row("m:1");
+    desk.click(("key", row));
+    server.put("m:0", KeyItems::Text(b"0".into()));
+    desk.press("cmd-r");
+    assert_ne!(desk.key_row("m:1"), row);
+    desk.press("cmd-backspace");
+    assert_eq!(desk.pending(), ["UNLINK m:1"]);
+    desk.press("cmd-z");
+
+    // Without the key, the next command concerns no other key.
+    server.delete("m:1");
+    desk.press("cmd-r");
+    desk.press("cmd-backspace");
+    assert!(desk.pending().is_empty(), "{:?}", desk.pending());
 }

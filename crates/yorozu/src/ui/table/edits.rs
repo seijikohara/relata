@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::{App, Context, SharedString, Window};
-use yorozu_core::{ChangeSet, Comparison, RowState, Summary, TableName, Test, Value};
+use yorozu_core::{ChangeSet, Comparison, Row, RowState, Summary, TableName, Test, Value};
 
 use super::{TableTab, field::RowId};
 use crate::{
@@ -327,8 +327,8 @@ impl TableTab {
             return;
         };
         let all = self.grid.read(cx).rows(cx);
-        let first = all.len();
         let rows: Vec<GridRow> = rows.iter().map(|row| all[*row].clone()).collect();
+        let count = rows.len();
         self.change(window, cx, |changes| {
             for row in rows {
                 if row.mark == RowMark::Added {
@@ -339,6 +339,9 @@ impl TableTab {
                 }
             }
         });
+        // The change can also remove rows from the grid: the new rows that the database
+        // accepted, until the grid has the answer with them.
+        let first = self.grid.read(cx).rows(cx).len() - count;
         self.grid.update(cx, |grid, cx| grid.select(first, 0, cx));
     }
 
@@ -417,10 +420,31 @@ impl TableTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let is_visible = table == self.table();
         if let Some(changes) = self.changes.get_mut(table) {
+            if is_visible {
+                accept_values(&mut self.content.rows, changes);
+            }
             changes.finish();
         }
         self.reload(window, cx);
+    }
+}
+
+/// Writes the accepted values to the rows. The rows stay in the grid until the answer with the
+/// new rows, and the app identifies them by their keys. A key can be one of the changed values.
+fn accept_values(rows: &mut [Row], changes: &ChangeSet) {
+    for row in rows {
+        if changes.state(row) != RowState::Updated {
+            continue;
+        }
+        let values = (0..row.len()).map(|column| changes.value(row, column).cloned());
+        let values: Vec<_> = values.collect();
+        for (value, accepted) in row.iter_mut().zip(values) {
+            if let Some(accepted) = accepted {
+                *value = accepted;
+            }
+        }
     }
 }
 

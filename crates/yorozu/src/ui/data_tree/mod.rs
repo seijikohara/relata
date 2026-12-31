@@ -47,6 +47,9 @@ pub enum DataTreeEvent {
 /// The tree. It keeps the open parts and the selection by their paths, so they stay after
 /// [`Self::set_value`].
 ///
+/// The component `Tree` identifies a row by a text, and a document can have a name twice. It
+/// also copies the complete value, and VoiceOver does not learn the level of a part.
+///
 /// The arrow keys, Return, Home, and End move in the tree. ⌘C copies the selected part, and
 /// ⌥⌘C copies its path.
 pub struct DataTree {

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::{ScrollDelta, component::WindowExt as _, point, px};
 
 use super::*;
 
@@ -96,6 +96,33 @@ fn a_small_file_goes_to_the_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_column_of_a_file_goes_to_the_selected_column(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "products");
+    let columns: Vec<String> = (0..30).map(|column| format!("extra {column}")).collect();
+    let values = "1,".repeat(columns.len());
+    let names = columns.join(",");
+    desk.import(&format!(
+        "{names},title,price,stock\n{values}Paper lantern,21.50,40\n"
+    ));
+    // The list shows only the first columns.
+    let title = ("import-column", columns.len());
+    let first = ("import-column", 0_usize);
+    let down = ScrollDelta::Pixels(point(px(0.), px(-5_000.)));
+    desk.act(|window, cx| window.scroll(first, down, cx));
+    desk.click(title);
+    // The identifier is between the present value and the name.
+    desk.press("down");
+    desk.press("down");
+    desk.press("enter");
+    assert_eq!(desk.label(title).as_deref(), Some("name"));
+    desk.click("perform-import");
+    let statements = desk.statements();
+    assert_eq!(statements.len(), 1, "{statements:?}");
+    assert!(statements[0].contains("Paper lantern"), "{statements:?}");
+}
+
+#[gpui_kit::test]
 fn a_file_does_not_replace_the_changes_during_its_selection(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("staging", "products");
@@ -153,6 +180,8 @@ fn a_wrong_value_stops_the_import(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("staging", "products");
     desk.import("name,price,stock\nPaper lantern,21.50,many\n");
+    let problem = desk.alert("import-check").unwrap();
+    assert!(problem.starts_with("1 problem in 1 row."), "{problem}");
     desk.click("perform-import");
     assert_eq!(desk.unfinished_work(), None);
 }

@@ -3,43 +3,43 @@
 use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    UniformListScrollHandle, Window,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Rems, Render, Role, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex,
         input::{Input, InputEvent, InputState},
         list::ListItem,
-        menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
-        scroll::Scrollbar,
+        menu::{PopupMenu, PopupMenuItem},
         spinner::Spinner,
+        tree::{TreeEvent, TreeItem, TreeState, tree},
         v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px, uniform_list,
+    px, rems,
 };
 use yorozu_core::{
     DatabaseKind, Engine, Opens, Place, PlaceEntry, PlaceKind, Relation, RelationKind, Routine,
     RoutineKind, StoreKind, TableName,
 };
 
-use super::elements::{caption, icon_button, quiet_icon};
+use super::elements::{caption, icon_button, quiet_icon, tag};
 use crate::{
-    actions::{
-        AddConnection, Collapse, Confirm, Expand, SelectNext, SelectPrevious, TREE_CONTEXT,
-        dispatch,
-    },
+    actions::{AddConnection, Confirm, TREE_CONTEXT, dispatch},
     assets::IconName,
     format,
     model::{ConnectionId, Connections, Entry, Open, OpenStore, SchemaEntry, State},
-    theme::{BODY, CAPTION, connection_color, protected_color},
+    theme::{BODY, connection_color, protected_color},
 };
 
 const ROW_HEIGHT: f32 = 28.;
 /// The distance between the levels of the tree.
 const INDENT: f32 = 14.;
+/// The smallest width of the mark of a connection. The widest mark, "Neo", fits into it, so the
+/// names of all connections start at the same place.
+const MARK_WIDTH: Rems = rems(2.375);
 
 /// The titles for the names of a search engine, in the order of the tree. The last one has the
 /// names that belong to the product, and it is closed at first.
@@ -66,9 +66,17 @@ pub enum SidebarEvent {
 /// A row of the tree.
 #[derive(Clone, Debug)]
 enum Row {
-    Connection(ConnectionId),
-    /// An explanation below a connection.
-    Message(ConnectionId, SharedString),
+    Connection {
+        connection: ConnectionId,
+        /// Whether the names are visible. `None` for a connection that is not open.
+        is_open: Option<bool>,
+    },
+    /// An explanation below a connection or a database.
+    Message {
+        connection: ConnectionId,
+        text: SharedString,
+        depth: usize,
+    },
     Schema {
         connection: ConnectionId,
         name: SharedString,
@@ -104,32 +112,33 @@ enum Row {
 pub struct Sidebar {
     connections: Entity<Connections>,
     filter: Entity<InputState>,
-    focus: FocusHandle,
+    tree: Entity<TreeState>,
     /// The connections that the user closed in the tree.
     closed: HashSet<ConnectionId>,
     /// The schemas, the databases, and the titles whose state differs from the default. The
     /// default is open for the first schema or database of a connection, and for each title
     /// except the one of the product.
     toggled: HashSet<String>,
+    /// The visible rows, in the same order as the entries of `tree`.
     rows: Vec<Row>,
-    selected: Option<String>,
-    scroll: UniformListScrollHandle,
-    _subscriptions: [Subscription; 2],
+    /// The key of the selected row. The tree can be without this row for a time.
+    selected: Option<SharedString>,
+    _subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
 
 impl Focusable for Sidebar {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.tree.focus_handle(cx)
     }
 }
 
 impl Row {
     fn connection(&self) -> &ConnectionId {
         match self {
-            Self::Connection(connection)
-            | Self::Message(connection, _)
+            Self::Connection { connection, .. }
+            | Self::Message { connection, .. }
             | Self::Schema { connection, .. }
             | Self::Relation { connection, .. }
             | Self::Routine { connection, .. }
@@ -138,12 +147,26 @@ impl Row {
         }
     }
 
-    /// Returns whether the user can show and hide the content of the row.
-    fn is_group(&self) -> bool {
+    /// Returns whether the content of the row is visible. `None` for a row without content.
+    fn is_open(&self) -> Option<bool> {
         match self {
-            Self::Connection(_) | Self::Schema { .. } | Self::Group { .. } => true,
-            Self::Place { entry, .. } => entry.place.kind.opens() == Opens::Places,
-            Self::Message(..) | Self::Relation { .. } | Self::Routine { .. } => false,
+            Self::Connection { is_open, .. } => *is_open,
+            Self::Schema { is_open, .. } | Self::Group { is_open, .. } => Some(*is_open),
+            Self::Place { entry, is_open, .. } => {
+                (entry.place.kind.opens() == Opens::Places).then_some(*is_open)
+            }
+            Self::Message { .. } | Self::Relation { .. } | Self::Routine { .. } => None,
+        }
+    }
+
+    fn depth(&self) -> usize {
+        match self {
+            Self::Connection { .. } => 0,
+            Self::Schema { .. } | Self::Group { .. } => 1,
+            Self::Message { depth, .. }
+            | Self::Relation { depth, .. }
+            | Self::Routine { depth, .. }
+            | Self::Place { depth, .. } => *depth,
         }
     }
 
@@ -151,8 +174,8 @@ impl Row {
     fn key(&self) -> String {
         let connection = self.connection();
         match self {
-            Self::Connection(_) => connection.to_string(),
-            Self::Message(_, text) => format!("{connection}/!{text}"),
+            Self::Connection { .. } => connection.to_string(),
+            Self::Message { text, .. } => format!("{connection}/!{text}"),
             Self::Schema { name, .. } => schema_key(connection, name),
             Self::Relation { relation, .. } => format!("{connection}/{}", relation.name),
             Self::Routine { routine, .. } => format!(
@@ -167,7 +190,7 @@ impl Row {
     /// Returns the name for VoiceOver.
     fn label(&self, connections: &Connections) -> SharedString {
         match self {
-            Self::Connection(id) => match connections.entry(id) {
+            Self::Connection { connection, .. } => match connections.entry(connection) {
                 Some(entry) => {
                     let state = match entry.state {
                         State::Open(_) | State::Store(_) => "connected",
@@ -183,7 +206,7 @@ impl Row {
                 }
                 None => SharedString::default(),
             },
-            Self::Message(_, text) => text.clone(),
+            Self::Message { text, .. } => text.clone(),
             Self::Schema { name, .. } => format!("Schema {name}").into(),
             Self::Relation { relation, .. } => {
                 let kind = match relation.kind {
@@ -296,6 +319,23 @@ fn name_with(place: &Place, noun: &str) -> String {
     }
 }
 
+/// Returns the items of the tree for rows in the order of the screen.
+fn tree_items(mut rows: &[Row], connections: &Connections) -> Vec<TreeItem> {
+    let mut items = Vec::new();
+    while let [row, next @ ..] = rows {
+        let is_inside = |next: &&Row| next.depth() > row.depth();
+        let (content, others) = next.split_at(next.iter().take_while(is_inside).count());
+        items.push(
+            TreeItem::new(row.key(), row.label(connections))
+                .folder(row.is_open().is_some())
+                .expanded(row.is_open() == Some(true))
+                .children(tree_items(content, connections)),
+        );
+        rows = others;
+    }
+    items
+}
+
 /// Explains a tree without names below a connection.
 fn empty_text(kind: StoreKind) -> &'static str {
     match kind {
@@ -313,13 +353,16 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter the names"));
+        let tree = cx.new(|cx| TreeState::new(cx));
         let subscriptions = [
+            cx.observe(&tree, |this, _, cx| this.follow_selection(cx)),
+            cx.subscribe(&tree, Self::handle_tree),
             cx.observe(&connections, |this, _, cx| this.update_rows(cx)),
             cx.subscribe_in(&filter, window, |this, _, event, window, cx| match event {
                 InputEvent::Change => this.update_rows(cx),
                 InputEvent::PressEnter { .. } => {
                     this.select_first_match(cx);
-                    this.focus.focus(window, cx);
+                    this.tree.update(cx, |tree, cx| tree.focus(window, cx));
                 }
                 _ => {}
             }),
@@ -327,12 +370,11 @@ impl Sidebar {
         let mut sidebar = Self {
             connections,
             filter,
-            focus: cx.focus_handle(),
+            tree,
             closed: HashSet::new(),
             toggled: HashSet::new(),
             rows: Vec::new(),
             selected: None,
-            scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         sidebar.update_rows(cx);
@@ -347,24 +389,60 @@ impl Sidebar {
 
     /// Selects a table without opening it.
     pub fn select_table(&mut self, connection: &str, table: &TableName, cx: &mut Context<Self>) {
-        self.selected = Some(format!("{connection}/{table}"));
-        cx.notify();
+        self.show_selection(format!("{connection}/{table}"), cx);
     }
 
     /// Selects a part of a database without SQL, without opening it.
     pub fn select_place(&mut self, connection: &str, place: &Place, cx: &mut Context<Self>) {
-        self.selected = Some(place_key(connection, place));
-        cx.notify();
+        self.show_selection(place_key(connection, place), cx);
+    }
+
+    fn show_selection(&mut self, key: String, cx: &mut Context<Self>) {
+        let key = SharedString::from(key);
+        self.tree.update(cx, |tree, cx| {
+            tree.set_selected_index(tree.index_of(&key), cx);
+        });
+        self.selected = Some(key);
+    }
+
+    /// Keeps the key of the row that the user selected in the tree.
+    fn follow_selection(&mut self, cx: &App) {
+        let selected = self.tree.read(cx).selected_item();
+        // Without a selection, the selected row is not visible now, and can return.
+        if let Some(item) = selected {
+            self.selected = Some(item.id.clone());
+        }
+    }
+
+    /// Shows or hides the content of the row that the user opened or closed.
+    fn handle_tree(&mut self, tree: Entity<TreeState>, event: &TreeEvent, cx: &mut Context<Self>) {
+        let (TreeEvent::Expanded(key) | TreeEvent::Collapsed(key)) = event;
+        // The tree has other entries only below the row.
+        if let Some(position) = tree.read(cx).index_of(key) {
+            self.set_open(position, matches!(event, TreeEvent::Expanded(_)), cx);
+        }
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.filter.read(cx).value().trim().to_lowercase()
     }
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
-        let query = self.filter.read(cx).value().trim().to_lowercase();
+        self.follow_selection(cx);
+        let query = self.query(cx);
         let connections = self.connections.read(cx);
         self.rows = connections
             .entries()
             .iter()
             .flat_map(|entry| self.rows_of(entry, &query))
             .collect();
+        let items = tree_items(&self.rows, connections);
+        self.tree.update(cx, |tree, cx| {
+            // The new items have no selection.
+            tree.set_items(items, cx);
+            let position = self.selected.as_ref().and_then(|key| tree.index_of(key));
+            tree.set_selected_index(position, cx);
+        });
         cx.notify();
     }
 
@@ -381,7 +459,11 @@ impl Sidebar {
         if content.is_empty() && !matches_name {
             return Vec::new();
         }
-        [vec![Row::Connection(id.clone())], content].concat()
+        let connection = Row::Connection {
+            connection: id.clone(),
+            is_open: entry.is_open().then_some(!is_closed),
+        };
+        [vec![connection], content].concat()
     }
 
     /// Returns the schemas and the tables of a database with SQL.
@@ -389,7 +471,7 @@ impl Sidebar {
         let id = &entry.saved.id;
         let mut rows = Vec::new();
         if let Some(problem) = &open.problem {
-            rows.push(Row::Message(id.clone(), problem.clone()));
+            rows.push(message(id, problem.clone(), 1));
         }
         // A level with only one schema gives no information.
         let user_schemas = open
@@ -439,7 +521,7 @@ impl Sidebar {
             rows.extend(content);
         }
         if rows.is_empty() && query.is_empty() {
-            rows.push(Row::Message(id.clone(), self.empty_text(open)));
+            rows.push(message(id, self.empty_text(open), 1));
         }
         rows
     }
@@ -458,16 +540,16 @@ impl Sidebar {
         };
         let mut rows = Vec::new();
         let mut is_reading = false;
-        let mut read = |parent: Option<&Place>, rows: &mut Vec<Row>| {
+        let mut read = |parent: Option<&Place>, depth: usize, rows: &mut Vec<Row>| {
             let list = open.places(parent);
             let entries = list.and_then(|list| list.entries.clone());
             is_reading |= entries.is_none() && list.is_none_or(|list| list.is_reading);
             if let Some(problem) = list.and_then(|list| list.problem.clone()) {
-                rows.push(Row::Message(id.clone(), problem));
+                rows.push(message(id, problem, depth));
             }
             entries
         };
-        let outermost = read(None, &mut rows).unwrap_or_default();
+        let outermost = read(None, 1, &mut rows).unwrap_or_default();
         // A level with only one database gives no information.
         let is_flat = outermost.iter().filter(|entry| !entry.is_system).count() == 1;
         let first = open.default_place();
@@ -510,7 +592,7 @@ impl Sidebar {
             let mut inner = Vec::new();
             if is_open {
                 let depth = if has_header { 2 } else { 1 };
-                let places = read(Some(&entry.place), &mut inner).unwrap_or_default();
+                let places = read(Some(&entry.place), depth, &mut inner).unwrap_or_default();
                 inner.extend(places.iter().filter(has).map(|entry| content(entry, depth)));
             }
             if !query.is_empty() && inner.is_empty() {
@@ -539,7 +621,7 @@ impl Sidebar {
             } else {
                 empty_text(open.store.kind())
             };
-            rows.insert(0, Row::Message(id.clone(), text.into()));
+            rows.insert(0, message(id, text.into(), 1));
         }
         rows
     }
@@ -557,56 +639,36 @@ impl Sidebar {
         }
     }
 
-    fn position(&self) -> Option<usize> {
-        let selected = self.selected.as_ref()?;
-        self.rows.iter().position(|row| row.key() == *selected)
-    }
-
-    fn select(&mut self, position: usize, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows.get(position) {
-            self.selected = Some(row.key());
-            self.scroll
-                .scroll_to_item(position, ScrollStrategy::Nearest);
-            cx.notify();
-        }
-    }
-
     fn select_first_match(&mut self, cx: &mut Context<Self>) {
-        let is_name = |row: &Row| !row.is_group() && !matches!(row, Row::Message(..));
+        let is_name = |row: &Row| {
+            let is_other = matches!(row, Row::Connection { .. } | Row::Message { .. });
+            row.is_open().is_none() && !is_other
+        };
         if let Some(position) = self.rows.iter().position(is_name) {
-            self.select(position, cx);
+            self.tree.update(cx, |tree, cx| {
+                tree.scroll_to_item(position, ScrollStrategy::Nearest);
+                tree.set_selected_index(Some(position), cx);
+            });
         }
     }
 
-    fn step(&mut self, is_down: bool, cx: &mut Context<Self>) {
-        let last = self.rows.len().saturating_sub(1);
-        let position = match (self.position(), is_down) {
-            (None, _) => 0,
-            (Some(position), true) => (position + 1).min(last),
-            (Some(position), false) => position.saturating_sub(1),
-        };
-        self.select(position, cx);
-    }
-
-    /// Performs the main command of a row.
-    fn activate(&mut self, position: usize, cx: &mut Context<Self>) {
-        self.select(position, cx);
+    /// Performs the main command of a row without content.
+    fn open_row(&self, position: usize, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(position).cloned() else {
             return;
         };
         match row {
-            Row::Connection(id) => {
-                let connections = self.connections.read(cx);
-                match connections.entry(&id).map(|entry| &entry.state) {
-                    Some(State::Closed) => cx.emit(SidebarEvent::Connect(id)),
-                    Some(State::Open(_) | State::Store(_)) => self.toggle(position, cx),
-                    Some(State::Connecting(_)) | None => {}
+            Row::Connection { connection, .. } => {
+                let entry = self.connections.read(cx).entry(&connection);
+                if entry.is_some_and(|entry| matches!(entry.state, State::Closed)) {
+                    cx.emit(SidebarEvent::Connect(connection));
                 }
             }
-            row if row.is_group() => self.toggle(position, cx),
             Row::Place {
                 connection, entry, ..
-            } => cx.emit(SidebarEvent::OpenPlace(connection, entry.place)),
+            } if entry.place.kind.opens() != Opens::Places => {
+                cx.emit(SidebarEvent::OpenPlace(connection, entry.place));
+            }
             Row::Relation {
                 connection,
                 relation,
@@ -617,85 +679,70 @@ impl Sidebar {
                 routine,
                 ..
             } => cx.emit(SidebarEvent::OpenRoutine(connection, (*routine).clone())),
-            Row::Schema { .. } | Row::Group { .. } | Row::Message(..) => {}
+            Row::Place { .. } | Row::Schema { .. } | Row::Group { .. } | Row::Message { .. } => {}
+        }
+    }
+
+    /// Performs the main command of the selected row. The tree has no command for a name.
+    fn confirm(&mut self, cx: &mut Context<Self>) {
+        let Some(position) = self.tree.read(cx).selected_index() else {
+            return;
+        };
+        match self.rows.get(position).and_then(Row::is_open) {
+            Some(is_open) => self.set_open(position, !is_open, cx),
+            None => self.open_row(position, cx),
         }
     }
 
     /// Shows or hides the content of a row.
-    fn toggle(&mut self, position: usize, cx: &mut Context<Self>) {
-        match self.rows.get(position).cloned() {
-            Some(Row::Connection(id)) => {
-                if !self.closed.remove(&id) {
-                    self.closed.insert(id);
-                }
-            }
-            Some(Row::Schema {
-                connection, name, ..
-            }) => {
-                let key = schema_key(&connection, &name);
-                if !self.toggled.remove(&key) {
-                    self.toggled.insert(key);
-                }
-                self.connections.update(cx, |connections, cx| {
-                    connections.read_schema(&connection, &name, cx);
-                });
-            }
-            Some(Row::Group {
-                connection, title, ..
-            }) => {
-                let key = group_key(&connection, title);
-                if !self.toggled.remove(&key) {
-                    self.toggled.insert(key);
-                }
-            }
-            Some(Row::Place {
-                connection, entry, ..
-            }) => {
-                let key = place_key(&connection, &entry.place);
-                if !self.toggled.remove(&key) {
-                    self.toggled.insert(key);
-                }
-                self.connections.update(cx, |connections, cx| {
-                    let open = connections.store(&connection);
-                    let list = open.and_then(|open| open.places(Some(&entry.place)));
-                    if list.is_none_or(|list| list.entries.is_none()) {
-                        connections.read_places(&connection, Some(entry.place), cx);
-                    }
-                });
-            }
-            _ => return,
+    fn set_open(&mut self, position: usize, opens: bool, cx: &mut Context<Self>) {
+        // A filter shows all names that match.
+        let row = self
+            .rows
+            .get(position)
+            .filter(|_| self.query(cx).is_empty());
+        if let Some(row) = row.filter(|row| row.is_open() != Some(opens)).cloned() {
+            self.toggle(row, cx);
         }
         self.update_rows(cx);
     }
 
-    /// Shows or hides the content of the selected row with a key.
-    fn set_open(&mut self, opens: bool, cx: &mut Context<Self>) {
-        let Some(position) = self.position() else {
+    fn toggle(&mut self, row: Row, cx: &mut Context<Self>) {
+        let key = row.key();
+        if let Row::Connection { connection, .. } = row {
+            if !self.closed.remove(&connection) {
+                self.closed.insert(connection);
+            }
             return;
-        };
-        let is_open = match &self.rows[position] {
-            Row::Connection(id) => {
-                let entry = self.connections.read(cx).entry(id);
-                entry.is_some_and(Entry::is_open) && !self.closed.contains(id)
-            }
-            Row::Schema { is_open, .. } | Row::Group { is_open, .. } => *is_open,
-            Row::Place { is_open, .. } if self.rows[position].is_group() => *is_open,
-            _ if !opens => {
-                // The key selects the row that contains the table.
-                let parent = self.rows[..position].iter().rposition(Row::is_group);
-                if let Some(parent) = parent {
-                    self.select(parent, cx);
-                }
-                return;
-            }
-            _ => return,
-        };
-        if is_open != opens {
-            self.toggle(position, cx);
         }
+        if !self.toggled.remove(&key) {
+            self.toggled.insert(key);
+        }
+        self.connections.update(cx, |connections, cx| match row {
+            Row::Schema {
+                connection, name, ..
+            } => connections.read_schema(&connection, &name, cx),
+            Row::Place {
+                connection, entry, ..
+            } => {
+                let open = connections.store(&connection);
+                let list = open.and_then(|open| open.places(Some(&entry.place)));
+                if list.is_none_or(|list| list.entries.is_none()) {
+                    connections.read_places(&connection, Some(entry.place), cx);
+                }
+            }
+            _ => {}
+        });
     }
 
-    fn render_row(&self, position: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, position: usize, cx: &mut Context<Self>) -> ListItem {
+        let item = ListItem::new(("row", position))
+            .h(px(ROW_HEIGHT))
+            .p_0()
+            .rounded(cx.theme().radius);
+        let Some(row) = self.rows.get(position) else {
+            return item;
+        };
         let line = |depth: usize| {
             h_flex()
                 .size_full()
@@ -705,7 +752,7 @@ impl Sidebar {
                 .pl(px(6. + INDENT * depth as f32))
                 .text_size(BODY)
         };
-        let group = |line: gpui_kit::Div, name: SharedString, is_open: bool, is_reading: bool| {
+        let group = |line: Div, name: SharedString, is_open: bool, is_reading: bool| {
             line.child(chevron(is_open, cx))
                 .child(
                     div()
@@ -723,11 +770,17 @@ impl Sidebar {
                 .font_family(cx.theme().mono_font_family.clone())
         };
         let content = match row {
-            Row::Connection(id) => match self.connections.read(cx).entry(id) {
-                Some(entry) => self.render_connection(entry, line(0), cx),
+            Row::Connection {
+                connection,
+                is_open,
+            } => match self.connections.read(cx).entry(connection) {
+                Some(entry) => render_connection(entry, *is_open == Some(true), line(0), cx),
                 None => line(0),
             },
-            Row::Message(_, text) => line(1).pl_6().child(caption(text.clone(), cx).truncate()),
+            Row::Message { text, depth, .. } => line(*depth)
+                // The icon of the row above is over the text.
+                .child(div().flex_none().w_1())
+                .child(caption(text.clone(), cx).truncate()),
             Row::Schema {
                 name,
                 is_open,
@@ -743,7 +796,7 @@ impl Sidebar {
                 ..
             } => {
                 let name = place_name(&entry.place);
-                if row.is_group() {
+                if row.is_open().is_some() {
                     group(line(*depth), name, *is_open, *is_reading)
                 } else {
                     line(*depth)
@@ -780,58 +833,43 @@ impl Sidebar {
                         .child(SharedString::from(routine.name.clone())),
                 ),
         };
-        let is_selected = self.selected.as_ref() == Some(&row.key());
-        let menu_row = row.clone();
-        let this = cx.entity();
-        let item = ListItem::new(("row", position))
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .p_0()
-            .rounded(cx.theme().radius)
-            .selected(is_selected)
-            .accessibility_label(row.label(self.connections.read(cx)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.focus.focus(window, cx);
-                this.activate(position, cx);
-            }))
-            .child(content);
-        div()
-            .id(("menu", position))
-            .w_full()
-            .px_1p5()
-            .child(item)
-            .context_menu(move |menu, _, cx| row_menu(menu, &this, &menu_row, cx))
-            .into_any_element()
+        // A click also selects the row, and the tree then shows or hides the content.
+        item.child(content)
+            .on_click(cx.listener(move |this, _, _, cx| this.open_row(position, cx)))
     }
+}
 
-    fn render_connection(&self, entry: &Entry, line: gpui_kit::Div, cx: &App) -> gpui_kit::Div {
-        let theme = cx.theme();
-        let color = connection_color(entry.saved.color, cx);
-        let is_open = entry.is_open();
-        line.child(chevron(
-            is_open && !self.closed.contains(&entry.saved.id),
-            cx,
-        ))
+/// Returns an explanation below a connection or a database.
+fn message(connection: &ConnectionId, text: SharedString, depth: usize) -> Row {
+    Row::Message {
+        connection: connection.clone(),
+        text,
+        depth,
+    }
+}
+
+/// Adds the content of the row of a connection. `is_open` tells whether its names are visible.
+fn render_connection(entry: &Entry, is_open: bool, line: Div, cx: &App) -> Div {
+    let theme = cx.theme();
+    let color = connection_color(entry.saved.color, cx);
+    let is_connected = entry.is_open();
+    line.child(chevron(is_open, cx))
         .child(
-            div()
-                .flex_none()
-                .min_w(px(24.))
-                .px_1()
-                .rounded_sm()
-                .bg(color.opacity(0.14))
-                .text_color(color)
-                .text_size(CAPTION)
-                .font_semibold()
-                .text_center()
-                .child(kind_mark(entry.saved.kind())),
+            tag(kind_mark(entry.saved.kind()), color)
+                .min_w(MARK_WIDTH)
+                .justify_center(),
         )
         .child(
             div()
+                .id("connection-name")
+                .test_support()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .when(is_open, |this| this.font_medium())
-                .when(!is_open, |this| this.text_color(theme.muted_foreground))
+                .when(is_connected, |this| this.font_medium())
+                .when(!is_connected, |this| {
+                    this.text_color(theme.muted_foreground)
+                })
                 .child(entry.saved.name.clone()),
         )
         .when(entry.saved.profile.is_protected, |this| {
@@ -854,7 +892,6 @@ impl Sidebar {
             State::Connecting(_) => Some(Spinner::new().xsmall().into_any_element()),
             State::Closed => None,
         })
-    }
 }
 
 fn chevron(is_open: bool, cx: &App) -> Icon {
@@ -910,7 +947,7 @@ fn row_menu(menu: PopupMenu, sidebar: &Entity<Sidebar>, row: &Row, cx: &App) -> 
     };
     let id = row.connection().clone();
     match row {
-        Row::Connection(_) => {
+        Row::Connection { .. } => {
             let entry = sidebar.read(cx).connections.read(cx).entry(&id);
             let is_closed = entry.is_some_and(|entry| matches!(entry.state, State::Closed));
             let has_sql = entry.is_some_and(|entry| entry.saved.engine().is_some());
@@ -982,7 +1019,7 @@ fn row_menu(menu: PopupMenu, sidebar: &Entity<Sidebar>, row: &Row, cx: &App) -> 
         )),
         Row::Place { entry, .. } => {
             let place = &entry.place;
-            let first = if row.is_group() {
+            let first = if row.is_open().is_some() {
                 item(
                     IconName::SquareTerminal,
                     "New console",
@@ -1001,13 +1038,13 @@ fn row_menu(menu: PopupMenu, sidebar: &Entity<Sidebar>, row: &Row, cx: &App) -> 
                 SidebarEvent::CopyName(place.name().to_owned()),
             ))
         }
-        Row::Message(..) => menu,
+        Row::Message { .. } => menu,
     }
 }
 
 impl Render for Sidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_rows = !self.rows.is_empty();
+        let (rows, sidebar) = (cx.entity(), cx.entity());
         v_flex()
             .size_full()
             .bg(cx.theme().sidebar)
@@ -1032,53 +1069,35 @@ impl Render for Sidebar {
                             .on_click(dispatch(AddConnection)),
                     ),
             )
+            .when(self.rows.is_empty(), |this| {
+                let text = if self.query(cx).is_empty() {
+                    "No connections yet"
+                } else {
+                    "Nothing has this name"
+                };
+                this.child(caption(text, cx).flex_none().px_4().py_2())
+            })
             .child(
                 div()
-                    .id("tree")
-                    .relative()
+                    .id("connections")
                     .flex_1()
                     .min_h_0()
-                    .track_focus(&self.focus)
                     .key_context(TREE_CONTEXT)
-                    .role(Role::Tree)
+                    .role(Role::Group)
                     .aria_label("Connections")
-                    .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(true, cx)))
-                    .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(false, cx)))
-                    .on_action(cx.listener(|this, _: &Expand, _, cx| this.set_open(true, cx)))
-                    .on_action(cx.listener(|this, _: &Collapse, _, cx| this.set_open(false, cx)))
-                    .on_action(cx.listener(|this, _: &Confirm, _, cx| {
-                        if let Some(position) = this.position() {
-                            this.activate(position, cx);
-                        }
-                    }))
-                    .when(has_rows, |this| {
-                        this.child(
-                            uniform_list(
-                                "rows",
-                                self.rows.len(),
-                                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                                    range
-                                        .filter_map(|position| {
-                                            let row = this.rows.get(position)?.clone();
-                                            Some(this.render_row(position, &row, cx))
-                                        })
-                                        .collect()
-                                }),
-                            )
-                            .track_scroll(&self.scroll)
-                            .size_full(),
-                        )
-                        .child(Scrollbar::vertical(&self.scroll))
-                    })
-                    .when(!has_rows, |this| {
-                        let is_filtered = !self.filter.read(cx).value().is_empty();
-                        let text = if is_filtered {
-                            "Nothing has this name"
-                        } else {
-                            "No connections yet"
-                        };
-                        this.child(caption(text, cx).px_4().py_2())
-                    }),
+                    .on_action(cx.listener(|this, _: &Confirm, _, cx| this.confirm(cx)))
+                    .child(
+                        tree(&self.tree, move |position, _, _, _, cx| {
+                            rows.update(cx, |this, cx| this.render_row(position, cx))
+                        })
+                        .context_menu(move |position, _, menu, _, cx| {
+                            match sidebar.read(cx).rows.get(position) {
+                                Some(row) => row_menu(menu, &sidebar, row, cx),
+                                None => menu,
+                            }
+                        })
+                        .px_1p5(),
+                    ),
             )
     }
 }

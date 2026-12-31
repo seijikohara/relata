@@ -168,6 +168,9 @@ fn value(structure: &TableStructure, row: &Row, column: &str) -> Option<Value> {
 
 impl TableTab {
     /// Shows the trail. A table without a trail has no band.
+    ///
+    /// The `Breadcrumb` of GPUI Kit ends at the current page. The trail also shows the
+    /// stations ahead, and the conditions of every station.
     pub(super) fn render_trail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.trail.len() < 2 {
             return None;

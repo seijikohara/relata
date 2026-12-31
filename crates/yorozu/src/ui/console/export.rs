@@ -10,14 +10,13 @@ use gpui_kit::{
     AppContext as _, Context, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+        Disableable as _, WindowExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
-        h_flex,
-        tab::{Tab, TabBar},
-        v_flex,
+        form::Field,
+        h_flex, v_flex,
     },
-    div,
     prelude::FluentBuilder as _,
     px,
 };
@@ -28,10 +27,11 @@ use super::{
     answers::{Answer, Content, View},
 };
 use crate::{
-    theme::BODY,
+    assets::IconName,
     ui::{
-        dialogs::{Explanation, hint, take_focus},
+        dialogs::{Explanation, choice, form},
         documents::json,
+        elements::boxed_alert,
         exchange::export::{self, Insert, Request, Source},
         notices,
     },
@@ -277,30 +277,32 @@ impl Render for Export {
         let position = self.kinds.iter().position(|kind| *kind == self.kind);
         let kinds = self.kinds;
         let formats = (kinds.len() > 1).then(|| {
-            TabBar::new("format")
-                .segmented()
-                .small()
-                .selected_index(position.unwrap_or_default())
-                .on_click(cx.listener(move |this, index: &usize, _, cx| {
+            choice(
+                "format",
+                "Format",
+                kinds.iter().map(|kind| kind.label()),
+                position,
+                cx.listener(move |this, index: &usize, _, cx| {
                     this.kind = kinds[*index];
                     cx.notify();
-                }))
-                .children(kinds.iter().map(|kind| Tab::new().label(kind.label())))
+                }),
+            )
         });
         let problem = self.problem.clone();
         v_flex()
             .gap_4()
             .child(Explanation(self.explanation.clone()))
             .child(
-                v_flex()
-                    .items_start()
-                    .gap_2()
-                    .children(formats)
-                    .child(hint(self.kind.explanation(self.store), cx)),
+                form().child(
+                    Field::new()
+                        .label("Format")
+                        .children(formats)
+                        .description(self.kind.explanation(self.store)),
+                ),
             )
             .when_some(problem, |this, problem| {
-                let color = cx.theme().red;
-                this.child(div().text_size(BODY).text_color(color).child(problem))
+                let icon = IconName::CircleAlert;
+                this.child(boxed_alert("failure", icon, AlertVariant::Error, problem))
             })
             .child(
                 h_flex()
@@ -312,16 +314,16 @@ impl Render for Export {
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(take_focus(
+                    .child(
                         Button::new("export-file")
                             .primary()
+                            .track_focus(&self.focus)
                             .label("Choose a file…")
                             .disabled(self.is_running)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.select_file(window, cx)),
                             ),
-                        &self.focus,
-                    )),
+                    ),
             )
     }
 }

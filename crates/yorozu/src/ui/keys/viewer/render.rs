@@ -5,6 +5,7 @@ use gpui_kit::{
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::{Editor, EditorState},
@@ -23,7 +24,9 @@ use crate::{
     assets::IconName,
     theme::{BODY, CAPTION},
     ui::{
-        elements::{banner, caption, copy, icon_button},
+        elements::{
+            NARROW_BAR_PADDING, alert, bar_end, caption, command_bar, copy, icon_button, top_bar,
+        },
         keys::{bytes, hex, size},
     },
 };
@@ -40,13 +43,8 @@ impl Viewer {
         };
         let fixed = self.fixed();
         let is_editing = self.is_editing();
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_2()
+        top_bar(HEADER_HEIGHT, cx)
             .px_3()
-            .border_b_1()
-            .border_color(cx.theme().border)
             .child(
                 div()
                     .min_w_0()
@@ -56,53 +54,60 @@ impl Viewer {
                     .child(shown.label.clone()),
             )
             .children(length.map(|length| caption(length, cx).flex_none()))
-            .child(div().flex_1())
-            .when(is_bytes && !is_editing, |this| {
-                let selected = Mode::ALL.iter().position(|mode| *mode == self.mode);
-                this.child(
-                    TabBar::new("value-form")
-                        .segmented()
-                        .small()
-                        .selected_index(selected.unwrap_or_default())
-                        .on_click(cx.listener(|this, index: &usize, window, cx| {
-                            this.set_mode(Mode::ALL[*index], window, cx);
-                        }))
-                        .children(Mode::ALL.map(|mode| Tab::new().label(mode.label()))),
-                )
-            })
-            .when(!is_editing, |this| {
-                this.child(
-                    h_flex()
-                        .flex_none()
-                        .gap_0p5()
-                        .child(
-                            icon_button("edit-value", IconName::Pencil, "Edit the value")
-                                .disabled(fixed.is_some())
-                                .when_some(fixed, |this, reason| this.tooltip(reason))
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Edit))),
+            .child(
+                bar_end()
+                    .gap_x_2()
+                    .when(is_bytes && !is_editing, |this| {
+                        let selected = Mode::ALL.iter().position(|mode| *mode == self.mode);
+                        this.child(
+                            TabBar::new("value-form")
+                                .segmented()
+                                .small()
+                                .selected_index(selected.unwrap_or_default())
+                                .on_click(cx.listener(|this, index: &usize, window, cx| {
+                                    this.set_mode(Mode::ALL[*index], window, cx);
+                                }))
+                                .children(Mode::ALL.map(|mode| Tab::new().label(mode.label()))),
                         )
-                        .child(
-                            icon_button("copy-value", IconName::Copy, "Copy the value").on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    if let Some(text) = this.text() {
-                                        copy(text, "the value", window, cx);
-                                    }
-                                }),
-                            ),
+                    })
+                    .when(!is_editing, |this| {
+                        this.child(
+                            h_flex()
+                                .flex_none()
+                                .gap_0p5()
+                                .child(
+                                    icon_button("edit-value", IconName::Pencil, "Edit the value")
+                                        .disabled(fixed.is_some())
+                                        .when_some(fixed, |this, reason| this.tooltip(reason))
+                                        .on_click(
+                                            cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Edit)),
+                                        ),
+                                )
+                                .child(
+                                    icon_button("copy-value", IconName::Copy, "Copy the value")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            if let Some(text) = this.text() {
+                                                copy(text, "the value", window, cx);
+                                            }
+                                        })),
+                                )
+                                .child(
+                                    icon_button(
+                                        "save-value",
+                                        IconName::Download,
+                                        "Save the whole value to a file",
+                                    )
+                                    .on_click(
+                                        cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Save)),
+                                    ),
+                                ),
                         )
-                        .child(
-                            icon_button(
-                                "save-value",
-                                IconName::Download,
-                                "Save the whole value to a file",
-                            )
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Save))),
-                        ),
-                )
-            })
+                    }),
+            )
             .into_any_element()
     }
 
+    /// Shows the bytes in lines. GPUI Kit has no component for bytes.
     fn render_hex(&self, lines: usize, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         div()
@@ -170,38 +175,37 @@ impl Viewer {
                 ),
             )
             .child(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(hint.flex_1().min_w_0())
-                    .child(
-                        Button::new("cancel-text")
-                            .ghost()
-                            .small()
-                            .label("Cancel")
-                            .tooltip_with_action(
-                                "Close the editor without a change",
-                                &CancelCell,
-                                Some(LINES_CONTEXT),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
-                    )
-                    .child(
-                        Button::new("accept-text")
-                            .primary()
-                            .small()
-                            .label("Done")
-                            .tooltip_with_action(
-                                "Accept the value",
-                                &AcceptCell,
-                                Some(LINES_CONTEXT),
-                            )
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Accept))),
-                    ),
+                command_bar(
+                    h_flex().child(hint.min_w_0()),
+                    h_flex()
+                        .child(
+                            Button::new("cancel-text")
+                                .ghost()
+                                .small()
+                                .label("Cancel")
+                                .tooltip_with_action(
+                                    "Close the editor without a change",
+                                    &CancelCell,
+                                    Some(LINES_CONTEXT),
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+                                ),
+                        )
+                        .child(
+                            Button::new("accept-text")
+                                .primary()
+                                .small()
+                                .label("Done")
+                                .tooltip_with_action(
+                                    "Accept the value",
+                                    &AcceptCell,
+                                    Some(LINES_CONTEXT),
+                                )
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Accept))),
+                        ),
+                )
+                .px(NARROW_BAR_PADDING),
             )
             .into_any_element()
     }
@@ -233,14 +237,12 @@ impl Render for Viewer {
             .map(|shown| self.render_header(&shown, cx));
         let note = self.note.clone().filter(|_| !self.is_editing());
         let loss = self.loss.clone().map(|loss| {
-            let text = div()
-                .id("value-problem")
-                .role(Role::Status)
-                .aria_label(loss.clone())
-                .test_support()
-                .min_w_0()
-                .child(loss);
-            banner(IconName::CircleAlert, cx.theme().red, text, cx)
+            alert(
+                "value-problem",
+                IconName::CircleAlert,
+                AlertVariant::Error,
+                loss,
+            )
         });
         v_flex()
             .id("value")
