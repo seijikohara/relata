@@ -23,8 +23,7 @@ const FIXED: &str = "Neo4j cannot change the type or the nodes of a relationship
 /// Writes the statements for the review.
 pub(super) fn plan(place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
     let drafts = drafts(place, changes)?;
-    let commands = drafts.iter().flatten().flat_map(Draft::commands);
-    let commands = commands.map(Command::text);
+    let commands = drafts.iter().flatten().map(|draft| draft.change.text());
     Ok(ChangePlan {
         commands: commands.collect::<Result<_, Error>>()?,
         is_atomic: true,
@@ -44,26 +43,30 @@ pub(super) fn drafts(
     drafts.collect()
 }
 
-/// The statements that perform one change.
+/// The statements for one change.
 #[derive(Debug)]
 pub(super) struct Draft {
-    /// Locks the node or the relationship before the next statement compares its values.
-    ///
-    /// The server takes the lock first if an assignment reads the same property. The
-    /// comparison needs a statement of its own, because a statement can compare values
-    /// from before its lock.
-    pub lock: Option<Command>,
     /// Performs the change. It returns one row if the content is still the one that the
     /// user saw.
     pub change: Command,
-    /// The identifier of a node that the statement deletes.
-    pub deleted_node: Option<String>,
+    /// The existing part of the graph.
+    pub target: Option<Existing>,
     /// Why the server returned no row.
     pub on_missing: Error,
 }
 
-/// A statement with its values.
+/// A node or a relationship that the user saw.
 #[derive(Debug)]
+pub(super) struct Existing {
+    pub id: String,
+    /// Returns one row if the content is still the one that the user saw.
+    pub check: Command,
+    /// Whether the change deletes a node.
+    pub is_deleted_node: bool,
+}
+
+/// A statement with its values.
+#[derive(Clone, Debug)]
 pub(super) struct Command {
     /// A value follows each text except the last one.
     parts: Vec<String>,
@@ -74,9 +77,8 @@ impl Draft {
     /// Creates a draft for a new part of the graph.
     fn new(is_node: bool, change: Command) -> Self {
         Self {
-            lock: None,
             change,
-            deleted_node: None,
+            target: None,
             on_missing: Error::Conflict(
                 match is_node {
                     true => "the node",
@@ -87,8 +89,21 @@ impl Draft {
         }
     }
 
-    fn commands(&self) -> impl Iterator<Item = &Command> {
-        self.lock.iter().chain([&self.change])
+    /// Creates a draft for a change of an existing part. `check` selects the part with
+    /// its old values, and `end` changes it.
+    fn existing(id: &str, is_deletion: bool, is_node: bool, check: Command, end: &Command) -> Self {
+        let mut change = check.clone();
+        change.extend(end);
+        let mut check = check;
+        check.push(" RETURN 1 AS found");
+        Self {
+            target: Some(Existing {
+                id: id.to_owned(),
+                check,
+                is_deleted_node: is_deletion && is_node,
+            }),
+            ..Self::new(is_node, change)
+        }
     }
 }
 
@@ -110,12 +125,14 @@ impl Command {
         command
     }
 
-    /// Writes a value to the property that already has it.
-    fn lock(id: &str, variable: &str, name: &str) -> Self {
-        let mut command = Self::select(id, variable);
-        let property = format!("{variable}.{}", quote(name));
-        command.push(&format!(" SET {property} = {property}"));
-        command
+    /// Adds the text and the values of another command.
+    fn extend(&mut self, other: &Self) {
+        let mut parts = other.parts.iter();
+        if let Some(first) = parts.next() {
+            self.push(first);
+        }
+        self.parts.extend(parts.cloned());
+        self.values.extend(other.values.iter().cloned());
     }
 
     fn push(&mut self, text: &str) {
@@ -263,16 +280,9 @@ fn delete(document: &Document) -> Result<Draft, Error> {
     for (name, value) in &fields {
         draft.expect(variable, name, Some(value));
     }
-    draft.push(&format!(
-        " AND size(keys({variable})) = {} DELETE {variable} RETURN 1 AS done",
-        fields.len()
-    ));
-    let first = fields.first();
-    Ok(Draft {
-        lock: first.map(|(name, _)| Command::lock(id, variable, name)),
-        deleted_node: is_node.then(|| id.to_owned()),
-        ..Draft::new(is_node, draft)
-    })
+    draft.push(&format!(" AND size(keys({variable})) = {}", fields.len()));
+    let end = Command::new(format!(" DELETE {variable} RETURN 1 AS done"));
+    Ok(Draft::existing(id, true, is_node, draft, &end))
 }
 
 /// The names in the first list that are missing in the second one.
@@ -322,6 +332,8 @@ fn replace(before: &Document, after: &Data) -> Result<Option<Draft>, Error> {
     for label in &added {
         draft.push(&format!(" AND NOT {variable}:{}", quote(label)));
     }
+    let check = draft;
+    let mut draft = Command::new("");
     let mut separator = " SET ";
     for name in &changed {
         if let Some(value) = field(&new, name) {
@@ -344,14 +356,7 @@ fn replace(before: &Document, after: &Data) -> Result<Option<Draft>, Error> {
         separator = ", ";
     }
     draft.push(&format!(" RETURN {variable}"));
-    let mut existing = changed.iter().filter(|name| field(&old, name).is_some());
-    let first = old.first().map(|(name, _)| name.as_str());
-    // An empty node has no property for a lock.
-    let lock = existing.next().copied().or(first);
-    Ok(Some(Draft {
-        lock: lock.map(|name| Command::lock(old_id, variable, name)),
-        ..Draft::new(is_node, draft)
-    }))
+    Ok(Some(Draft::existing(old_id, false, is_node, check, &draft)))
 }
 
 /// Returns the names of both lists once.

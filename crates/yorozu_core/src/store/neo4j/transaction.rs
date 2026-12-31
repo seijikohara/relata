@@ -18,7 +18,7 @@ use crate::{Access, Data, Error};
 #[derive(Debug)]
 pub(super) struct Transaction<'a> {
     work: &'a Work<'a>,
-    database: &'a str,
+    pub database: &'a str,
     path: String,
     /// Sends the next requests to the same server of a cluster.
     affinity: Option<(HeaderName, HeaderValue)>,

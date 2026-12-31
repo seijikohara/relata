@@ -236,7 +236,7 @@ fn a_canceled_statement_ends_on_the_server() {
     for (text, access) in [
         (LONG_READ.to_owned(), Access::Read),
         (
-            "UNWIND range(1, 100000000000) AS x CREATE (:Canceled)".to_owned(),
+            format!("CREATE (:Canceled) WITH 1 AS one {LONG_READ}"),
             Access::Write,
         ),
     ] {

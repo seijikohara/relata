@@ -1,11 +1,14 @@
 //! Performs changes in one transaction.
 
+use std::collections::HashSet;
+
 use super::{
     ChangeReport, DocumentChange, Neo4jStore, Place,
     answer::plural,
     changes::{Draft, drafts, undo},
     message::Statement,
     transaction::Transaction,
+    work::Work,
 };
 use crate::{Access, Control, Data, Error};
 
@@ -30,7 +33,7 @@ impl Neo4jStore {
                     ));
                 }
                 let transaction = Transaction::begin(work, database).await?;
-                match send(&transaction, &drafts).await {
+                match send(work, &transaction, &drafts).await {
                     Ok(results) => transaction.commit().await.map(|()| results),
                     Err(error) => {
                         transaction.roll_back().await;
@@ -48,32 +51,42 @@ impl Neo4jStore {
 }
 
 /// Sends the statements. Returns the content after each change.
+///
+/// The server compares the old values before it locks a node, and the lock can wait for the
+/// end of another transaction. So the values need another comparison after the change. It
+/// uses a transaction of its own, because the open one sees its own changes. The result
+/// stays true until the end of the open transaction, because of the lock.
 async fn send(
+    work: &Work<'_>,
     transaction: &Transaction<'_>,
     drafts: &[Option<Draft>],
 ) -> Result<Vec<Option<Data>>, Error> {
     let mut results = Vec::with_capacity(drafts.len());
+    let mut locked = HashSet::new();
     for draft in drafts {
         let Some(draft) = draft else {
             results.push(None);
             continue;
         };
-        if let Some(lock) = &draft.lock {
-            transaction.rows(&lock.statement()?).await?;
-        }
-        if let Some(id) = &draft.deleted_node {
-            check_relationships(transaction, id).await?;
+        if let Some(target) = &draft.target
+            && target.is_deleted_node
+        {
+            check_relationships(transaction, &target.id).await?;
         }
         let rows = transaction.rows(&draft.change.statement()?).await?;
-        let value = rows
-            .into_iter()
-            .next()
-            .and_then(|row| row.into_iter().next());
-        match value {
-            None => return Err(draft.on_missing.clone()),
-            Some(value @ (Data::Node(_) | Data::Relationship(_))) => results.push(Some(value)),
-            Some(_) => results.push(None),
+        let value = rows.into_iter().next().and_then(|mut row| row.pop());
+        let value = value.ok_or_else(|| draft.on_missing.clone())?;
+        if let Some(target) = &draft.target
+            && locked.insert(target.id.as_str())
+        {
+            // The mode for changes selects the server of a cluster with the last changes.
+            let check = target.check.statement()?;
+            if work.rows(transaction.database, &check).await?.is_empty() {
+                return Err(draft.on_missing.clone());
+            }
         }
+        let is_content = matches!(value, Data::Node(_) | Data::Relationship(_));
+        results.push(is_content.then_some(value));
     }
     Ok(results)
 }

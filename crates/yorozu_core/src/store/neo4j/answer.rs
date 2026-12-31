@@ -109,7 +109,7 @@ impl Splitter {
 
     /// Reads the rest of the answer after the last part.
     pub fn finish(self) -> Result<Summary, Error> {
-        serde_json::from_slice(&self.frame).map_err(unreadable)
+        Summary::read(&self.frame)
     }
 }
 
@@ -181,6 +181,10 @@ pub(super) struct Counters {
 }
 
 impl Summary {
+    pub fn read(text: &[u8]) -> Result<Self, Error> {
+        serde_json::from_slice(text).map_err(unreadable)
+    }
+
     /// Returns the plan of `EXPLAIN` or of `PROFILE`.
     pub fn plan(&mut self) -> Option<Data> {
         let plan = self.profiled_query_plan.take().or(self.query_plan.take())?;

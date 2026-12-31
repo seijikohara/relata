@@ -354,6 +354,29 @@ fn a_change_of_another_user_stops_all_changes() {
     assert_eq!(result.unwrap_err(), Error::Protected);
 }
 
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_list_can_change_a_node_twice() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let place = label("Twice");
+    run(&store, "CREATE (:Twice {a: 1})");
+    let first = one(&store, &place, "");
+    let second = Document {
+        value: set(&first.value, "a", Data::integer(2)),
+        ..first.clone()
+    };
+    let third = set(&first.value, "a", Data::integer(3));
+    let changes = [
+        replace(&first, second.value.clone()),
+        replace(&second, third),
+    ];
+    let undo = apply(&store, &place, &changes);
+    assert_eq!(count(&store, &place, "n.a = 3"), 1);
+    apply(&store, &place, &undo);
+    assert_eq!(one(&store, &place, ""), first);
+}
+
 /// Starts a transaction of another program with a statement, and returns its path.
 fn begin(server: &TestServer, statement: &str) -> String {
     let body = json!({ "statement": statement }).to_string();
@@ -450,6 +473,9 @@ fn a_canceled_change_leaves_no_transaction() {
 fn the_server_ends_a_forgotten_transaction() {
     let server = TestServer::shared();
     let store = server.open();
+    let settings =
+        "SHOW SETTINGS YIELD name, value WHERE name CONTAINS 'queryapi' RETURN name, value";
+    println!("{:?}", run(&store, settings));
     let path = begin(&server, "CREATE (:Forgotten)");
     // The server looks for old transactions every few seconds.
     thread::sleep(IDLE_LIMIT + Duration::from_secs(8));

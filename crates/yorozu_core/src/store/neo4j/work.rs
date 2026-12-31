@@ -16,6 +16,9 @@ use crate::{Access, Data, Error, connection::lock, http::Authorization};
 /// after an administrator restored the database.
 const BOOKMARK_CODES: [&str; 2] = ["Bookmark", "bookmark"];
 
+/// A part of the page of a server whose certificate does not contain the header `Host`.
+const WRONG_HOST: &str = "Invalid SNI";
+
 /// Receives the names of the columns and the next rows. The first call can have no rows.
 pub(super) type OnRows<'a> = dyn FnMut(&Arc<[String]>, Vec<Vec<Data>>) -> ControlFlow<()> + 'a;
 
@@ -170,6 +173,9 @@ impl Work<'_> {
         let status = response.status;
         let affinity: Option<HeaderValue> = response.headers.get(AFFINITY).cloned();
         let mut body = response.body;
+        if !status.is_success() {
+            return Err(rejection(status, &body.bytes().await?, request));
+        }
         let mut splitter = Splitter::default();
         let mut reply = Reply {
             affinity,
@@ -177,9 +183,7 @@ impl Work<'_> {
         };
         let mut has_columns = false;
         while let Some(chunk) = body.chunk().await? {
-            let rows = splitter
-                .push(&chunk)
-                .map_err(|error| unexpected(status).unwrap_or(error))?;
+            let rows = splitter.push(&chunk)?;
             let Some(columns) = splitter.fields() else {
                 continue;
             };
@@ -189,25 +193,22 @@ impl Work<'_> {
             has_columns = true;
             reply.columns = columns;
         }
-        let summary = splitter
-            .finish()
-            .map_err(|error| unexpected(status).unwrap_or(error))?;
+        let summary = splitter.finish()?;
         if let Some(problem) = summary.errors.first() {
             return Err(problem.explain(&request.text, &request.origin));
-        }
-        if let Some(error) = unexpected(status) {
-            return Err(error);
         }
         reply.summary = Some(summary);
         Ok(reply)
     }
 }
 
-/// Explains an answer that does not come from the Query API.
-fn unexpected(status: StatusCode) -> Option<Error> {
-    if status.is_success() {
-        return None;
+/// Explains an answer with the status of a failure.
+fn rejection(status: StatusCode, body: &[u8], request: &Request) -> Error {
+    let summary = Summary::read(body).ok();
+    if let Some(problem) = summary.and_then(|summary| summary.errors.into_iter().next()) {
+        return problem.explain(&request.text, &request.origin);
     }
+    // The answer does not come from the Query API.
     let text = match status {
         StatusCode::NOT_FOUND => "The server has no Query API. Yorozu needs Neo4j 5.25 or later. \
                                   Add QUERY_API_ENDPOINTS to the setting \
@@ -215,13 +216,41 @@ fn unexpected(status: StatusCode) -> Option<Error> {
             .to_owned(),
         StatusCode::UNAUTHORIZED => {
             let text = "The server needs a user name and a password.";
-            return Some(Error::Authentication(text.to_owned()));
+            return Error::Authentication(text.to_owned());
         }
-        StatusCode::BAD_REQUEST => "The server did not accept the request. With encryption, the \
-                                    host in the settings must be a name in the certificate of \
-                                    the server."
-            .to_owned(),
+        _ if String::from_utf8_lossy(body).contains(WRONG_HOST) => {
+            "The certificate of the server does not contain the host of this connection, so the \
+             server refuses the request. Use a host that the certificate contains."
+                .to_owned()
+        }
         status => format!("The server did not accept the request. Its status is {status}."),
     };
-    Some(Error::NotPossible(text))
+    Error::NotPossible(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rejection_has_an_explanation() {
+        let explain = |status, body: &str| {
+            let request = Request::new(Method::POST, path("neo4j"), Version::default());
+            rejection(status, body.as_bytes(), &request)
+        };
+        let error = explain(StatusCode::NOT_FOUND, "");
+        assert!(error.to_string().contains("QUERY_API_ENDPOINTS"), "{error}");
+        let error = explain(
+            StatusCode::BAD_REQUEST,
+            "<title>Error 400 Invalid SNI</title>",
+        );
+        assert!(error.to_string().contains("certificate"), "{error}");
+        let error = explain(StatusCode::BAD_GATEWAY, "<html>");
+        assert!(error.to_string().contains("502 Bad Gateway"), "{error}");
+        let body = r#"{"errors":[{"code":"a.b","message":"No."}]}"#;
+        let error = explain(StatusCode::BAD_REQUEST, body);
+        assert_eq!(error.to_string(), "No. (a.b)");
+        let error = explain(StatusCode::UNAUTHORIZED, "");
+        assert!(matches!(error, Error::Authentication(_)));
+    }
 }
