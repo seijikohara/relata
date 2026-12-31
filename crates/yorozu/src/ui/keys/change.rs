@@ -5,7 +5,12 @@ use std::time::Duration;
 use gpui_kit::{App, Context, SharedString, Window};
 use yorozu_core::{KeyChange, KeyKind, KeyName};
 
-use super::{KeysTab, elements::Source, scan::now, value::OpenKey};
+use super::{
+    KeysTab,
+    elements::{Cell, Source},
+    scan::now,
+    value::OpenKey,
+};
 use crate::{
     format,
     ui::changes::{self, KeyChanges, ReviewEvent},
@@ -275,6 +280,12 @@ impl KeysTab {
             change,
             KeyChange::Push { is_first: true, .. } | KeyChange::AddEntry { .. }
         );
+        let name = match &change {
+            KeyChange::SetField { field: name, .. }
+            | KeyChange::SetMember { member: name, .. }
+            | KeyChange::SetScore { member: name, .. } => Some(Cell::Bytes(name.clone())),
+            _ => None,
+        };
         self.pending.add(change);
         // The filter can hide the new element.
         self.filter
@@ -282,12 +293,16 @@ impl KeysTab {
         self.show_changes(window, cx);
         let elements = self.elements.iter().enumerate();
         let mut added = elements.filter(|(_, element)| element.source != Source::Read);
-        let row = if is_first {
-            added.next()
-        } else {
-            added.next_back()
+        let row = match name {
+            // The server can have a removed element with the name.
+            Some(name) => {
+                let mut elements = self.elements.iter();
+                elements.position(|element| element.cells.first() == Some(&name))
+            }
+            None if is_first => added.next().map(|(row, _)| row),
+            None => added.next_back().map(|(row, _)| row),
         };
-        if let Some((row, _)) = row {
+        if let Some(row) = row {
             self.grid.update(cx, |grid, cx| grid.select(row, 0, cx));
         }
     }
