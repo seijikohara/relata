@@ -109,6 +109,11 @@ impl TestServer {
             ("server.memory.heap.max_size", "512m".to_owned()),
             ("server.memory.pagecache.size", "64m".to_owned()),
             ("dbms.usage_report.enabled", "false".to_owned()),
+            // Neo4j 5.25 does not know the next setting.
+            (
+                "server.config.strict_validation.enabled",
+                "false".to_owned(),
+            ),
             (
                 "server.queryapi.transaction_idle_timeout",
                 format!("{}s", IDLE_LIMIT.as_secs()),
