@@ -38,7 +38,8 @@ const SHOWN_FIELDS: usize = 50;
 const ATOMIC: &str = "The server applies all changes or none.";
 const NOT_ATOMIC: &str =
     "The server applies the changes one after the other, and stops at the first failure.";
-const UNDO: &str = "If Yorozu knows the earlier content, it offers to undo the changes afterwards.";
+const UNDO: &str =
+    "If Yorozu can restore the earlier content, it offers to undo the changes afterwards.";
 const NO_COMMANDS: &str = "The changes have no effect, so the server receives no command.";
 
 /// A part of a change with the present value after a conflict.

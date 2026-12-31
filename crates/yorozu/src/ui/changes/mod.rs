@@ -48,6 +48,7 @@ const WIDTH: f32 = 880.;
 const SHOWN_CHANGES: usize = 300;
 /// The number of characters of a command on the sheet.
 const SHOWN_CHARACTERS: usize = 20_000;
+const CHECK_DATA: &str = "Check the data before you apply the changes again.";
 
 /// The kind of the changes, and the place that they concern.
 pub trait Subject: Clone + Send + Sync + 'static {
@@ -263,8 +264,8 @@ struct Review<S: Subject> {
     note: Option<String>,
     /// The number of changes that the server performed since the sheet opened.
     applied: usize,
-    /// The changes that restore the earlier content, or `None` if Yorozu does not know it
-    /// completely.
+    /// The changes that restore the earlier content, or `None` if Yorozu cannot
+    /// restore it completely.
     undo: Option<Vec<S::Change>>,
     /// What the server reported although it performed all changes.
     warning: Option<SharedString>,
@@ -398,6 +399,15 @@ fn describe<S: Subject>(request: &Request<S>) -> Vec<Description> {
         .collect()
 }
 
+/// Explains a failure. The server can still perform the changes after a cancellation without
+/// an answer.
+fn explain(error: &Error) -> String {
+    match error {
+        Error::CancelFailed(_) => format!("{error} {CHECK_DATA}"),
+        error => error.to_string(),
+    }
+}
+
 impl<S: Subject> Review<S> {
     fn is_running(&self) -> bool {
         matches!(self.state, State::Running(_))
@@ -490,7 +500,7 @@ impl<S: Subject> Review<S> {
         };
         let is_refused = !self.plan.is_atomic && error != Error::Canceled;
         self.state = State::Failed(Failure {
-            message: error.to_string().into(),
+            message: explain(&error).into(),
             position: is_refused.then_some(0),
             conflicts,
             is_incomplete,
@@ -558,7 +568,7 @@ impl<S: Subject> Review<S> {
                 None => notices::offer(title, "Undo…", open, window, cx),
             }
         } else {
-            let reason = "Yorozu cannot undo them, because it does not know the earlier content.";
+            let reason = "Yorozu cannot undo them, because it cannot restore the earlier content.";
             match warning {
                 Some(warning) => {
                     let message = format!("{warning}\n{reason}");
@@ -615,6 +625,14 @@ impl<S: Subject> Review<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unclear_end_asks_for_a_check() {
+        let error = Error::CancelFailed("The server did not answer.".to_owned());
+        assert!(explain(&error).ends_with(CHECK_DATA));
+        let refusal = Error::NotPossible("The server is a replica.".to_owned());
+        assert_eq!(explain(&refusal), refusal.to_string());
+    }
 
     #[test]
     fn the_text_of_the_commands_has_a_limit() {
