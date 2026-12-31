@@ -3,10 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
-use yorozu_core::{Column, Cursor, Error, Event, Kind, Notice, Row, ServerError, Statement, Value};
+use yorozu_core::{Column, Cursor, Event, Kind, Notice, Row, Statement, Value};
 use yorozu_sql::{Dialect, StatementKind, classify};
 
-use super::SqlTab;
+use super::{SqlTab, log::excerpt};
 use crate::{
     format,
     ui::{
@@ -14,9 +14,6 @@ use crate::{
         grid::{Grid, GridColumn, GridRow},
     },
 };
-
-/// The part of a statement that identifies it in the list.
-const EXCERPT_LENGTH: usize = 120;
 
 /// The rows of a statement.
 pub(super) struct Answer {
@@ -32,29 +29,6 @@ pub(super) struct Answer {
     pub is_reading: bool,
     /// Why the server returns no more rows.
     pub problem: Option<SharedString>,
-}
-
-/// The importance of a message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Tone {
-    Good,
-    Plain,
-    Warning,
-    Bad,
-}
-
-/// A line in the list of the messages.
-#[derive(Clone, Debug)]
-pub(super) struct LogLine {
-    pub tone: Tone,
-    pub title: SharedString,
-    /// The statement, or more information about the title.
-    pub detail: SharedString,
-    pub elapsed: Option<Duration>,
-    /// The position of an error in the script, in bytes.
-    pub position: Option<usize>,
-    /// A long text in the font for code, such as a plan.
-    pub text: Option<SharedString>,
 }
 
 /// The rows of one result. A statement can have more than one result.
@@ -115,67 +89,6 @@ impl Collected {
     }
 }
 
-impl LogLine {
-    pub fn new(tone: Tone, title: impl Into<SharedString>) -> Self {
-        Self {
-            tone,
-            title: title.into(),
-            detail: SharedString::default(),
-            elapsed: None,
-            position: None,
-            text: None,
-        }
-    }
-
-    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
-        self.detail = detail.into();
-        self
-    }
-
-    pub fn elapsed(mut self, elapsed: Duration) -> Self {
-        self.elapsed = Some(elapsed);
-        self
-    }
-
-    pub fn of_notice(notice: &Notice) -> Self {
-        let tone = if notice.is_warning {
-            Tone::Warning
-        } else {
-            Tone::Plain
-        };
-        Self::new(tone, notice.text.clone())
-    }
-
-    /// Describes an error. `start` is the position of the statement in the
-    /// script.
-    pub fn of_error(error: &Error, statement: &str, start: usize) -> Self {
-        let position = match error {
-            Error::Server(error) => position(error, statement).map(|offset| start + offset),
-            _ => None,
-        };
-        Self {
-            position,
-            ..Self::new(Tone::Bad, error.to_string()).detail(excerpt(statement))
-        }
-    }
-}
-
-/// Returns the byte of the statement at which the server found an error.
-fn position(error: &ServerError, statement: &str) -> Option<usize> {
-    if let Some(position) = error.position {
-        let byte = statement.char_indices().nth(position);
-        return Some(byte.map_or(statement.len(), |(byte, _)| byte));
-    }
-    // Without a line break, the line tells nothing.
-    let line = error.line.filter(|_| statement.contains('\n'))?;
-    let start = statement
-        .split_inclusive('\n')
-        .take(line)
-        .map(str::len)
-        .sum();
-    Some(start)
-}
-
 /// Returns the kind of a column. SQLite does not know the type of an
 /// expression, so its values decide.
 fn kind_of(column: &Column, index: usize, rows: &[Row]) -> Kind {
@@ -191,22 +104,6 @@ fn kind_of(column: &Column, index: usize, rows: &[Row]) -> Kind {
     } else {
         column.kind
     }
-}
-
-/// Returns the beginning of a statement in one line.
-pub(super) fn excerpt(statement: &str) -> String {
-    let mut excerpt = String::new();
-    for word in statement.split_whitespace() {
-        if excerpt.len() + word.len() > EXCERPT_LENGTH {
-            excerpt.push('…');
-            break;
-        }
-        if !excerpt.is_empty() {
-            excerpt.push(' ');
-        }
-        excerpt.push_str(word);
-    }
-    excerpt
 }
 
 impl Answer {
@@ -258,34 +155,6 @@ impl Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn error(position: Option<usize>, line: Option<usize>) -> Error {
-        Error::Server(ServerError {
-            code: String::new(),
-            message: "no".to_owned(),
-            detail: None,
-            position,
-            line,
-        })
-    }
-
-    #[test]
-    fn an_error_has_a_position_in_the_script() {
-        let at = |position, line, statement| {
-            LogLine::of_error(&error(position, line), statement, 10).position
-        };
-        assert_eq!(at(Some(2), None, "あいう"), Some(16));
-        assert_eq!(at(Some(9), None, "SELECT"), Some(16));
-        assert_eq!(at(None, Some(1), "SELECT 1,\nx"), Some(20));
-        assert_eq!(at(None, Some(0), "SELECT x"), None);
-        assert_eq!(at(None, None, "SELECT x"), None);
-    }
-
-    #[test]
-    fn an_excerpt_has_one_line() {
-        assert_eq!(excerpt("SELECT 1,\n    2"), "SELECT 1, 2");
-        assert!(excerpt(&"word ".repeat(100)).ends_with("word…"));
-    }
 
     #[test]
     fn a_statement_without_rows_has_an_effect() {
