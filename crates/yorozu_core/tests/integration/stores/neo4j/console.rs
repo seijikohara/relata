@@ -84,9 +84,7 @@ fn a_statement_has_rows_and_messages() {
     assert!(message(&replies)[0].contains("NoSuchLabel"), "{replies:?}");
     let replies = run(&store, "CREATE USER told SET PASSWORD 'told-password'");
     assert_eq!(message(&replies), ["The server performed the command."]);
-    let replies = run(&store, "USE system RENAME USER told TO retold");
-    assert_eq!(message(&replies), ["The server performed the command."]);
-    run(&store, "DROP USER retold");
+    run(&store, "DROP USER told");
 }
 
 #[test]
@@ -162,7 +160,6 @@ fn a_protected_store_changes_nothing() {
         "CALL db.createLabel('Guarded')",
         "CALL { CREATE (:Guarded) } IN TRANSACTIONS",
         "TERMINATE TRANSACTIONS 'neo4j-transaction-1'",
-        "USE system RENAME USER nobody TO guarded",
     ] {
         assert_eq!(try_run(&store, text), Err(Error::Protected), "{text}");
         // The server refuses the statement too.
@@ -176,8 +173,11 @@ fn a_protected_store_changes_nothing() {
             "{text}\n{answer}"
         );
     }
-    let result = try_run(&store, "USE system STOP DATABASE neo4j");
-    assert_eq!(result, Err(Error::Protected));
+    // The server rejects `USE` before such a command, so it cannot run in any mode.
+    let text = "USE system RENAME USER nobody TO guarded";
+    assert_eq!(try_run(&store, text), Err(Error::Protected));
+    let error = try_run(&server.open(), text).unwrap_err();
+    assert!(error.to_string().contains("`USE` clause"), "{error:?}");
     let guarded = value(&store, "MATCH (n:Guarded) RETURN count(n) AS n");
     assert_eq!(guarded, Data::integer(0));
     assert!(!rows(&store, "SHOW DATABASES YIELD name").is_empty());

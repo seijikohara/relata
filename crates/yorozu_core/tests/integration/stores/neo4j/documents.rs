@@ -483,7 +483,8 @@ fn a_commit_after_the_time_limit_changes_nothing() {
     let slow = try_open(server.profile(|server| server.port = port), PASSWORD).unwrap();
     let change = replace(&before, set(&before.value, "a", Data::integer(2)));
     let error = try_apply(&slow, &place, std::slice::from_ref(&change)).unwrap_err();
-    let is_expired = matches!(&error, Error::Server(error) if error.code.contains("Transaction"));
+    let is_expired =
+        matches!(&error, Error::Server(error) if error.message.contains("may have timed out"));
     assert!(is_expired, "{error:?}");
     assert_eq!(one(&store, &place, ""), before);
     // The transaction holds no lock.
