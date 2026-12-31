@@ -24,8 +24,7 @@ use gpui_kit::{
     px,
 };
 use yorozu_core::{
-    ChangeKind, ChangePlan, ChangeReport, Control, DataStore, Error, Permit, Place, PlaceKind,
-    StoreKind,
+    ChangeKind, ChangePlan, ChangeReport, Control, DataStore, Error, Permit, Place, StoreKind,
 };
 
 pub use documents::DocumentChanges;
@@ -40,6 +39,7 @@ use crate::{
     ui::{
         dialogs::{Dialog, keep_open},
         notices,
+        sidebar::place_in_sentence,
     },
 };
 
@@ -358,7 +358,7 @@ fn show<S: Subject>(
         }
     };
     let count = format::count(request.changes.len(), "change");
-    let place = place_name(request.subject.place());
+    let place = place_in_sentence(request.subject.place());
     let title = SharedString::from(match direction {
         Direction::Apply => format!("{count} in {place}"),
         Direction::Undo => format!("Undo {count} in {place}"),
@@ -420,14 +420,6 @@ fn show<S: Subject>(
     focus.focus(window, cx);
 }
 
-/// Returns the name of a place for a sentence. The name of a Redis database is a number.
-fn place_name(place: &Place) -> String {
-    match place.kind {
-        PlaceKind::KeySpace => format!("database {}", place.name()),
-        _ => place.name().to_owned(),
-    }
-}
-
 /// Returns the number of rows for a number of changes. One row counts the changes that the
 /// list does not show.
 fn row_count(changes: usize) -> usize {
@@ -468,7 +460,7 @@ impl<S: Subject> Review<S> {
     /// Explains what happens if the app quits while the server receives the changes.
     fn describe_work(&self) -> String {
         let count = format::count(self.request.changes.len(), "change");
-        let place = place_name(self.request.subject.place());
+        let place = place_in_sentence(self.request.subject.place());
         let work = match self.direction {
             Direction::Apply => format!("Yorozu is applying {count} to {place}."),
             Direction::Undo => format!("Yorozu is reverting {count} in {place}."),

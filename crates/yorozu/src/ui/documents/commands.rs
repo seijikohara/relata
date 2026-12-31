@@ -1,6 +1,6 @@
 //! The conditions and the commands that the menu writes, in the languages of the databases.
 
-use yorozu_core::{Data, PlaceKind};
+use yorozu_core::{Data, PlaceKind, store::neo4j::write_condition};
 
 use super::columns::Column;
 
@@ -8,27 +8,25 @@ use super::columns::Column;
 const NEIGHBOR_LIMIT: usize = 100;
 
 /// Writes the condition for all documents with a value. `None` means that the documents do not
-/// have the field.
+/// have the field. Returns nothing if the language has no such condition.
 pub fn condition(kind: PlaceKind, column: &Column, value: Option<&Data>) -> Option<String> {
     let variable = match kind {
         PlaceKind::Label => "n",
         PlaceKind::RelationshipType => "r",
         _ => return document_condition(column, value),
     };
-    let equals = |text: String| Some(format!("{text} = {}", value?.to_text()));
-    match column {
-        Column::Id => equals(format!("elementId({variable})")),
-        Column::From => equals(format!("elementId(startNode({variable}))")),
-        Column::To => equals(format!("elementId(endNode({variable}))")),
-        Column::Labels => None,
+    let target = match column {
+        Column::Id => format!("elementId({variable})"),
+        Column::From => format!("elementId(startNode({variable}))"),
+        Column::To => format!("elementId(endNode({variable}))"),
+        Column::Labels => return None,
         Column::Field(name) => {
             let property = format!("{variable}.{}", name_in_cypher(name));
-            match value {
-                None | Some(Data::Null) => Some(format!("{property} IS NULL")),
-                Some(_) => equals(property),
-            }
+            return write_condition(&property, value);
         }
-    }
+    };
+    // A new part of the graph has no identifier yet.
+    write_condition(&target, Some(value?))
 }
 
 fn document_condition(column: &Column, value: Option<&Data>) -> Option<String> {
@@ -107,7 +105,12 @@ mod tests {
         let city = Data::text("Kyoto");
         assert_eq!(
             write(PlaceKind::Label, "city", Some(&city)),
-            r#"n.city = "Kyoto""#
+            "n.city = 'Kyoto'"
+        );
+        let place = Data::typed("Point", [Data::text("SRID=4326;POINT (139.7 35.6)")]);
+        assert_eq!(
+            write(PlaceKind::Label, "place", Some(&place)),
+            "n.place = point({srid: 4326, x: 139.7, y: 35.6})"
         );
         assert_eq!(
             write(PlaceKind::RelationshipType, "first name", None),
@@ -116,8 +119,12 @@ mod tests {
         let id = Data::text("4:a:1");
         assert_eq!(
             condition(PlaceKind::Label, &Column::Id, Some(&id)).unwrap(),
-            r#"elementId(n) = "4:a:1""#
+            "elementId(n) = '4:a:1'"
         );
+        let bytes = Data::typed("Base64", [Data::text("AQID")]);
+        let column = Column::Field("photo".to_owned());
+        assert_eq!(condition(PlaceKind::Label, &column, Some(&bytes)), None);
+        assert_eq!(condition(PlaceKind::Label, &Column::Id, None), None);
         assert_eq!(condition(PlaceKind::Label, &Column::Labels, None), None);
     }
 

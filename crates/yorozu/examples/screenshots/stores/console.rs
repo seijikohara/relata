@@ -19,7 +19,7 @@ const BATCH: usize = 100;
 /// The largest number of names in a suggestion.
 const MAX_CANDIDATES: usize = 50;
 /// Replaces a password.
-const HIDDEN: &str = "***";
+const HIDDEN: &str = "<hidden>";
 const QUOTES: [char; 3] = ['"', '\'', '`'];
 
 /// Whether the end of a line also ends a command.

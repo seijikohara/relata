@@ -187,6 +187,49 @@ pub(super) fn literal(data: &Data) -> Result<String, Error> {
     })
 }
 
+/// Writes the condition for a value, for example `n.day = date('2026-12-31')`. `target` is
+/// an expression in Cypher. `None` means that the value does not exist.
+///
+/// Returns nothing if Cypher has no such condition, for example for bytes.
+///
+/// ```
+/// use yorozu_core::{Data, store::neo4j::write_condition};
+///
+/// let day = Data::typed("Date", [Data::text("2026-12-31")]);
+/// let condition = write_condition("n.day", Some(&day));
+/// assert_eq!(condition.unwrap(), "n.day = date('2026-12-31')");
+/// ```
+#[must_use]
+pub fn write_condition(target: &str, value: Option<&Data>) -> Option<String> {
+    match value {
+        None | Some(Data::Null) => Some(format!("{target} IS NULL")),
+        // The number is different from itself.
+        Some(Data::Number(number)) if number == "NaN" => Some(format!("{target} <> {target}")),
+        Some(value) if has_equality(value) => Some(format!("{target} = {}", literal(value).ok()?)),
+        Some(_) => None,
+    }
+}
+
+/// Returns whether the literal of a value is equal to the value in the database.
+fn has_equality(data: &Data) -> bool {
+    match data {
+        Data::Bool(_) | Data::Text(_) => true,
+        Data::Number(number) => number != "NaN",
+        Data::Array(parts) => parts.iter().all(has_equality),
+        // The manual of Cypher defines an order for vectors, but no equality. Bytes have no
+        // literal.
+        Data::Typed(value) => matches!(
+            special(&value.name, &value.arguments),
+            Ok(Special::Text {
+                function: Some(_),
+                ..
+            })
+        ),
+        // A property cannot contain the other values.
+        _ => false,
+    }
+}
+
 /// Returns the type of a number or of a list of numbers in Cypher. The operator `=` ignores
 /// the type, so 1 is equal to 1.0.
 pub(super) fn cypher_number_type(data: &Data) -> Option<String> {

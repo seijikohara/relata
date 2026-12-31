@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::words::{Kind, decode, split};
 
 /// Replaces a password.
-const HIDDEN: &str = "***";
+const HIDDEN: &str = "<hidden>";
 /// The signs of a comment.
 const COMMENT_SIGNS: [&str; 3] = ["//", "/*", "*/"];
 
@@ -89,33 +89,33 @@ mod tests {
         for (text, masked) in [
             (
                 "CREATE USER ann SET PLAINTEXT PASSWORD 'it\\'s' CHANGE NOT REQUIRED",
-                "CREATE USER ann SET PLAINTEXT PASSWORD *** CHANGE NOT REQUIRED",
+                "CREATE USER ann SET PLAINTEXT PASSWORD <hidden> CHANGE NOT REQUIRED",
             ),
             (
                 "ALTER CURRENT USER SET PASSWORD FROM \"old\" TO 'new'; RETURN 'x'",
-                "ALTER CURRENT USER SET PASSWORD FROM *** TO ***; RETURN 'x'",
+                "ALTER CURRENT USER SET PASSWORD FROM <hidden> TO <hidden>; RETURN 'x'",
             ),
             (
                 "ALTER USER ann SET AUTH 'native' { set password 'a' SET PASSWORD CHANGE REQUIRED }",
-                "ALTER USER ann SET AUTH 'native' { set password *** SET PASSWORD CHANGE REQUIRED }",
+                "ALTER USER ann SET AUTH 'native' { set password <hidden> SET PASSWORD CHANGE REQUIRED }",
             ),
             (
                 "CREATE ALIAS a FOR DATABASE b AT 'neo4j+s://x' USER u PASSWORD 'p' DRIVER {}",
-                "CREATE ALIAS a FOR DATABASE b AT 'neo4j+s://x' USER u PASSWORD *** DRIVER {}",
+                "CREATE ALIAS a FOR DATABASE b AT 'neo4j+s://x' USER u PASSWORD <hidden> DRIVER {}",
             ),
             (
                 "// CREATE USER a SET PASSWORD 'old'\nRETURN 1",
-                "// CREATE USER a SET PASSWORD ***\nRETURN 1",
+                "// CREATE USER a SET PASSWORD <hidden>\nRETURN 1",
             ),
             // The user did not finish the text.
             (
                 "CREATE USER ann SET PASSWORD 'abc; RETURN 1",
-                "CREATE USER ann SET PASSWORD ***",
+                "CREATE USER ann SET PASSWORD <hidden>",
             ),
             // The server reads the codes before it looks for texts.
             (
                 "CREATE USER ann SET PASSWOR\\u0044 \\u0027abc'",
-                "CREATE USER ann SET PASSWORD ***",
+                "CREATE USER ann SET PASSWORD <hidden>",
             ),
             (
                 "CREATE USER ann SET PASSWORD $pw",
@@ -123,23 +123,29 @@ mod tests {
             ),
             (
                 "MATCH (n {password: 'x'}) RETURN 'y'",
-                "MATCH (n {password: ***}) RETURN 'y'",
+                "MATCH (n {password: <hidden>}) RETURN 'y'",
             ),
             (
                 "SET n.password = 'x', n.a = 'b'",
-                "SET n.password = ***, n.a = 'b'",
+                "SET n.password = <hidden>, n.a = 'b'",
             ),
             (
                 "SET n.`Password` = 'x', n.`a` = 'b'",
-                "SET n.`Password` = ***, n.`a` = 'b'",
+                "SET n.`Password` = <hidden>, n.`a` = 'b'",
             ),
             (
                 "CREATE (n {`password`: \"x\", `passwords`: 'y'})",
-                "CREATE (n {`password`: ***, `passwords`: 'y'})",
+                "CREATE (n {`password`: <hidden>, `passwords`: 'y'})",
             ),
-            ("SET n.`passw\\u006Frd` = 'x'", "SET n.`password` = ***"),
+            (
+                "SET n.`passw\\u006Frd` = 'x'",
+                "SET n.`password` = <hidden>",
+            ),
             // Some versions do not replace the codes before they look for texts.
-            ("SET n.password = '\\u0027secret'", "SET n.password = ***"),
+            (
+                "SET n.password = '\\u0027secret'",
+                "SET n.password = <hidden>",
+            ),
         ] {
             assert_eq!(mask(text), masked, "{text}");
         }

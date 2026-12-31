@@ -229,3 +229,63 @@ fn a_value_has_a_text_in_cypher() {
         );
     }
 }
+
+#[test]
+fn a_condition_has_the_form_of_cypher() {
+    let mut written = Vec::new();
+    for (_, data) in pairs() {
+        let Some(condition) = write_condition("n.x", Some(&data)) else {
+            written.push(format!("no condition: {}", data.to_text()));
+            continue;
+        };
+        assert_eq!(super::super::script::check(&condition), Ok(()));
+        // The value of the condition is the value of the cell.
+        if let Some(text) = condition.strip_prefix("n.x = ")
+            && !text.starts_with("point(")
+        {
+            let again = Data::parse(text).unwrap();
+            assert_eq!(write(&again).unwrap(), write(&data).unwrap(), "{text}");
+        }
+        written.push(condition);
+    }
+    assert_eq!(
+        written,
+        [
+            "n.x IS NULL",
+            "n.x = true",
+            "n.x = 9007199254740993",
+            "n.x = 1.0",
+            "n.x = 1.0E-10",
+            "n.x <> n.x",
+            "n.x = -Infinity",
+            "n.x = '日 \u{0}'",
+            "no condition: Base64(\"AQID\")",
+            "n.x = date('2026-12-31')",
+            "n.x = time('12:50:35.556+01:00')",
+            "n.x = localtime('12:50:35.556')",
+            "n.x = datetime('2015-11-21T21:40:32.142+01:00[Europe/Paris]')",
+            "n.x = datetime('2015-06-24T12:50:35.556+01:00')",
+            "n.x = localdatetime('2015-07-04T19:32:24')",
+            "n.x = duration('P14DT16H12M')",
+            "n.x = point({srid: 7203, x: 1.2, y: 3.4})",
+            "n.x = uuid('00000000-0000-0000-0000-000000000001')",
+            "no condition: Vector(\"FLOAT32\", [1.5, 2.0])",
+            "no condition: [1, null]",
+            "no condition: {\"a\": \"x\"}",
+        ]
+    );
+    assert_eq!(write_condition("n.x", None).unwrap(), "n.x IS NULL");
+}
+
+#[test]
+fn a_list_has_a_condition_if_all_its_values_have_one() {
+    let written = |text: &str| write_condition("r.x", Some(&Data::parse(text).unwrap()));
+    assert_eq!(
+        written("[Date('2026-12-31')]").unwrap(),
+        "r.x = [date('2026-12-31')]"
+    );
+    assert_eq!(written("[]").unwrap(), "r.x = []");
+    for text in ["[1.5, NaN]", "[Base64('AQID')]", "Unsupported('a')"] {
+        assert_eq!(written(text), None, "{text}");
+    }
+}

@@ -1,5 +1,13 @@
 //! Hides the passwords in SQL text.
 
+mod failure;
+mod message;
+
+use std::ops::Range;
+
+pub use failure::mask_failed_statement;
+pub use message::mask_message;
+
 use crate::{Dialect, TokenKind, code::Code, tokenize};
 
 /// The text in place of a secret. No dialect accepts it as a value, so a stored
@@ -32,10 +40,27 @@ const BEFORE_VALUE: [&str; 3] = ["=", ":=", "("];
 /// ```
 #[must_use]
 pub fn mask_secrets(dialect: Dialect, sql: &str) -> String {
+    replace(sql, &secrets(dialect, sql), MASK)
+}
+
+/// Replaces the parts of a text. The parts are in their order.
+fn replace(text: &str, parts: &[Range<usize>], mask: &str) -> String {
+    let mut masked = String::with_capacity(text.len());
+    let mut copied = 0;
+    for part in parts {
+        masked.push_str(&text[copied..part.start]);
+        masked.push_str(mask);
+        copied = part.end;
+    }
+    masked.push_str(&text[copied..]);
+    masked
+}
+
+/// Returns the positions of the secrets, in their order.
+fn secrets(dialect: Dialect, sql: &str) -> Vec<Range<usize>> {
     let tokens = tokenize(dialect, sql);
     let code = Code::new(dialect, sql, tokens.iter());
-    let mut masked = String::with_capacity(sql.len());
-    let mut copied = 0;
+    let mut found = Vec::new();
     let mut has_account = false;
     let mut index = 0;
     while index < code.len() {
@@ -44,11 +69,9 @@ pub fn mask_secrets(dialect: Dialect, sql: &str) -> String {
         }
         has_account |=
             code.is(index, "IDENTIFIED") && code.is_any(index + 1, &["BY", "WITH", "VIA"]);
-        if let Some((tag, body)) = body_of(&code, index) {
-            let start = code.tokens[index].range.start + tag.len();
-            masked.push_str(&sql[copied..start]);
-            masked.push_str(&mask_secrets(dialect, body));
-            copied = start + body.len();
+        if let Some((start, body)) = body_of(&code, index) {
+            let inner = secrets(dialect, body).into_iter();
+            found.extend(inner.map(|part| part.start + start..part.end + start));
         }
         let mut next = index + 1;
         if let Some(mut secret) = secret_after(&code, index, has_account) {
@@ -58,18 +81,14 @@ pub fn mask_secrets(dialect: Dialect, sql: &str) -> String {
             secret += usize::from(has_character_set);
             // PostgreSQL joins the strings of several lines.
             while is_literal(&code, secret) {
-                let range = &code.tokens[secret].range;
-                masked.push_str(&sql[copied..range.start]);
-                masked.push_str(MASK);
-                copied = range.end;
+                found.push(code.tokens[secret].range.clone());
                 secret += 1;
                 next = secret;
             }
         }
         index = next;
     }
-    masked.push_str(&sql[copied..]);
-    masked
+    found
 }
 
 /// Returns the index where a secret can start, if the word at the index announces
@@ -89,13 +108,17 @@ fn secret_after(code: &Code, index: usize, has_account: bool) -> Option<usize> {
             .take_while(|&index| code.kind(index) != Some(TokenKind::Separator))
             .find(|&index| code.is_operator(index, "=") || code.is_operator(index, ":="))?;
     }
-    while BEFORE_VALUE
-        .iter()
-        .any(|operator| code.is_operator(next, operator))
-    {
-        next += 1;
-    }
-    Some(next)
+    Some(after_operators(code, next))
+}
+
+/// Returns the index after the operators between a name and its value.
+fn after_operators(code: &Code, start: usize) -> usize {
+    let is_before_value = |index: &usize| {
+        let mut operators = BEFORE_VALUE.iter();
+        operators.any(|operator| code.is_operator(*index, operator))
+    };
+    let count = (start..code.len()).take_while(is_before_value).count();
+    start + count
 }
 
 fn is_secret_name(code: &Code, index: usize) -> bool {
@@ -123,15 +146,16 @@ fn is_literal(code: &Code, index: usize) -> bool {
     }
 }
 
-/// Returns the tag and the body of a PostgreSQL string such as `$do$ … $do$`.
-fn body_of<'a>(code: &Code<'a>, index: usize) -> Option<(&'a str, &'a str)> {
+/// Returns the position and the body of a PostgreSQL string such as `$do$ … $do$`.
+fn body_of<'a>(code: &Code<'a>, index: usize) -> Option<(usize, &'a str)> {
     if code.kind(index) != Some(TokenKind::String) {
         return None;
     }
     let text = code.word(index);
     let end = text.strip_prefix('$')?.find('$')? + 2;
     let (tag, rest) = text.split_at(end);
-    Some((tag, rest.strip_suffix(tag).unwrap_or(rest)))
+    let start = code.tokens[index].range.start + end;
+    Some((start, rest.strip_suffix(tag).unwrap_or(rest)))
 }
 
 #[cfg(test)]

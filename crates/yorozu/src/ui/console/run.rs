@@ -146,10 +146,24 @@ impl ConsoleTab {
         };
         let control = destination.control.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
-            run_all(commands, destination, &this, cx).await;
-            let _ = this.update(cx, |this, cx| this.finish(cx));
+            let place = destination.place.clone();
+            let has_changes = run_all(commands, destination, &this, cx).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(place) = place.filter(|_| has_changes) {
+                    this.find_created(&place, cx);
+                }
+                this.finish(cx);
+            });
         });
         self.start("Running…", control, task, cx);
+    }
+
+    /// Reads the databases again if a change can have created the selected one.
+    fn find_created(&self, place: &Place, cx: &mut Context<Self>) {
+        if let Some(id) = self.id.clone().filter(|_| self.is_missing(place, cx)) {
+            self.connections
+                .update(cx, |connections, cx| connections.read_places(&id, None, cx));
+        }
     }
 
     /// Removes the results of the previous commands.
@@ -323,25 +337,29 @@ impl ConsoleTab {
     }
 }
 
+/// Runs the commands until the first error. Returns whether one of them changed something.
 async fn run_all(
     commands: Vec<Command>,
     destination: Destination,
     this: &WeakEntity<ConsoleTab>,
     cx: &mut AsyncWindowContext,
-) {
+) -> bool {
+    let mut has_changes = false;
     for command in &commands {
         let running = cx.background_spawn({
             let (command, destination) = (command.clone(), destination.clone());
             async move { run(&command, &destination) }
         });
         let finished = running.await;
+        has_changes |= command.access == Access::Write && finished.result.is_ok();
         let can_continue = this.update_in(cx, |this, window, cx| {
             this.receive(command, &destination, finished, window, cx)
         });
         if !can_continue.unwrap_or(false) {
-            return;
+            break;
         }
     }
+    has_changes
 }
 
 /// Runs a command. Only a change gets the permission.

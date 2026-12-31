@@ -65,6 +65,7 @@ macro_rules! shared_tests {
             a_dropped_session_leaves_no_session
             a_token_is_renewed_after_a_rejection
             no_error_or_log_contains_the_password
+            a_mistake_does_not_show_a_password
             the_certificate_is_checked
             a_startup_statement_runs_in_each_session
             a_silent_server_does_not_block_forever
@@ -963,6 +964,37 @@ pub fn a_large_file_is_complete_or_has_no_effect(server: &TestServer) {
 
 pub fn a_filter_finds_the_rows(server: &TestServer) {
     check_filter(&server.connect());
+}
+
+pub fn a_mistake_does_not_show_a_password(server: &TestServer) {
+    check_mistakes(&server.connect());
+}
+
+/// Runs statements with a mistake near a password. The servers repeat a part of a statement.
+pub fn check_mistakes(connection: &Connection) {
+    let session = connection.main();
+    for sql in [
+        "ALTER USER 'a'@'%' IDENTFIED BY 'hunter2'",
+        "ALTER USER a IDENTIFIED BU 'hunter''2' REQUIRE SSL",
+        "ALTER USER a IDENTIFIED BY 'new hunter2' REPLCE 'old hunter2'",
+        "ALTER ROLE a PASWORD 'hunter2'",
+        "ALTER ROLE a SET PASWORD 'hunter2'",
+        "ALTER ROLE a PASSWORD hunter2",
+        "CREATE LOGIN a WITH PASSWORD 'hunter2'",
+        "CREATE LOGIN a WITH PASWORD = N'hunter2'",
+        "UPDATE missing SET pasword 'hunter2'",
+        "ALTER ROLE a PASSWORD = 'hunter2",
+        "ALTER USER a IDENTFIED BY 'a long password that a server cuts, because it is not \
+         shorter than 80 characters: hunter2'",
+    ] {
+        let failed = try_run(session, Access::Write, sql).unwrap_err();
+        let plan = session.explain(sql, &Control::default());
+        for error in [Some(failed), plan.err()].into_iter().flatten() {
+            let text = format!("{error} {error:?}");
+            let is_hidden = !["hunter", "a long"].iter().any(|part| text.contains(part));
+            assert!(is_hidden, "{sql}: {text}");
+        }
+    }
 }
 
 pub fn check_filter(connection: &Connection) {

@@ -216,7 +216,10 @@ impl Connector {
             match link.run(&work, sink, token).await {
                 Ok(()) => {}
                 Err(Error::Canceled) => return Err(Error::Canceled),
-                Err(error) => return Err(Error::Startup(Box::new(error))),
+                Err(error) => {
+                    let error = error.without_secrets(L::ENGINE.dialect(), text);
+                    return Err(Error::Startup(Box::new(error)));
+                }
             }
         }
         Ok(link)

@@ -223,6 +223,7 @@ impl Form {
                     .selected_index(selected.unwrap_or_default())
                     .on_click(cx.listener(|this, index: &usize, _, cx| {
                         this.source = SOURCES[*index].0;
+                        this.has_automatic_source = false;
                         this.forget_results(cx);
                     }))
                     .children(SOURCES.map(|(_, label)| Tab::new().label(label))),

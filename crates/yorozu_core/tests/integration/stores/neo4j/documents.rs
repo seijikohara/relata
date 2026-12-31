@@ -5,7 +5,7 @@ use std::{thread, time::Duration};
 use serde_json::{Value as Json, json};
 use yorozu_core::{
     ChangeReport, Control, Data, DataStore, Direction, Document, DocumentChange, DocumentPage,
-    DocumentQuery, Error, Mark, Place, PlaceKind,
+    DocumentQuery, Error, Mark, Place, PlaceKind, store::neo4j::write_condition,
 };
 
 use super::{DATABASE, IDLE_LIMIT, TestServer, label, relay, run, running, try_open, value};
@@ -262,6 +262,32 @@ fn values_of_all_types_can_change() {
     let undo = apply(&store, &place, &[DocumentChange::Delete(edited.clone())]);
     apply(&store, &place, &undo);
     assert_eq!(one(&store, &place, "").fields(), edited.fields());
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_value_of_each_type_becomes_a_condition() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let place = label("Filtered");
+    run(
+        &store,
+        "CREATE (:Filtered {nan: 0.0 / 0.0, large: 1.0 / 0.0, small: 1.0E-10, whole: 7, \
+         place: point({x: 1, y: 2, z: 3}), world: point({longitude: 139.7, latitude: 35.6}), \
+         day: date('2026-12-31'), time: time('10:00+09:00'), local: localtime('10:00'), \
+         zone: datetime('2026-12-31T10:00[Asia/Tokyo]'), \
+         offset: datetime('2026-12-31T10:00+09:00'), moment: localdatetime('2026-12-31T10:00'), \
+         span: duration('P1M2DT3.5S'), list: [1.5, -0.0], days: [date('2026-12-31')], \
+         yes: true, text: 'it\\'s \\\\ \"日\"'}), (:Filtered {other: 1})",
+    );
+    let document = one(&store, &place, "n.other IS NULL");
+    assert_eq!(document.fields().len(), 17);
+    for (name, value) in document.fields() {
+        let filter = write_condition(&format!("n.{name}"), Some(value)).unwrap();
+        assert_eq!(one(&store, &place, &filter), document, "{filter}");
+    }
+    let missing = write_condition("n.day", None).unwrap();
+    assert_eq!(count(&store, &place, &missing), 1);
 }
 
 #[test]

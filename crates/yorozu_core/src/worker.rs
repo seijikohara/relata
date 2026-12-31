@@ -373,13 +373,15 @@ impl<L: Link> Connected<L> {
         };
         self.execute(&work, origin, &mut Sink::Send(sender), token)
             .await
+            .map_err(|error| error.without_secrets(L::ENGINE.dialect(), work.text))
     }
 
     async fn fetch(&mut self, text: &str, token: &CancellationToken) -> Result<Answer, Error> {
         let mut answer = Answer::default();
         let sink = &mut Sink::Collect(&mut answer);
         self.execute(&Work::read(text), Origin::App, sink, token)
-            .await?;
+            .await
+            .map_err(|error| error.without_secrets(L::ENGINE.dialect(), text))?;
         Ok(answer)
     }
 
@@ -402,7 +404,7 @@ impl<L: Link> Connected<L> {
                 if error.is_connection_lost() {
                     self.discard().await;
                 }
-                Err(error)
+                Err(error.without_secrets(L::ENGINE.dialect(), text))
             }
         }
     }
@@ -533,7 +535,8 @@ async fn follow<L: Link>(
         };
         let mut answer = Answer::default();
         link.run(&work, &mut Sink::Collect(&mut answer), token)
-            .await?;
+            .await
+            .map_err(|error| error.without_secrets(L::ENGINE.dialect(), work.text))?;
         // The channel closes next if the caller is gone.
         let _ = updates.send(Update::Fetched(answer)).await;
     }
