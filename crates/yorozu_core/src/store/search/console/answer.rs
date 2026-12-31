@@ -28,6 +28,8 @@ const EMPTY_TABLE: &str = "The list has no rows.";
 const MORE_ROWS: &str = "The server has more rows. Set fetch_size in the body to read more rows at \
                          once.";
 const PARTIAL: &str = "A part of the data did not answer in time, so the result is incomplete.";
+/// The state of a PPL query that did not end in time.
+const RUNNING: &str = "RUNNING";
 const TIMED_OUT: &str = "The search reached its time limit, so the result is incomplete.";
 
 /// Translates an answer. The caller reads at most `limit` documents or rows.
@@ -185,8 +187,12 @@ fn is_columnar(message: &Message) -> bool {
     body.is_some_and(|body| json::is(body.get("columnar"), true))
 }
 
-/// Reads the result of SQL, PPL, or ES|QL.
+/// Reads the result of SQL, PPL, or ES|QL. The answer of a statement that still runs has no
+/// rows yet, and its other fields tell how to get them.
 fn table(data: &Data, is_columnar: bool, limit: usize) -> Option<Vec<Reply>> {
+    if json::text_at(data, &["status"]) == Some(RUNNING) || json::is(data.get("is_running"), true) {
+        return None;
+    }
     let (columns, values) = match data.get("schema") {
         // OpenSearch.
         Some(Data::Array(columns)) => (columns, data.get("datarows")?),

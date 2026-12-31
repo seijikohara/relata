@@ -234,3 +234,22 @@ fn a_stopped_change_is_not_complete() {
     );
     assert_eq!(run(0), Err(Error::Canceled));
 }
+
+#[test]
+fn a_statement_that_still_runs_shows_its_whole_answer() {
+    for (request, body) in [
+        (
+            "POST /_plugins/_ppl\n{\"query\": \"source=a\"}",
+            r#"{"id": "a1", "status": "RUNNING", "schema": [], "datarows": [], "total": 0}"#,
+        ),
+        (
+            "POST /_query\n{\"query\": \"FROM a\"}",
+            r#"{"id": "a1", "is_running": true, "columns": [], "values": []}"#,
+        ),
+    ] {
+        assert_eq!(lines(request, body, 10), [format!("V {body}")]);
+    }
+    let done = r#"{"status": "COMPLETED", "is_running": false, "schema": [{"name": "a"}], "datarows": [[1]]}"#;
+    let request = "POST /_plugins/_ppl\n{\"query\": \"source=a\"}";
+    assert_eq!(lines(request, done, 10), ["R a [[1]]"]);
+}
