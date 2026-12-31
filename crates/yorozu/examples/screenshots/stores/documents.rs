@@ -171,14 +171,14 @@ impl Sample<Collections> {
         }
     }
 
-    /// Replaces a complete document like another user.
-    pub fn replace(&self, place: &Place, document: Data) {
+    /// Replaces a complete document like another user, or adds it.
+    pub fn put(&self, place: &Place, document: Data) {
         let mut data = self.data();
-        let mut documents = data.documents_mut(place.root(), place.name()).iter_mut();
+        let documents = data.documents_mut(place.root(), place.name());
         let id = id_of(&document);
-        match documents.find(|stored| id_of(stored) == id) {
+        match documents.iter_mut().find(|stored| id_of(stored) == id) {
             Some(stored) => *stored = document,
-            None => panic!("no document has the identifier {}", id.to_text()),
+            None => documents.push(document),
         }
     }
 

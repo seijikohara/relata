@@ -67,7 +67,7 @@ fn parts(value: &Data) -> Vec<(String, String)> {
 }
 
 /// Returns the names of the outer fields that a change concerns.
-fn changed_fields<'a>(before: &'a Data, after: &'a Data) -> HashSet<&'a str> {
+pub(in crate::ui) fn changed_fields<'a>(before: &'a Data, after: &'a Data) -> HashSet<&'a str> {
     let fields = |data: &'a Data| data.fields().map_or(&[][..], Vec::as_slice);
     let (old, new) = (fields(before), fields(after));
     let find = |list: &'a [(String, Data)], name: &str| {

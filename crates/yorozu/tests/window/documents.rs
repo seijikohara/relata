@@ -8,6 +8,7 @@ mod graph;
 mod menu;
 mod notices;
 mod refusals;
+mod unclear;
 
 use gpui_kit::{Focusable as _, component::WindowExt as _};
 use yorozu::ui::documents::{DocumentsTab, View, grid::Grid};

@@ -17,6 +17,7 @@ mod reading;
 mod render;
 mod selection;
 mod structure;
+mod unclear;
 mod values;
 
 use std::sync::Arc;

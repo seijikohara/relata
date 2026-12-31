@@ -318,8 +318,9 @@ fn an_unclear_change_stays_in_the_list(cx: &mut TestAppContext) {
         desk.pending_documents().unwrap(),
         "1 change in products: 1 updated"
     );
+    // The documents show that the server did not perform the change.
     let work = desk.document_work().unwrap();
-    assert!(work.contains("possibly has them"), "{work}");
+    assert!(work.contains("does not have them yet"), "{work}");
     desk.press("cmd-s");
     desk.click("apply-changes");
     assert_eq!(on_server(&server, 0, "stock"), Some(Data::integer(77)));

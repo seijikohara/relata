@@ -44,6 +44,9 @@ pub(super) struct Content {
     /// The query of the documents. The next page needs the same one.
     pub query: Option<DocumentQuery>,
     pub elapsed: Duration,
+    /// Whether the app read documents before the server got changes without a clear end. Such a
+    /// document does not tell whether the server has the changes.
+    pub is_outdated: bool,
 }
 
 /// The state of the last request to the server.
@@ -75,6 +78,7 @@ impl Content {
             next: None,
             query: None,
             elapsed: Duration::ZERO,
+            is_outdated: false,
         }
     }
 
@@ -190,6 +194,7 @@ impl DocumentsTab {
                             this.content.query = Some(query);
                         }
                         this.content.add(page);
+                        this.resolve_unclear(window, cx);
                         this.find_refusals();
                         this.show_content(cx);
                         this.leave_lost_field(window, cx);

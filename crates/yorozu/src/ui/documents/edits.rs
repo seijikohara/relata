@@ -25,7 +25,7 @@ pub(super) struct Origin {
     /// The content with the earlier changes of the user.
     pub value: Body,
     /// The document in the database, or `None` for a new one.
-    before: Option<Arc<Document>>,
+    pub before: Option<Arc<Document>>,
 }
 
 impl DocumentsTab {
@@ -398,6 +398,7 @@ impl DocumentsTab {
             ReviewEvent::Working(work) => self.writing = work.map(SharedString::from),
             ReviewEvent::Applied(0) => {
                 self.pending.doubt();
+                self.content.is_outdated = true;
                 self.reload(window, cx);
             }
             // The server can have a part of an incomplete change, so the user decides again after

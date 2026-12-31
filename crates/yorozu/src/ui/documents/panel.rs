@@ -79,6 +79,14 @@ impl Panel {
         self.editing.as_ref().map(|editing| &editing.subject)
     }
 
+    /// Returns the start of the edit of an old document.
+    pub fn origin_mut(&mut self) -> Option<&mut Origin> {
+        match &mut self.editing.as_mut()?.subject {
+            Subject::Row(origin) => Some(origin),
+            Subject::New => None,
+        }
+    }
+
     /// Returns whether the user loses a text if the panel closes.
     pub fn has_changes(&self) -> bool {
         self.editing

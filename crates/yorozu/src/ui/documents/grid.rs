@@ -305,6 +305,16 @@ impl Grid {
         &self.table.read(cx).delegate().rows
     }
 
+    /// Gives a row another key before the table gets the document with the key.
+    pub(super) fn rename(&mut self, from: &Key, to: &Key, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, _| {
+            let mut rows = table.delegate_mut().rows.iter_mut();
+            if let Some(row) = rows.find(|row| row.key == *from) {
+                row.key = to.clone();
+            }
+        });
+    }
+
     /// Returns the column at a position.
     pub fn column(&self, index: usize, cx: &App) -> Option<Column> {
         let headers = &self.table.read(cx).delegate().headers;

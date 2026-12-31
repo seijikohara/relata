@@ -29,6 +29,7 @@ use yorozu_core::{
 };
 
 pub use documents::DocumentChanges;
+pub(in crate::ui) use documents::{changed_fields, stored_form};
 pub use keys::{KeyChanges, period};
 
 use send::{Conflict, Outcome, send};

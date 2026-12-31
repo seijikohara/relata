@@ -45,7 +45,7 @@ fn an_open_field_follows_its_column(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let (server, first) = open(&mut desk);
     desk.select_document(0, NOTE);
-    server.replace(&collection(PRODUCTS), with_last_field_first(&first));
+    server.put(&collection(PRODUCTS), with_last_field_first(&first));
     desk.type_during_the_reading("heavy");
     assert_eq!(desk.document_titles()[1], NOTE);
     assert_eq!(desk.selected_name(), Some((0, NOTE.to_owned())));
@@ -68,7 +68,7 @@ fn a_field_without_its_column_offers_the_text(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let (server, first) = open(&mut desk);
     desk.select_document(0, NOTE);
-    server.replace(&collection(PRODUCTS), without(&first, NOTE));
+    server.put(&collection(PRODUCTS), without(&first, NOTE));
     desk.type_during_the_reading("heavy");
     assert!(!desk.document_titles().contains(&NOTE.to_owned()));
     assert!(desk.of_grid(Grid::field_text).is_none());
@@ -85,7 +85,7 @@ fn a_field_without_its_column_and_without_a_change_closes(cx: &mut TestAppContex
     let mut desk = Desk::new(cx);
     let (server, first) = open(&mut desk);
     desk.select_document(0, NOTE);
-    server.replace(&collection(PRODUCTS), without(&first, NOTE));
+    server.put(&collection(PRODUCTS), without(&first, NOTE));
     desk.type_during_the_reading("fragile");
     assert!(desk.of_grid(Grid::field_text).is_none());
     assert_eq!(desk.pending_documents(), None);
@@ -97,7 +97,7 @@ fn the_selection_follows_its_column(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let (server, first) = open(&mut desk);
     desk.select_document(0, NOTE);
-    server.replace(&collection(PRODUCTS), with_last_field_first(&first));
+    server.put(&collection(PRODUCTS), with_last_field_first(&first));
     desk.press("cmd-r");
     assert_eq!(desk.selected_name(), Some((0, NOTE.to_owned())));
     // The next command changes the field that the user selected.
