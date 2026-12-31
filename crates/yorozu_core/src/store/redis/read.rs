@@ -36,8 +36,10 @@ pub(super) async fn content(
             _ => return Err(Error::Conflict(format!("the key {name}"))),
         },
     };
-    let request = request(&entry, position);
-    let Some(request) = request else {
+    let Some(request) = request(&entry, position) else {
+        // A key that the user cannot read has the same type. The server then explains the
+        // reason.
+        wire.send(&command([b"TYPE".as_slice(), &name.0])).await?;
         return Ok(Some(KeyContent {
             entry,
             items: KeyItems::Unknown,
