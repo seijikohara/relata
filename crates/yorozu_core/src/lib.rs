@@ -108,6 +108,7 @@ mod data;
 mod engine;
 mod error;
 mod exchange;
+mod http;
 mod input;
 mod link;
 mod mysql;

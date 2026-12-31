@@ -9337,10 +9337,14 @@ dependencies = [
 name = "yorozu_core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "encoding_rs",
  "fallible-iterator 0.2.0",
  "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "jiff 1.1.1",
  "log",
  "mysql_async",
