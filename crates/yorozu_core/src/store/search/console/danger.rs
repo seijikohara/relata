@@ -48,6 +48,10 @@ pub(super) fn danger(message: &Message) -> Option<String> {
         (["_cluster", "settings"], _) if is_put => {
             Some("The request changes the settings of the whole cluster.".to_owned())
         }
+        (["_aliases"], _) if is_put => {
+            let names = removed_indexes(message);
+            (!names.is_empty()).then(|| index_deletion(&names.join(",")))
+        }
         ([.., "_sql"], _) => {
             let statement = statement(message.body.as_deref()?)?;
             let first = statement.split_whitespace().next()?;
@@ -91,13 +95,36 @@ fn deletion(parts: &[&str]) -> Option<String> {
             let objects = objects(name, kind, &format!("{kind}s"));
             format!("The request deletes {objects}.")
         }
-        [name] if ALL.contains(name) || !name.starts_with('_') => format!(
-            "The request deletes {} with all documents.",
-            objects(name, "index", "indexes")
-        ),
+        [name] if ALL.contains(name) || !name.starts_with('_') => index_deletion(name),
         _ => return None,
     };
     Some(text)
+}
+
+fn index_deletion(name: &str) -> String {
+    format!(
+        "The request deletes {} with all documents.",
+        objects(name, "index", "indexes")
+    )
+}
+
+/// Returns the names of the indexes that a change of the aliases deletes.
+fn removed_indexes(message: &Message) -> Vec<String> {
+    let body = message.body.as_deref();
+    let body = body.and_then(|body| Data::parse(body).ok());
+    let body = body.unwrap_or(Data::Null);
+    let actions = json::list_at(&body, &["actions"]).iter();
+    let targets = actions.filter_map(|action| action.get("remove_index"));
+    let names = targets.flat_map(|target| {
+        let index = target.get("index").into_iter();
+        index
+            .chain(target.get("indices"))
+            .flat_map(|names| match names {
+                Data::Array(names) => names.as_slice(),
+                name => std::slice::from_ref(name),
+            })
+    });
+    names.filter_map(Data::as_text).map(str::to_owned).collect()
 }
 
 /// Describes the indexes in front of an operation.
@@ -200,6 +227,28 @@ mod tests {
                 "POST /_plugins/_sql\n{\"query\": \"delete from a\"}",
                 "The statement deletes documents.",
             ),
+            (
+                "POST /_aliases\n{\"actions\": [{\"add\": {\"index\": \"b\", \"alias\": \"a\"}}, \
+                 {\"remove_index\": {\"index\": \"a\"}}]}",
+                "The request deletes the index a with all documents.",
+            ),
+            (
+                "POST _aliases/\n{\"actions\": [{\"remove_index\": {\"indices\": [\"a\", \"b\"]}}, \
+                 {\"remove_index\": {\"index\": \"c\"}}]}",
+                "The request deletes the indexes a,b,c with all documents.",
+            ),
+            (
+                "POST /_aliases\n{\"actions\": [{\"remove_index\": {\"index\": \"logs-*\"}}]}",
+                "The request deletes all indexes that match logs-* with all documents.",
+            ),
+            (
+                "POST /_aliases\n{\"actions\": [{\"remove_index\": {\"index\": \"*\"}}]}",
+                "The request deletes ALL indexes of the cluster with all documents.",
+            ),
+            (
+                "POST /_aliases\n{\"actions\": [{\"remove_index\": {\"indices\": [\"a\", \"_all\"]}}]}",
+                "The request deletes ALL indexes of the cluster with all documents.",
+            ),
         ] {
             assert_eq!(text(request).as_deref(), Some(expected), "{request}");
         }
@@ -218,6 +267,8 @@ mod tests {
             "POST /orders/_update_by_query\n{\"query\": {\"term\": {\"a\": 1}}}",
             "POST /_sql\n{\"query\": \"SELECT 1\"}",
             "POST /orders/_open",
+            "POST /_aliases\n{\"actions\": [{\"remove\": {\"index\": \"a\", \"alias\": \"b\"}}]}",
+            "POST /_aliases\n{}",
         ] {
             assert_eq!(text(request), None, "{request}");
         }
