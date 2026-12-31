@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ARCHIVE: Relata-nightly-arm64.zip
+  ARCHIVE: Yorozu-nightly-arm64.zip
 
 jobs:
   version:
@@ -81,6 +81,13 @@ jobs:
 
           if gh release view nightly >/dev/null 2>&1; then
             gh release upload nightly "$ARCHIVE" --clobber
+            # The release has only this build. An older build can have another name.
+            gh release view nightly --json assets --jq '.assets[].name' |
+              while read -r name; do
+                if [[ "$name" != "$ARCHIVE" ]]; then
+                  gh release delete-asset nightly "$name" --yes
+                fi
+              done
             # The explicit target matters: GitHub rejects the edit if the old
             # target has different workflow files than develop. An interrupted
             # first run can leave a draft, which this command publishes.

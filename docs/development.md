@@ -15,18 +15,18 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 ## Tests with a server
 
-The tests in `crates/relata_core/tests/integration` also use real servers. These tests do not run by
+The tests in `crates/yorozu_core/tests/integration` also use real servers. These tests do not run by
 default, because they need programs that this repository does not contain.
 
 | Variable | Value | Tests |
 | --- | --- | --- |
-| `RELATA_TEST_MYSQLD` | The path of `mysqld` or `mariadbd` | `mysql::` |
-| `RELATA_TEST_POSTGRES` | The path of `postgres`. `initdb` must be in the same folder. | `postgres::`, `tunnel::`, `sign_in::` |
-| `RELATA_TEST_SQL_SERVER_HOST`, `_PORT`, `_USER`, `_PASSWORD` | A running SQL Server | `sql_server::` |
+| `YOROZU_TEST_MYSQLD` | The path of `mysqld` or `mariadbd` | `mysql::` |
+| `YOROZU_TEST_POSTGRES` | The path of `postgres`. `initdb` must be in the same folder. | `postgres::`, `tunnel::`, `sign_in::` |
+| `YOROZU_TEST_SQL_SERVER_HOST`, `_PORT`, `_USER`, `_PASSWORD` | A running SQL Server | `sql_server::` |
 
 ```sh
-RELATA_TEST_POSTGRES="$servers/postgres/bin/postgres" \
-  cargo test -p relata_core --test integration postgres:: -- --ignored
+YOROZU_TEST_POSTGRES="$servers/postgres/bin/postgres" \
+  cargo test -p yorozu_core --test integration postgres:: -- --ignored
 ```
 
 The tests `protection::` try to change data through a protected connection. The test
@@ -95,13 +95,13 @@ unzip -q "$servers/mariadb.jar" -d "$servers/mariadb"
 chmod +x "$servers"/mariadb/ch/vorburger/mariadb4j/*/osx/{bin,scripts}/*
 ```
 
-The program is `bin/mariadbd` in the folder `osx`. Set `RELATA_TEST_MYSQLD` to its path.
+The program is `bin/mariadbd` in the folder `osx`. Set `YOROZU_TEST_MYSQLD` to its path.
 
 #### SQL Server
 
 SQL Server runs only on Linux and Windows. Use a server for tests, for example in a container. The
 user needs the permission to create databases. The tests create databases with names that start with
-`relata_test_`, and delete them.
+`yorozu_test_`, and delete them.
 
 ## Speed
 
@@ -110,13 +110,13 @@ server. The tests `speed::of_suggestions`, `speed::of_comparisons`, and `speed::
 server.
 
 ```sh
-cargo test --release -p relata_core --test integration speed:: -- --ignored --nocapture --test-threads 1
+cargo test --release -p yorozu_core --test integration speed:: -- --ignored --nocapture --test-threads 1
 ```
 
 This command measures the functions for SQL text with a script of about 1 MB:
 
 ```sh
-cargo run --release -p relata_sql --example measure
+cargo run --release -p yorozu_sql --example measure
 ```
 
 ## Images
@@ -124,14 +124,14 @@ cargo run --release -p relata_sql --example measure
 This command draws the images of the documentation without a visible window:
 
 ```sh
-cargo run -p relata --example screenshots -- docs/images
+cargo run -p yorozu --example screenshots -- docs/images
 ```
 
 A name after the folder limits the images, such as `table`. To draw also the states that the
 documentation does not show, select another folder:
 
 ```sh
-cargo run -p relata --example screenshots -- target/screenshots --all
+cargo run -p yorozu --example screenshots -- target/screenshots --all
 ```
 
 The images show invented databases, so they contain no data of your Mac.

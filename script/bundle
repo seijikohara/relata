@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 #
-# Builds target/bundle/Relata.app.
+# Builds target/bundle/Yorozu.app.
 #
 # Environment variables:
-#   RELATA_VERSION     The version, such as "2026.12.28-1". The text before the
+#   YOROZU_VERSION     The version, such as "2026.12.28-1". The text before the
 #                      hyphen becomes CFBundleShortVersionString. Default: the
 #                      version in Cargo.toml.
-#   RELATA_BUILD       The build in the dialog About Relata. Default: none.
+#   YOROZU_BUILD       The build in the dialog About Yorozu. Default: none.
 #   BUILD_NUMBER       The value of CFBundleVersion. Default: 1.
 #   CODESIGN_IDENTITY  The signing identity. Default: "-", an ad hoc signature.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly app="target/bundle/Relata.app"
+readonly app="target/bundle/Yorozu.app"
 readonly contents="$app/Contents"
 readonly iconset="target/bundle/AppIcon.iconset"
 readonly plist="$contents/Info.plist"
@@ -22,11 +22,11 @@ readonly plist="$contents/Info.plist"
 MACOSX_DEPLOYMENT_TARGET="$(plutil -extract LSMinimumSystemVersion raw resources/Info.plist)"
 export MACOSX_DEPLOYMENT_TARGET
 
-cargo build --release --locked --package relata
+cargo build --release --locked --package yorozu
 
 rm -rf "$app" "$iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$iconset"
-cp target/release/relata "$contents/MacOS/relata"
+cp target/release/yorozu "$contents/MacOS/yorozu"
 
 for size in 16 32 128 256 512; do
     for scale in 1 2; do
@@ -42,7 +42,7 @@ iconutil --convert icns --output "$contents/Resources/AppIcon.icns" "$iconset"
 cp LICENSE "$contents/Resources/LICENSE.txt"
 script/third-party-licenses >"$contents/Resources/ThirdPartyLicenses.txt"
 
-version="${RELATA_VERSION:-$(cargo metadata --format-version 1 --no-deps --locked |
+version="${YOROZU_VERSION:-$(cargo metadata --format-version 1 --no-deps --locked |
     plutil -extract packages.0.version raw -)}"
 cp resources/Info.plist "$plist"
 plutil -replace CFBundleShortVersionString -string "${version%%-*}" "$plist"

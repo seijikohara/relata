@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT_PACKAGE = "relata"
+ROOT_PACKAGE = "yorozu"
 TARGET = "aarch64-apple-darwin"
 LICENSE_FILE_PREFIXES = ("license", "licence", "copying", "notice", "unlicense")
 # Some packages contain only the path of a license file that is not in the package.
@@ -93,7 +93,7 @@ def main() -> None:
     packages = linked_packages(read_metadata())
     if not packages:
         sys.exit("error: found no third-party packages")
-    print("Relata contains the following third-party software.")
+    print("Yorozu contains the following third-party software.")
     for package in packages:
         print(f"\n{SEPARATOR}\n{package['name']} {package['version']}")
         print(f"License: {package['license'] or 'see the license text'}")

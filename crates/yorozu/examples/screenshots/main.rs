@@ -1,0 +1,433 @@
+//! Renders the window with invented databases and saves the images.
+//!
+//! The example uses the headless renderer of GPUI, so it needs no permission to
+//! record the screen. The images contain no data of this Mac.
+//!
+//! ```sh
+//! cargo run --package yorozu --example screenshots -- docs/images
+//! ```
+//!
+//! A name after the folder renders only the scenes whose names contain it. With
+//! `--all`, the example also renders the states that the documentation does not
+//! show.
+
+mod demo;
+
+use std::{fs::File, io::BufWriter, path::Path, sync::Arc, time::Duration};
+
+use anyhow::{Context as _, Result, ensure};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Context, Entity, HeadlessAppContext, Keystroke, Pixels, Size,
+    Window, WindowAppearance, base::Root, px, size, test::TestWindowExt as _,
+};
+use image::{
+    DynamicImage, RgbaImage,
+    codecs::png::{CompressionType, FilterType, PngEncoder},
+};
+use yorozu::{
+    actions::{self, About, ToggleInspector, ToggleProtection},
+    assets::Assets,
+    secrets::Memory,
+    settings::{Settings, Values},
+    store::Store,
+    theme,
+    ui::{
+        Shell,
+        table::{TableTab, View},
+    },
+};
+use yorozu_core::TableName;
+
+const WINDOW: Size<Pixels> = size(px(1_280.), px(800.));
+
+/// Changes the window before the picture.
+type Act = fn(&mut Scene<'_>) -> Result<()>;
+
+/// The time after which the app counts the rows that refer to a row.
+const DELAY: Duration = Duration::from_secs(1);
+
+/// A window with the connections.
+struct Scene<'a> {
+    cx: &'a mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    shell: Entity<Shell>,
+}
+
+impl Scene<'_> {
+    /// Changes the window with a function of its content.
+    fn shell(
+        &mut self,
+        act: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>),
+    ) -> Result<()> {
+        let shell = self.shell.clone();
+        self.update(|window, cx| shell.update(cx, |shell, cx| act(shell, window, cx)))
+    }
+
+    /// Connects to both shops.
+    fn connect(&mut self) -> Result<()> {
+        for id in ["staging", "production"] {
+            self.shell(|shell, window, cx| shell.connect(&id.into(), window, cx))?;
+        }
+        Ok(())
+    }
+
+    fn open(&mut self, connection: &str, table: &str) -> Result<()> {
+        let table = TableName {
+            schema: "main".to_owned(),
+            name: table.to_owned(),
+        };
+        let id = connection.to_owned().into();
+        self.shell(|shell, window, cx| shell.open_table(&id, &table, window, cx))
+    }
+
+    /// Changes the tab with a table.
+    fn table(
+        &mut self,
+        act: impl FnOnce(&mut TableTab, &mut Window, &mut Context<TableTab>),
+    ) -> Result<()> {
+        let table = self.cx.update(|cx| self.shell.read(cx).table().cloned());
+        let table = table.context("The tab shows no table")?;
+        self.update(|window, cx| table.update(cx, |table, cx| act(table, window, cx)))
+    }
+
+    /// Selects a cell of the table.
+    fn select(&mut self, row: usize, column: usize) -> Result<()> {
+        self.table(|table, _, cx| {
+            table
+                .grid()
+                .update(cx, |grid, cx| grid.select(row, column, cx));
+        })
+    }
+
+    /// Opens an SQL editor, and presses the keys.
+    fn sql(&mut self, connection: &str, sql: &'static str, keys: &'static str) -> Result<()> {
+        self.connect()?;
+        let id = connection.to_owned().into();
+        self.shell(|shell, window, cx| shell.open_sql(Some(id), sql, window, cx))?;
+        self.press(keys)
+    }
+
+    /// Goes from a customer to the orders, and to the lines of an order.
+    fn follow_trail(&mut self) -> Result<()> {
+        self.connect()?;
+        self.open("production", "customers")?;
+        self.select(41, 1)?;
+        self.follow("orders")?;
+        self.select(0, 0)?;
+        self.follow("order_items")
+    }
+
+    /// Changes the lines of an order, but not in the database.
+    fn change_lines(&mut self) -> Result<()> {
+        self.follow_trail()?;
+        self.select(3, 0)?;
+        self.press("cmd-backspace")?;
+        self.press("shift-cmd-n")?;
+        self.write("6")?;
+        self.press("tab")?;
+        self.write("2")?;
+        self.press("tab")?;
+        self.write("18.00")?;
+        self.press("enter")?;
+        self.select(1, 3)?;
+        self.press("enter")?;
+        self.write("4")?;
+        self.press("enter")
+    }
+
+    /// Changes a customer in the database after the user changed the same cell.
+    fn collide(&mut self) -> Result<()> {
+        self.connect()?;
+        self.open("staging", "customers")?;
+        self.select(6, 3)?;
+        self.press("enter")?;
+        self.write("Osaka")?;
+        self.press("enter")?;
+        let sql = "UPDATE customers SET city = 'Nara' WHERE id = 7";
+        let id = "staging".into();
+        self.shell(|shell, window, cx| shell.open_sql(Some(id), sql, window, cx))?;
+        self.press("cmd-enter ctrl-tab cmd-s")?;
+        self.click("apply-changes")
+    }
+
+    /// Compares the products of both shops.
+    fn compare(&mut self) -> Result<()> {
+        self.connect()?;
+        self.open("staging", "products")?;
+        self.press("shift-cmd-d cmd-enter")
+    }
+
+    /// Shows how a table receives a file.
+    fn import(&mut self, content: &str) -> Result<()> {
+        self.connect()?;
+        self.open("staging", "products")?;
+        let home = std::env::home_dir().context("The home folder has a path")?;
+        let path = home.join("products.csv");
+        std::fs::write(&path, content)?;
+        self.table(|table, window, cx| table.import_file(path, window, cx))
+    }
+
+    fn click(&mut self, id: &'static str) -> Result<()> {
+        self.update(|window, cx| window.click(id, cx))
+    }
+
+    fn follow(&mut self, table: &'static str) -> Result<()> {
+        self.table(|tab, window, cx| tab.follow_referrer(table, window, cx))
+    }
+
+    /// Presses keys, such as `cmd-k`.
+    fn press(&mut self, keys: &'static str) -> Result<()> {
+        for key in keys.split_whitespace() {
+            let key = Keystroke::parse(key)?;
+            self.update(|window, cx| {
+                window.dispatch_keystroke(key, cx);
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Types text into the field with the focus.
+    fn write(&mut self, text: &'static str) -> Result<()> {
+        self.update(|window, cx| window.input(text, cx))
+    }
+
+    fn update(&mut self, act: impl FnOnce(&mut Window, &mut gpui_kit::App)) -> Result<()> {
+        self.cx.update_window(self.window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            act(window, cx);
+        })?;
+        self.cx.run_until_parked();
+        Ok(())
+    }
+}
+
+/// The pictures of the documentation.
+const DOCUMENTED: &[(&str, Act)] = &[
+    ("table", |scene| {
+        scene.change_lines()?;
+        // Without the row details, the window shows all columns.
+        scene.update(|window, cx| window.dispatch_action(Box::new(ToggleInspector), cx))
+    }),
+    ("review", |scene| {
+        scene.change_lines()?;
+        scene.press("cmd-s")
+    }),
+    ("sql", |scene| {
+        scene.sql("staging", REPORT, "cmd-up cmd-enter")
+    }),
+    ("compare", |scene| scene.compare()),
+];
+
+const REPORT: &str = "\
+-- The customers with the highest turnover
+SELECT c.id, c.name, c.city,
+       count(*) AS orders,
+       round(sum(o.total), 2) AS turnover
+FROM customers AS c
+JOIN orders AS o ON o.customer_id = c.id
+WHERE o.status <> 'open'
+GROUP BY c.id
+ORDER BY turnover DESC
+LIMIT 20;
+
+SELECT name, price, stock FROM products WHERE stock < 20;
+";
+
+/// Other states that show problems of the layout.
+const OTHER: &[(&str, Act)] = &[
+    ("other-customers", |scene| {
+        scene.connect()?;
+        scene.open("production", "orders")?;
+        scene.open("staging", "customers")?;
+        scene.select(3, 4)
+    }),
+    ("other-view", |scene| {
+        scene.connect()?;
+        scene.open("staging", "open_orders")
+    }),
+    ("other-wrong-value", |scene| {
+        scene.connect()?;
+        scene.open("staging", "orders")?;
+        scene.select(2, 5)?;
+        scene.press("enter")?;
+        scene.write("tomorrow")?;
+        scene.press("enter")
+    }),
+    ("other-collision", |scene| scene.collide()),
+    ("other-structure", |scene| {
+        scene.connect()?;
+        scene.open("staging", "orders")?;
+        scene.table(|table, _, cx| table.show(View::Structure, cx))
+    }),
+    ("other-sql-danger", |scene| {
+        scene.sql(
+            "staging",
+            "BEGIN;\nUPDATE orders SET status = 'paid' WHERE id = 1002;\nDELETE FROM search_terms;",
+            "shift-cmd-enter",
+        )
+    }),
+    ("other-sql-messages", |scene| {
+        scene.sql(
+            "staging",
+            "BEGIN;\nUPDATE orders SET status = 'paid' WHERE id < 1020;\n\
+             SELECT * FROM orders;\nSELECT id, nme FROM customers;",
+            "shift-cmd-enter",
+        )
+    }),
+    ("other-sql-refused", |scene| {
+        let sql = "UPDATE orders SET status = 'paid' WHERE id = 1002";
+        scene.sql("production", sql, "cmd-enter")
+    }),
+    ("other-sql-names", |scene| {
+        scene.sql("staging", "SELECT * FROM orders AS o JOIN ", "cmd-down")?;
+        scene.write("c")
+    }),
+    ("other-sql-plan", |scene| {
+        scene.sql("staging", REPORT, "cmd-up alt-cmd-e")
+    }),
+    ("other-compare-structure", |scene| {
+        scene.compare()?;
+        let tab = scene
+            .cx
+            .update(|cx| scene.shell.read(cx).comparison().cloned());
+        let tab = tab.context("The tab shows no comparison")?;
+        scene.update(|_, cx| tab.update(cx, |tab, cx| tab.show_structure(cx)))
+    }),
+    ("other-compare-empty", |scene| {
+        scene.sql("staging", "SELECT id, name FROM products", "shift-cmd-d")
+    }),
+    ("other-export", |scene| {
+        scene.follow_trail()?;
+        scene.press("shift-cmd-e")
+    }),
+    ("other-import", |scene| {
+        scene.import(
+            "Name,Price,Stock,Supplier\nPaper lantern,21.50,40,Kite Studio\n\
+             Tea towel,9.00,120,Tidal Cafe\n",
+        )
+    }),
+    ("other-import-problems", |scene| {
+        scene.import("name;price;stock\nPaper lantern;21.50;many\nTea towel;cheap;12\n")
+    }),
+    ("other-history", |scene| {
+        scene.sql("staging", REPORT, "shift-cmd-enter cmd-y")
+    }),
+    ("other-no-tab", |scene| scene.connect()),
+    ("other-commands", |scene| {
+        scene.connect()?;
+        scene.press("cmd-k")
+    }),
+    ("other-connection", |scene| scene.press("cmd-n")),
+    ("other-allow", |scene| {
+        scene.connect()?;
+        scene.open("production", "products")?;
+        scene.update(|window, cx| window.dispatch_action(Box::new(ToggleProtection), cx))
+    }),
+    ("other-settings", |scene| scene.press("cmd-,")),
+    ("other-about", |scene| {
+        scene.update(|window, cx| window.dispatch_action(Box::new(About), cx))
+    }),
+    ("other-large-text", |scene| {
+        scene.follow_trail()?;
+        scene.press("cmd-= cmd-= cmd-=")
+    }),
+];
+
+fn main() -> Result<()> {
+    let mut arguments = std::env::args().skip(1);
+    let folder = arguments.next().context("Pass the folder for the images")?;
+    let arguments: Vec<String> = arguments.collect();
+    let (options, names): (Vec<_>, Vec<_>) = arguments
+        .into_iter()
+        .partition(|argument| argument.starts_with("--"));
+    let has_all = options.iter().any(|option| option == "--all");
+
+    let home = tempfile::tempdir()?;
+    let home = home.path().canonicalize()?;
+    // SAFETY: the program has no other threads yet.
+    unsafe { std::env::set_var("HOME", &home) };
+    let store = demo::create(&home)?;
+    let other = if has_all || !names.is_empty() {
+        OTHER
+    } else {
+        &[]
+    };
+    let mut count = 0;
+    for (name, act) in DOCUMENTED.iter().chain(other) {
+        if !names.is_empty() && !names.iter().any(|part| name.contains(part.as_str())) {
+            continue;
+        }
+        for (suffix, appearance) in [
+            ("light", WindowAppearance::Light),
+            ("dark", WindowAppearance::Dark),
+        ] {
+            let name = format!("{name}-{suffix}");
+            // Each picture starts without the texts of the previous one.
+            for file in ["editors.json", "history.json"] {
+                store.write(file, &[(); 0])?;
+            }
+            let image = render(store.clone(), appearance, *act)
+                .with_context(|| format!("Failed to render {name}"))?;
+            save(Path::new(&folder), &name, image)?;
+            count += 1;
+        }
+    }
+    if has_all {
+        let image = render(Store::temporary(), WindowAppearance::Light, |_| Ok(()))?;
+        save(Path::new(&folder), "other-welcome-light", image)?;
+    }
+    ensure!(count > 0, "No scene has this name");
+    Ok(())
+}
+
+/// Opens the window, performs the steps, and returns the image.
+fn render(store: Store, appearance: WindowAppearance, act: Act) -> Result<RgbaImage> {
+    let text_system = gpui_kit::platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(Assets), || {
+        gpui_kit::platform::current_headless_renderer()
+    });
+    // The window waits for the real threads of the databases.
+    cx.allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        theme::init(cx);
+        Settings::temporary(Values::default(), cx);
+        actions::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut shell = None;
+    let window = cx.open_window(WINDOW, |window, cx| {
+        let view = cx.new(|cx| Shell::new(store, Arc::new(Memory::default()), window, cx));
+        shell = Some(view.clone());
+        cx.new(|cx| Root::new(view, window, cx))
+    })?;
+    cx.run_until_parked();
+    // GPUI announces the appearance of a new window, which selects the theme.
+    cx.update(|cx| theme::apply(appearance, cx));
+    let mut scene = Scene {
+        cx: &mut cx,
+        window: window.into(),
+        shell: shell.context("The window has a content")?,
+    };
+    act(&mut scene)?;
+    scene.cx.advance_clock(DELAY);
+    // A part of the layout needs the size from the previous drawing.
+    for _ in 0..3 {
+        scene.update(|_, _| {})?;
+    }
+    cx.capture_screenshot(window.into())
+}
+
+fn save(folder: &Path, name: &str, image: RgbaImage) -> Result<()> {
+    let path = folder.join(format!("{name}.png"));
+    let file = BufWriter::new(File::create(&path)?);
+    // The window is opaque, so the image needs no transparency.
+    let image = DynamicImage::from(DynamicImage::from(image).into_rgb8());
+    image.write_with_encoder(PngEncoder::new_with_quality(
+        file,
+        CompressionType::Best,
+        FilterType::Adaptive,
+    ))?;
+    println!("{}", path.display());
+    Ok(())
+}

@@ -1,0 +1,367 @@
+//! Operates the window like a user, with the databases of an invented shop.
+
+#[path = "../../examples/screenshots/demo.rs"]
+mod demo;
+
+mod changes;
+mod compare;
+mod connections;
+mod fields;
+mod files;
+mod quit;
+mod sql;
+
+use std::{sync::Arc, time::Duration};
+
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext, Window,
+    base::Root, test::TestWindowExt as _,
+};
+use tempfile::TempDir;
+use yorozu::{
+    actions,
+    secrets::{Memory, Secrets},
+    settings::{Settings, Values},
+    store::Store,
+    theme,
+    ui::{Shell, sql::SqlTab, table::TableTab},
+};
+use yorozu_core::{Control, Event, Statement, TableName, Value};
+
+/// Longer than every delay of the window.
+const DELAY: Duration = Duration::from_secs(1);
+
+/// The window, and the folder with the databases.
+struct Desk<'a> {
+    cx: &'a mut TestAppContext,
+    window: AnyWindowHandle,
+    shell: Entity<Shell>,
+    secrets: Arc<Memory>,
+    folder: TempDir,
+}
+
+impl<'a> Desk<'a> {
+    fn new(cx: &'a mut TestAppContext) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let store = demo::create(folder.path()).unwrap();
+        Self::with_store(store, folder, cx)
+    }
+
+    fn with_store(store: Store, folder: TempDir, cx: &'a mut TestAppContext) -> Self {
+        // The databases have threads of their own.
+        cx.executor().allow_parking();
+        let secrets = Arc::new(Memory::default());
+        let mut shell = None;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::init(cx);
+            Settings::temporary(Values::default(), cx);
+            actions::init(cx);
+        });
+        let window = cx.add_window(|window, cx| {
+            let view = cx.new(|cx| Shell::new(store, secrets.clone(), window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let mut desk = Self {
+            window: window.into(),
+            shell: shell.unwrap(),
+            secrets,
+            folder,
+            cx,
+        };
+        desk.act(|_, _| {});
+        desk
+    }
+
+    /// Draws the window, performs a step, and waits for its results.
+    fn act<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        let result = self
+            .cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                act(window, cx)
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.cx.executor().advance_clock(DELAY);
+        self.cx.run_until_parked();
+        result
+    }
+
+    fn press(&mut self, key: &str) {
+        self.act(|window, cx| window.press(key, cx));
+    }
+
+    fn write(&mut self, text: &str) {
+        self.act(|window, cx| window.input(text, cx));
+    }
+
+    fn click(&mut self, id: impl Into<ElementId>) {
+        self.act(|window, cx| window.click(id, cx));
+    }
+
+    /// Clicks the control in a header that changes the order of the rows.
+    fn click_sort(&mut self, column: usize) {
+        self.act(|window, cx| window.click(("icon-sort", column), cx));
+    }
+
+    fn shell(&mut self, act: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>)) {
+        let shell = self.shell.clone();
+        self.act(|window, cx| shell.update(cx, |shell, cx| act(shell, window, cx)));
+    }
+
+    fn open(&mut self, connection: &str, table: &str) {
+        let id = connection.to_owned().into();
+        self.shell(|shell, window, cx| shell.connect(&id, window, cx));
+        let table = TableName {
+            schema: "main".to_owned(),
+            name: table.to_owned(),
+        };
+        self.shell(|shell, window, cx| shell.open_table(&id, &table, window, cx));
+    }
+
+    /// Opens an SQL editor with a text.
+    fn open_sql(&mut self, connection: &str, sql: &'static str) -> Entity<SqlTab> {
+        let id = gpui_kit::SharedString::from(connection.to_owned());
+        self.shell(|shell, window, cx| shell.connect(&id, window, cx));
+        self.shell(|shell, window, cx| shell.open_sql(Some(id), sql, window, cx));
+        self.cx
+            .update(|cx| self.shell.read(cx).sql().cloned())
+            .expect("the tab shows an editor")
+    }
+
+    /// Returns the messages, and the number of rows in every result.
+    fn answers(&mut self, sql: &Entity<SqlTab>) -> (Vec<String>, Vec<usize>) {
+        self.cx.update(|cx| {
+            let sql = sql.read(cx);
+            let messages = sql.messages().map(ToString::to_string).collect();
+            let grids = sql.grids().map(|grid| grid.read(cx).rows(cx).len());
+            (messages, grids.collect())
+        })
+    }
+
+    fn table(&mut self) -> Entity<TableTab> {
+        self.cx
+            .update(|cx| self.shell.read(cx).table().cloned())
+            .expect("the tab shows a table")
+    }
+
+    fn select(&mut self, row: usize, column: usize) {
+        let table = self.table();
+        self.act(|_, cx| {
+            let grid = table.read(cx).grid().clone();
+            grid.update(cx, |grid, cx| grid.select(row, column, cx));
+        });
+    }
+
+    /// Edits a cell like a user, and accepts the value.
+    fn edit(&mut self, row: usize, column: usize, value: &str) {
+        self.select(row, column);
+        self.press("enter");
+        self.press("cmd-a");
+        self.write(value);
+        self.press("enter");
+    }
+
+    /// Returns a cell of the grid.
+    fn cell(&mut self, row: usize, column: usize) -> Value {
+        let table = self.table();
+        self.cx.update(|cx| {
+            let rows = table.read(cx).grid().read(cx).rows(cx);
+            rows[row].values[column].clone()
+        })
+    }
+
+    /// Returns the cell whose value the open field changes.
+    fn field(&mut self) -> Option<(usize, usize)> {
+        let table = self.table();
+        self.cx.update(|cx| table.read(cx).editing_cell())
+    }
+
+    /// Returns the statements for the changes of the table.
+    fn statements(&mut self) -> Vec<String> {
+        let table = self.table();
+        self.cx.update(|cx| table.read(cx).statements())
+    }
+
+    fn unfinished_work(&mut self) -> Option<String> {
+        let table = self.table();
+        self.cx.update(|cx| table.read(cx).unfinished_work())
+    }
+
+    /// Runs a statement without the window, and returns its first value.
+    fn stored(&mut self, connection: &str, sql: &str) -> Value {
+        let connection = self.cx.update(|cx| {
+            let connections = self.shell.read(cx).connections().read(cx);
+            connections.open(connection).unwrap().connection.clone()
+        });
+        let mut value = Value::Null;
+        connection
+            .main()
+            .run(
+                &Statement::write(sql),
+                1,
+                &Control::default(),
+                &mut |event| {
+                    if let Event::Rows(rows) = event {
+                        value = rows[0][0].clone();
+                    }
+                },
+            )
+            .unwrap();
+        value
+    }
+
+    /// Returns the name of the table and the values of its first column.
+    fn rows(&mut self) -> (String, Vec<Value>) {
+        let table = self.table();
+        self.cx.update(|cx| {
+            let table = table.read(cx);
+            let rows = table.grid().read(cx).rows(cx);
+            let values = rows.iter().map(|row| row.values[0].clone()).collect();
+            (table.table().name.clone(), values)
+        })
+    }
+}
+
+fn text(value: &str) -> Value {
+    Value::Text(value.to_owned())
+}
+
+fn integers(values: &[Value]) -> Vec<i128> {
+    values
+        .iter()
+        .map(|value| match value {
+            Value::Integer(number) => *number,
+            other => panic!("{other:?} is not an integer"),
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_trail_goes_along_the_references_and_back(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("production", "customers");
+    assert_eq!(desk.rows().1.len(), 60);
+
+    desk.select(41, 1);
+    let table = desk.table();
+    desk.act(|window, cx| {
+        table.update(cx, |table, cx| table.follow_referrer("orders", window, cx));
+    });
+    let (name, orders) = desk.rows();
+    assert_eq!(name, "orders");
+    assert_eq!(integers(&orders), [1_007, 1_102, 1_185]);
+
+    // The second column refers to the customer.
+    desk.select(1, 1);
+    desk.press("cmd-down");
+    let (name, customers) = desk.rows();
+    assert_eq!(name, "customers");
+    assert_eq!(integers(&customers), [42]);
+
+    desk.press("cmd-up");
+    desk.press("cmd-up");
+    assert_eq!(desk.rows().1.len(), 60);
+    let table = desk.table();
+    let selected = desk
+        .cx
+        .update(|cx| table.read(cx).grid().read(cx).selected_cell(cx));
+    assert_eq!(selected.map(|(row, _)| row), Some(41));
+}
+
+#[gpui_kit::test]
+fn the_end_of_the_rows_loads_the_next_page(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.cx
+        .update(|cx| Settings::update(cx, |values| values.page_size = 200));
+    desk.open("production", "orders");
+    let count = desk.rows().1.len();
+    desk.select(count - 1, 0);
+    desk.act(|_, _| {});
+    assert!(desk.rows().1.len() > count, "the grid has {count} rows");
+}
+
+#[gpui_kit::test]
+fn a_protected_connection_needs_its_name_for_changes(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("production", "products");
+    let allows = |desk: &mut Desk<'_>| {
+        desk.cx.update(|cx| {
+            let connections = desk.shell.read(cx).connections().read(cx);
+            let open = connections.open("production").unwrap();
+            open.connection.allows_changes()
+        })
+    };
+    desk.click("protection");
+    desk.write("Shop staging");
+    desk.press("enter");
+    assert!(!allows(&mut desk));
+    desk.press("cmd-a");
+    desk.write("Shop production");
+    desk.press("enter");
+    assert!(allows(&mut desk));
+    // The time ends.
+    desk.cx
+        .executor()
+        .advance_clock(Duration::from_secs(16 * 60));
+    desk.cx.run_until_parked();
+    assert!(!allows(&mut desk));
+}
+
+#[gpui_kit::test]
+fn a_url_fills_the_fields_and_the_file_has_no_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.press("cmd-n");
+    desk.write("mysql://leo:se%40cret@db.example.com:3307/shop");
+    desk.press("enter");
+    let saved = desk.cx.update(|cx| {
+        let connections = desk.shell.read(cx).connections().read(cx);
+        connections.entries().last().unwrap().saved.clone()
+    });
+    assert_eq!(saved.name, "shop on db.example.com");
+    assert_eq!(saved.address(), "leo@db.example.com:3307");
+    assert_eq!(
+        desk.secrets.read(&saved.id).unwrap().as_deref(),
+        Some("se@cret")
+    );
+    let file = desk.folder.path().join("settings/connections.json");
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(text.contains("db.example.com"));
+    assert!(!text.contains("cret"));
+}
+
+#[gpui_kit::test]
+fn a_file_opens_once(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("small.db");
+    demo::create_shop(&file, false).unwrap();
+    let mut desk = Desk::with_store(Store::temporary(), folder, cx);
+    for _ in 0..2 {
+        desk.shell(|shell, window, cx| shell.open_file(&file, window, cx));
+    }
+    let names: Vec<String> = desk.cx.update(|cx| {
+        let connections = desk.shell.read(cx).connections().read(cx);
+        let entries = connections.entries().iter();
+        entries.map(|entry| entry.saved.name.to_string()).collect()
+    });
+    assert_eq!(names, ["small"]);
+}
+
+#[gpui_kit::test]
+fn tables_close_with_their_connection(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("production", "orders");
+    desk.open("staging", "orders");
+    desk.press("cmd-1");
+    let connections = desk
+        .cx
+        .update(|cx| desk.shell.read(cx).connections().clone());
+    desk.act(|_, cx| connections.update(cx, |all, cx| all.disconnect("production", cx)));
+    let table = desk.table();
+    let id = desk.cx.update(|cx| table.read(cx).connection().clone());
+    assert_eq!(id, "staging");
+    desk.press("cmd-w");
+    assert!(desk.cx.update(|cx| desk.shell.read(cx).table().is_none()));
+}

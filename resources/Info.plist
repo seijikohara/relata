@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Relata</string>
+	<string>Yorozu</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -25,15 +25,15 @@
 		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
-	<string>relata</string>
+	<string>yorozu</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.seijikohara.relata</string>
+	<string>io.github.seijikohara.yorozu</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Relata</string>
+	<string>Yorozu</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -47,22 +47,22 @@
 	<key>LSMultipleInstancesProhibited</key>
 	<true/>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>Relata opens the database files that you select in the Desktop folder.</string>
+	<string>Yorozu opens the database files that you select in the Desktop folder.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>Relata opens the database files that you select in the Documents folder.</string>
+	<string>Yorozu opens the database files that you select in the Documents folder.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Relata opens the database files that you select in the Downloads folder.</string>
+	<string>Yorozu opens the database files that you select in the Downloads folder.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright (c) 2026 The Relata contributors</string>
+	<string>Copyright (c) 2026 The Yorozu contributors</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Relata connects to the database servers that you add.</string>
+	<string>Yorozu connects to the database servers that you add.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
-	<string>Relata opens the database files that you select on a network volume.</string>
+	<string>Yorozu opens the database files that you select on a network volume.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>Relata opens the database files that you select on a removable volume.</string>
+	<string>Yorozu opens the database files that you select on a removable volume.</string>
 </dict>
 </plist>
