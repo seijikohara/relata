@@ -9,7 +9,8 @@ use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, Window,
     component::{
-        ActiveTheme as _, Sizable as _, WindowExt as _,
+        Sizable as _, WindowExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
         form::Field,
@@ -28,10 +29,12 @@ use yorozu_core::{
 };
 
 use crate::{
+    assets::IconName,
     format,
     theme::BODY,
     ui::{
         dialogs::{Explanation, choice, form, input_field},
+        elements::boxed_alert,
         notices,
     },
 };
@@ -343,12 +346,8 @@ impl Render for Export {
                     _ => None,
                 },
                 |this, problem| {
-                    this.child(
-                        div()
-                            .text_size(BODY)
-                            .text_color(cx.theme().red)
-                            .child(problem),
-                    )
+                    let icon = IconName::CircleAlert;
+                    this.child(boxed_alert("failure", icon, AlertVariant::Error, problem))
                 },
             )
             .child(self.render_buttons(cx))

@@ -4,7 +4,7 @@ use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, Overflow, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
         alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         h_flex,
@@ -224,13 +224,9 @@ impl Sheet {
 
     /// Shows whether the values fit the table.
     fn render_check(&self, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        let line = |icon: IconName, color, text: String| {
-            h_flex()
-                .gap_2()
-                .text_size(BODY)
-                .child(Icon::new(icon).small().text_color(color))
-                .child(div().min_w_0().child(text))
+        let problem = |text: String| {
+            let icon = IconName::CircleAlert;
+            boxed_alert("import-check", icon, AlertVariant::Error, text)
         };
         match &self.check {
             Check::Running(_) => h_flex()
@@ -239,15 +235,10 @@ impl Sheet {
                 .child(Spinner::new().small())
                 .child("Checking the values…")
                 .into_any_element(),
-            Check::Failed(problem) => {
-                line(IconName::CircleAlert, theme.red, problem.to_string()).into_any_element()
+            Check::Failed(error) => problem(error.to_string()).into_any_element(),
+            Check::Done(check) if check.rows == 0 => {
+                problem("The file has no rows below the names.".to_owned()).into_any_element()
             }
-            Check::Done(check) if check.rows == 0 => line(
-                IconName::CircleAlert,
-                theme.red,
-                "The file has no rows below the names.".to_owned(),
-            )
-            .into_any_element(),
             Check::Done(check) if check.problem_count == 0 => {
                 let rows = format::count(check.rows as usize, "row");
                 let text = if Self::is_small(check.rows) {
@@ -258,7 +249,8 @@ impl Sheet {
                          and cannot undo the import."
                     )
                 };
-                line(IconName::CircleCheck, theme.green, text).into_any_element()
+                let icon = IconName::CircleCheck;
+                boxed_alert("import-check", icon, AlertVariant::Success, text).into_any_element()
             }
             Check::Done(check) => {
                 let title = format!(
@@ -268,7 +260,7 @@ impl Sheet {
                 );
                 v_flex()
                     .gap_1()
-                    .child(line(IconName::CircleAlert, theme.red, title))
+                    .child(problem(title))
                     .child(render_problems(check, cx))
                     .into_any_element()
             }

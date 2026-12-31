@@ -53,7 +53,7 @@ fn a_new_relationship_needs_two_nodes(cx: &mut TestAppContext) {
     desk.click("add-document");
     desk.click("accept-value");
     assert!(desk.has_element("accept-value"));
-    assert!(desk.has_element("relationship-problem"));
+    assert!(desk.alert("relationship-problem").is_some());
     desk.click("start-node");
     desk.write(&ids[0]);
     desk.click("end-node");

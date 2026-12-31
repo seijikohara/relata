@@ -10,13 +10,13 @@ use gpui_kit::{
     AppContext as _, Context, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, WindowExt as _,
+        Disableable as _, WindowExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
         form::Field,
         h_flex, v_flex,
     },
-    div,
     prelude::FluentBuilder as _,
     px,
 };
@@ -27,10 +27,11 @@ use super::{
     answers::{Answer, Content, View},
 };
 use crate::{
-    theme::BODY,
+    assets::IconName,
     ui::{
         dialogs::{Explanation, choice, form},
         documents::json,
+        elements::boxed_alert,
         exchange::export::{self, Insert, Request, Source},
         notices,
     },
@@ -300,8 +301,8 @@ impl Render for Export {
                 ),
             )
             .when_some(problem, |this, problem| {
-                let color = cx.theme().red;
-                this.child(div().text_size(BODY).text_color(color).child(problem))
+                let icon = IconName::CircleAlert;
+                this.child(boxed_alert("failure", icon, AlertVariant::Error, problem))
             })
             .child(
                 h_flex()

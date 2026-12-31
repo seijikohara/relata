@@ -180,6 +180,8 @@ fn a_wrong_value_stops_the_import(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("staging", "products");
     desk.import("name,price,stock\nPaper lantern,21.50,many\n");
+    let problem = desk.alert("import-check").unwrap();
+    assert!(problem.starts_with("1 problem in 1 row."), "{problem}");
     desk.click("perform-import");
     assert_eq!(desk.unfinished_work(), None);
 }
