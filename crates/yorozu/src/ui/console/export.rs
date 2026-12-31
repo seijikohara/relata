@@ -10,13 +10,11 @@ use gpui_kit::{
     AppContext as _, Context, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
         form::Field,
-        h_flex,
-        tab::{Tab, TabBar},
-        v_flex,
+        h_flex, v_flex,
     },
     div,
     prelude::FluentBuilder as _,
@@ -31,7 +29,7 @@ use super::{
 use crate::{
     theme::BODY,
     ui::{
-        dialogs::{Explanation, form},
+        dialogs::{Explanation, choice, form},
         documents::json,
         exchange::export::{self, Insert, Request, Source},
         notices,
@@ -278,15 +276,16 @@ impl Render for Export {
         let position = self.kinds.iter().position(|kind| *kind == self.kind);
         let kinds = self.kinds;
         let formats = (kinds.len() > 1).then(|| {
-            TabBar::new("format")
-                .segmented()
-                .small()
-                .selected_index(position.unwrap_or_default())
-                .on_click(cx.listener(move |this, index: &usize, _, cx| {
+            choice(
+                "format",
+                "Format",
+                kinds.iter().map(|kind| kind.label()),
+                position,
+                cx.listener(move |this, index: &usize, _, cx| {
                     this.kind = kinds[*index];
                     cx.notify();
-                }))
-                .children(kinds.iter().map(|kind| Tab::new().label(kind.label())))
+                }),
+            )
         });
         let problem = self.problem.clone();
         v_flex()

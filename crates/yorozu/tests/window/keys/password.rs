@@ -56,9 +56,9 @@ fn the_warning_does_not_prevent_the_connection(cx: &mut TestAppContext) {
     desk.press("cmd-n");
     desk.write("redis://:secret@db.example.com:6379/0");
     assert!(desk.has("password-warning"));
-    desk.select_tab("encryption", 0);
+    desk.select_value("encryption", 0);
     assert!(!desk.has("password-warning"));
-    desk.select_tab("encryption", 2);
+    desk.select_value("encryption", 2);
     assert!(desk.has("password-warning"));
     desk.click("perform");
     assert!(desk.act(|window, cx| !window.has_active_dialog(cx)));

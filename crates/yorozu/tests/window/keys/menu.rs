@@ -45,7 +45,7 @@ fn the_menu_changes_the_expiry_of_the_selected_key(cx: &mut TestAppContext) {
     let (mut desk, _) = select_another_key(cx);
     desk.select_command("m:2", 3);
     assert_eq!(desk.label("changed-key").as_deref(), Some("m:2"));
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.write("5 s");
     desk.click("perform");
     assert_eq!(desk.pending(), ["PEXPIRE m:2 5000"]);

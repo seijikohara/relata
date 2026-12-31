@@ -7,7 +7,8 @@ pub mod settings;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Entity, FocusHandle, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement,
     Styled as _, Window,
     component::{
         Disableable as _, Sizable as _, WindowExt as _,
@@ -15,8 +16,11 @@ use gpui_kit::{
         dialog::{self, DialogEntrance, DialogFooter, DialogId},
         form::{Field, Form},
         input::Input,
+        radio::{Radio, RadioGroup},
     },
-    div, px, relative,
+    div,
+    prelude::FluentBuilder as _,
+    px, relative,
 };
 
 use crate::theme::BODY;
@@ -231,4 +235,54 @@ pub fn input_field(name: impl Into<SharedString>, input: Input) -> Field {
     Field::new()
         .label(name.clone())
         .child(input.aria_label(name))
+}
+
+/// Shows a choice between a few values. `name` is for VoiceOver.
+///
+/// `on_select` also gets the selected value when the user presses it again.
+pub fn choice(
+    id: &'static str,
+    name: &'static str,
+    values: impl IntoIterator<Item = impl Into<SharedString>>,
+    selected: Option<usize>,
+    on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let on_select = Rc::new(on_select);
+    let radios = values.into_iter().enumerate().map(|(index, value)| {
+        let radio = Radio::new(index)
+            .small()
+            .text_size(BODY)
+            .label(value.into());
+        // The component ignores a press on the selected value.
+        let on_select = (selected == Some(index)).then(|| on_select.clone());
+        radio.when_some(on_select, |radio, on_select| {
+            StatefulInteractiveElement::on_click(radio, move |_, window, cx| {
+                on_select(&index, window, cx);
+            })
+        })
+    });
+    let group = RadioGroup::horizontal(id)
+        .gap_x_4()
+        .gap_y_1p5()
+        .selected_index(selected)
+        .children(radios)
+        .on_change({
+            let on_select = on_select.clone();
+            move |index, window, cx| on_select(index, window, cx)
+        });
+    // The component `RadioGroup` has no name for VoiceOver.
+    div()
+        .id(SharedString::from(format!("{id}-options")))
+        .role(Role::Group)
+        .aria_label(name)
+        .on_key_down(keep_return)
+        .child(group)
+}
+
+/// Keeps the key Return for the selected value of a choice. The library would perform the
+/// operation of the dialog.
+fn keep_return(event: &KeyDownEvent, window: &mut Window, _: &mut App) {
+    if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+        window.prevent_default();
+    }
 }

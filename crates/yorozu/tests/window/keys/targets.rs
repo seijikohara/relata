@@ -203,7 +203,7 @@ fn the_end_of_a_key_keeps_the_text(cx: &mut TestAppContext) {
     let server = desk.open_keys();
     desk.open_key("config:shop");
     desk.click("change-expiry");
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.write("5 s");
     desk.click("perform");
     desk.apply();

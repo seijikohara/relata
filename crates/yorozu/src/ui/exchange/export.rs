@@ -16,7 +16,6 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputState},
         spinner::Spinner,
-        tab::{Tab, TabBar},
         v_flex,
     },
     div,
@@ -32,7 +31,7 @@ use crate::{
     format,
     theme::BODY,
     ui::{
-        dialogs::{Explanation, form, input_field},
+        dialogs::{Explanation, choice, form, input_field},
         notices,
     },
 };
@@ -312,15 +311,16 @@ impl Render for Export {
         let position = self.kinds.iter().position(|kind| *kind == self.kind);
         let needs_name =
             self.kind == Kind::Insert && matches!(self.request.insert, Insert::Named(..));
-        let formats = TabBar::new("format")
-            .segmented()
-            .small()
-            .selected_index(position.unwrap_or_default())
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
+        let formats = choice(
+            "format",
+            "Format",
+            self.kinds.iter().map(|kind| kind.label()),
+            position,
+            cx.listener(|this, index: &usize, _, cx| {
                 this.kind = this.kinds[*index];
                 cx.notify();
-            }))
-            .children(self.kinds.iter().map(|kind| Tab::new().label(kind.label())));
+            }),
+        );
         v_flex()
             .gap_4()
             .child(Explanation(self.request.explanation.clone()))

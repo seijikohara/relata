@@ -4,10 +4,8 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement,
     ParentElement as _, Render, SharedString, Subscription, WeakEntity, Window,
     component::{
-        Sizable as _,
         form::Field,
         input::{Input, InputState, Textarea, TextareaState},
-        tab::{Tab, TabBar},
     },
     prelude::FluentBuilder as _,
     px,
@@ -16,7 +14,7 @@ use yorozu_core::{Data, KeyChange, KeyItems, KeyKind, KeyName, StreamEntry};
 
 use super::EXPIRY_EXAMPLE;
 use crate::ui::{
-    dialogs::{form, input_field},
+    dialogs::{choice, form, input_field},
     keys::{KeysTab, bytes, edits::score, json, period},
 };
 
@@ -240,29 +238,30 @@ impl Form {
         let selected = KeyKind::CREATABLE
             .iter()
             .position(|kind| *kind == self.kind);
-        let kinds = TabBar::new("key-kind")
-            .segmented()
-            .small()
-            .selected_index(selected.unwrap_or_default())
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
+        let kinds = choice(
+            "key-kind",
+            "Type",
+            KeyKind::CREATABLE.iter().map(KeyKind::name),
+            selected,
+            cx.listener(|this, index: &usize, _, cx| {
                 this.kind = KeyKind::CREATABLE[*index];
                 cx.notify();
-            }))
-            .children(KeyKind::CREATABLE.map(|kind| Tab::new().label(kind.name())));
+            }),
+        );
         Field::new().label("Type").child(kinds)
     }
 
     fn render_position(&self, cx: &mut Context<Self>) -> Field {
-        let positions = TabBar::new("element-position")
-            .segmented()
-            .small()
-            .selected_index(usize::from(self.is_first))
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
+        let positions = choice(
+            "element-position",
+            "Position",
+            ["At the end", "At the start"],
+            Some(usize::from(self.is_first)),
+            cx.listener(|this, index: &usize, _, cx| {
                 this.is_first = *index == 1;
                 cx.notify();
-            }))
-            .child(Tab::new().label("At the end"))
-            .child(Tab::new().label("At the start"));
+            }),
+        );
         Field::new().label("Position").child(positions)
     }
 

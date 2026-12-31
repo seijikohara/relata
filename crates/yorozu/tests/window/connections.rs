@@ -208,7 +208,7 @@ impl Desk<'_> {
     /// Gives the focus to the field for a URL, which is above the kinds of the databases.
     fn focus_url(&mut self) {
         self.act(|window, cx| {
-            let kind = window.within(("kinds", 0_usize)).find(0_usize).bounds();
+            let kind = window.within("kinds").find(0_usize).bounds();
             let field = kind.origin + point(px(60.), px(-22.));
             window.drag(field, field, cx);
         });

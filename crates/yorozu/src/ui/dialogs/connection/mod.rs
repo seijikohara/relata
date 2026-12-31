@@ -17,7 +17,6 @@ use gpui_kit::{
         form::Field,
         h_flex,
         input::{Input, InputContentType, InputEvent, InputState, Textarea, TextareaState},
-        tab::{Tab, TabBar},
         v_flex,
     },
     div,
@@ -29,7 +28,7 @@ use yorozu_core::{
     Tunnel,
 };
 
-use super::{Dialog, ask_to_discard, form};
+use super::{Dialog, ask_to_discard, choice, form};
 use crate::{
     assets::IconName,
     format,
@@ -41,20 +40,16 @@ use crate::{
 
 const WIDTH: f32 = 660.;
 const LABEL_WIDTH: f32 = 120.;
-/// The databases, in the order of the buttons. Each line has the buttons of one row.
-const KINDS: [&[DatabaseKind]; 2] = [
-    &[
-        DatabaseKind::Sql(Engine::PostgreSql),
-        DatabaseKind::Sql(Engine::MySql),
-        DatabaseKind::Sql(Engine::SqlServer),
-        DatabaseKind::Sql(Engine::Sqlite),
-    ],
-    &[
-        DatabaseKind::Store(StoreKind::MongoDb),
-        DatabaseKind::Store(StoreKind::Redis),
-        DatabaseKind::Store(StoreKind::Neo4j),
-        DatabaseKind::Store(StoreKind::Search),
-    ],
+/// The databases, in the order of the choice.
+const KINDS: [DatabaseKind; 8] = [
+    DatabaseKind::Sql(Engine::PostgreSql),
+    DatabaseKind::Sql(Engine::MySql),
+    DatabaseKind::Sql(Engine::SqlServer),
+    DatabaseKind::Sql(Engine::Sqlite),
+    DatabaseKind::Store(StoreKind::MongoDb),
+    DatabaseKind::Store(StoreKind::Redis),
+    DatabaseKind::Store(StoreKind::Neo4j),
+    DatabaseKind::Store(StoreKind::Search),
 ];
 const LOCAL_HOST: &str = "127.0.0.1";
 /// The port of Neo4j for encrypted requests. The default port accepts no encryption.
@@ -76,7 +71,7 @@ const SOURCES: [(Source, &str); 4] = [
     (Source::None, "No password"),
 ];
 
-/// The choices for the encryption, in the order of the buttons.
+/// The choices for the encryption, in the order of the choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Encryption {
     Verified,

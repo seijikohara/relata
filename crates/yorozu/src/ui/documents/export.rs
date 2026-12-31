@@ -21,12 +21,9 @@ use gpui_kit::{
         h_flex,
         spinner::Spinner,
         switch::Switch,
-        tab::{Tab, TabBar},
         v_flex,
     },
-    div,
-    prelude::FluentBuilder as _,
-    px,
+    div, px,
 };
 use tempfile::{Builder, NamedTempFile};
 use yorozu_core::{
@@ -39,7 +36,7 @@ use crate::{
     format,
     theme::BODY,
     ui::{
-        dialogs::{Explanation, form},
+        dialogs::{Explanation, choice, form},
         notices,
     },
 };
@@ -529,17 +526,18 @@ impl Render for Export {
                 .child(keep_types)
                 .description(effect)
         });
-        let formats = TabBar::new("format")
-            .segmented()
-            .small()
-            .selected_index(position.unwrap_or_default())
-            .when(!is_running, |this| {
-                this.on_click(cx.listener(|this, index: &usize, _, cx| {
+        let formats = choice(
+            "format",
+            "Format",
+            FileKind::ALL.map(FileKind::label),
+            position,
+            cx.listener(|this, index: &usize, _, cx| {
+                if !matches!(this.state, State::Running { .. }) {
                     this.kind = FileKind::ALL[*index];
                     cx.notify();
-                }))
-            })
-            .children(FileKind::ALL.map(|kind| Tab::new().label(kind.label())));
+                }
+            }),
+        );
         let problem = match &self.state {
             State::Failed(problem) => Some(problem.clone()),
             _ => None,

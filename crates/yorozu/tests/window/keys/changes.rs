@@ -149,7 +149,7 @@ fn a_key_gets_another_name_and_another_time(cx: &mut TestAppContext) {
     desk.click("perform");
     assert_eq!(desk.pending(), ["RENAMENX config:shop config:store"]);
     desk.click("change-expiry");
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.write("2 h");
     desk.click("perform");
     assert_eq!(desk.pending().len(), 2);
@@ -179,7 +179,7 @@ fn a_list_can_get_other_elements(cx: &mut TestAppContext) {
     for item in ["x", "y"] {
         desk.click("add-element");
         desk.write(item);
-        desk.select_tab("element-position", 1);
+        desk.select_value("element-position", 1);
         desk.click("perform");
     }
     assert_eq!(

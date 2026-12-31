@@ -32,11 +32,10 @@ fn the_key_tab_visits_the_settings_of_a_connection_from_the_top(cx: &mut TestApp
     let mut desk = Desk::new(cx);
     desk.press("cmd-n");
     assert_eq!(
-        desk.walk(21),
+        desk.walk(20),
         [
             "postgres://user@host:5432/database",
             "PostgreSQL",
-            "MongoDB",
             "Name in the sidebar",
             "Blue",
             "Teal",

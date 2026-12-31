@@ -57,18 +57,16 @@ impl Render for Form {
 
 impl Form {
     fn render_kinds(&self, cx: &mut Context<Self>) -> Field {
-        let rows = KINDS.into_iter().enumerate().map(|(number, kinds)| {
-            let selected = kinds.iter().position(|kind| *kind == self.kind);
-            TabBar::new(("kinds", number))
-                .segmented()
-                .small()
-                .when_some(selected, TabBar::selected_index)
-                .on_click(cx.listener(move |this, index: &usize, window, cx| {
-                    this.select_kind(kinds[*index], window, cx);
-                    this.forget_results(cx);
-                }))
-                .children(kinds.iter().map(|kind| Tab::new().label(kind.name())))
-        });
+        let kinds = choice(
+            "kinds",
+            "Database",
+            KINDS.map(DatabaseKind::name),
+            KINDS.iter().position(|kind| *kind == self.kind),
+            cx.listener(move |this, index: &usize, window, cx| {
+                this.select_kind(KINDS[*index], window, cx);
+                this.forget_results(cx);
+            }),
+        );
         let other_product = match self.kind {
             DatabaseKind::Store(StoreKind::Redis) => Some("The connection also works with Valkey."),
             DatabaseKind::Store(StoreKind::Search) => {
@@ -77,7 +75,7 @@ impl Form {
             _ => None,
         };
         field("Database")
-            .child(v_flex().gap_1().children(rows))
+            .child(kinds.py_1())
             .when_some(other_product, |field, text| {
                 field.description_fn(move |_, _| {
                     div()
@@ -206,16 +204,17 @@ impl Form {
         let selected = SOURCES
             .iter()
             .position(|(source, _)| *source == self.source);
-        let sources = TabBar::new("source")
-            .segmented()
-            .small()
-            .selected_index(selected.unwrap_or_default())
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
+        let sources = choice(
+            "source",
+            name,
+            SOURCES.map(|(_, label)| label),
+            selected,
+            cx.listener(|this, index: &usize, _, cx| {
                 this.source = SOURCES[*index].0;
                 this.has_automatic_source = false;
                 this.forget_results(cx);
-            }))
-            .children(SOURCES.map(|(_, label)| Tab::new().label(label)));
+            }),
+        );
         let detail = match self.source {
             Source::Keychain => Some(
                 Input::new(&self.password)
@@ -230,7 +229,7 @@ impl Form {
             .child(
                 v_flex()
                     .gap_1p5()
-                    .child(sources)
+                    .child(sources.py_1())
                     .children(detail.map(|input| input.small())),
             )
             .when(self.source == Source::Command, |field| {
@@ -245,15 +244,16 @@ impl Form {
         let selected = ENCRYPTIONS
             .iter()
             .position(|(encryption, _)| *encryption == self.encryption);
-        let choices = TabBar::new("encryption")
-            .segmented()
-            .small()
-            .selected_index(selected.unwrap_or_default())
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
+        let choices = choice(
+            "encryption",
+            "Encryption",
+            ENCRYPTIONS.map(|(_, label)| label),
+            selected,
+            cx.listener(|this, index: &usize, _, cx| {
                 this.encryption = ENCRYPTIONS[*index].0;
                 this.forget_results(cx);
-            }))
-            .children(ENCRYPTIONS.map(|(_, label)| Tab::new().label(label)));
+            }),
+        );
         let is_readable = self.sends_readable_password(cx);
         let (detail, explanation) = match self.encryption {
             Encryption::Verified => {
@@ -275,7 +275,7 @@ impl Form {
             ),
         };
         field("Encryption")
-            .child(v_flex().gap_1p5().child(choices).children(detail))
+            .child(v_flex().gap_1p5().child(choices.py_1()).children(detail))
             .when_some(explanation, Field::description)
     }
 

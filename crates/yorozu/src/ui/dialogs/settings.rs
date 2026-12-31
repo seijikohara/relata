@@ -9,7 +9,6 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
         h_flex,
-        radio::{Radio, RadioGroup},
         setting::{
             SettingField, SettingGroup, SettingItem, SettingPage, Settings as Pages, SettingsState,
         },
@@ -18,7 +17,7 @@ use gpui_kit::{
     div, img, px, rems,
 };
 
-use super::Dialog;
+use super::{Dialog, choice};
 use crate::{
     actions::{LargerText, ResetTextSize, SmallerText, WEBSITE, WINDOW_CONTEXT},
     assets::{APP_ICON, IconName},
@@ -241,28 +240,12 @@ fn select_number(
     };
     let description = explanation.clone();
     let field = SettingField::render(move |_, _, _| {
-        let radios = choices.iter().enumerate().map(|(index, choice)| {
-            Radio::new((id, index))
-                .small()
-                .text_size(BODY)
-                .label(format::digits(*choice))
-        });
-        let group = RadioGroup::horizontal(id)
-            .gap_x_4()
-            .gap_y_1p5()
-            .children(radios)
-            .selected_index(selected)
-            .on_change(move |index: &usize, _, cx| {
-                let choice = choices[*index];
-                Settings::update(cx, |values| set(values, choice));
-            });
-        // The component `RadioGroup` has no name and no description for VoiceOver.
-        div()
-            .id(SharedString::from(format!("{id}-options")))
-            .role(Role::Group)
-            .aria_label(title)
-            .aria_description(description.clone())
-            .child(group)
+        let numbers = choices.iter().map(|choice| format::digits(*choice));
+        choice(id, title, numbers, selected, move |index, _, cx| {
+            let choice = choices[*index];
+            Settings::update(cx, |values| set(values, choice));
+        })
+        .aria_description(description.clone())
     });
     SettingItem::new(title, field)
         .id(title)

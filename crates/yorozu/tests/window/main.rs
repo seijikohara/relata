@@ -242,6 +242,11 @@ impl<'a> Desk<'a> {
         self.act(|window, cx| window.within(bar).click(index, cx));
     }
 
+    /// Clicks a value of a choice in a dialog.
+    fn select_value(&mut self, choice: &'static str, index: usize) {
+        self.act(|window, cx| window.within(choice).click(index, cx));
+    }
+
     /// Clicks the control in a header that changes the order of the rows.
     fn click_sort(&mut self, column: usize) {
         self.act(|window, cx| window.click(("icon-sort", column), cx));

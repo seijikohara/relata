@@ -60,9 +60,9 @@ impl Desk<'_> {
 fn every_change_applies_at_once(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.press("cmd-,");
-    desk.click(("page-size", 0_usize));
+    desk.select_value("page-size", 0);
     desk.select_page(SQL);
-    desk.click(("result-limit", 3_usize));
+    desk.select_value("result-limit", 3);
     desk.act(|window, cx| window.within("Uppercase keywords").click("check", cx));
     let expected = Values {
         page_size: 200,
@@ -128,7 +128,7 @@ fn a_saved_number_outside_the_choices_can_change(cx: &mut TestAppContext) {
     let tree = desk.accessibility_tree().to_string();
     assert!(tree.contains("The saved number is 300."), "{tree}");
     // The number of a new installation is not selected, so a click selects it.
-    desk.click(("page-size", 1_usize));
+    desk.select_value("page-size", 1);
     assert_eq!(desk.values().page_size, 500);
 }
 

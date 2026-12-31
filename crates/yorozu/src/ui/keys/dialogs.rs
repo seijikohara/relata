@@ -9,10 +9,8 @@ use gpui_kit::{
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window,
     component::{
-        Sizable as _,
         form::Field,
         input::{Input, InputState},
-        tab::{Tab, TabBar},
     },
     div,
     prelude::FluentBuilder as _,
@@ -29,7 +27,7 @@ use super::{
 };
 use crate::{
     theme::BODY,
-    ui::dialogs::{Dialog, form, input_field},
+    ui::dialogs::{Dialog, choice, form, input_field},
 };
 
 const EXPIRY_EXAMPLE: &str = "30 min";
@@ -109,19 +107,19 @@ impl Render for ExpiryForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_empty = self.time.read(cx).value().is_empty();
         let problem = self.read(cx).err().filter(|_| !is_empty);
-        let choice = TabBar::new("expiry-choice")
-            .segmented()
-            .small()
-            .selected_index(usize::from(self.has_end))
-            .on_click(cx.listener(|this, index: &usize, window, cx| {
+        let expiry = choice(
+            "expiry-choice",
+            "Expiry",
+            ["Keep the key", "Delete the key after a time"],
+            Some(usize::from(self.has_end)),
+            cx.listener(|this, index: &usize, window, cx| {
                 this.has_end = *index == 1;
                 if this.has_end {
                     this.time.update(cx, |time, cx| time.focus(window, cx));
                 }
                 cx.notify();
-            }))
-            .child(Tab::new().label("Keep the key"))
-            .child(Tab::new().label("Delete the key after a time"));
+            }),
+        );
         let time = input_field(
             "Time until the server deletes the key",
             Input::new(&self.time),
@@ -130,7 +128,7 @@ impl Render for ExpiryForm {
         .visible(self.has_end);
         form()
             .child(target(&self.name))
-            .child(Field::new().label("Expiry").child(choice))
+            .child(Field::new().label("Expiry").child(expiry))
             .child(time.when_some(problem, Field::error))
     }
 }

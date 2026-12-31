@@ -26,10 +26,10 @@ fn a_second_click_on_the_time_returns_to_its_field(cx: &mut TestAppContext) {
     // The key Return selects the value again, and changes nothing.
     desk.press("enter");
     assert!(desk.has_dialog());
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.write("2 h");
     desk.press("tab");
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.press("cmd-a");
     desk.write("3 h");
     desk.click("perform");
@@ -51,4 +51,18 @@ fn a_key_needs_a_name(cx: &mut TestAppContext) {
     desk.press("enter");
     assert!(!desk.has_dialog());
     assert_eq!(desk.pending(), ["RENAMENX config:shop config:store"]);
+}
+
+#[gpui_kit::test]
+fn the_arrow_keys_select_a_value(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    desk.open_keys();
+    desk.open_key("page:home");
+    desk.click("change-expiry");
+    desk.walk(2);
+    // The field for the time appears, and gets the focus.
+    desk.press("right");
+    desk.write("2 h");
+    desk.press("enter");
+    assert_eq!(desk.pending(), ["PEXPIRE page:home 7200000"]);
 }
