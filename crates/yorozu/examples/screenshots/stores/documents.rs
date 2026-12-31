@@ -113,8 +113,7 @@ impl Collections {
 
     /// Adds a document, and returns its identifier.
     pub fn insert(&mut self, database: &str, name: &str, document: &Data) -> Data {
-        self.next += 1;
-        let document = changes::with_id(document, self.next);
+        let document = changes::settle(document.clone(), true, &mut self.next);
         let id = id_of(&document);
         self.documents_mut(database, name).push(document);
         id
@@ -257,6 +256,10 @@ impl Documents for Sample<Collections> {
                 .filter(|document| fits(document, &conditions));
             Ok(found.count() as u64)
         })
+    }
+
+    fn settle(&self, content: Data, is_new: bool) -> Result<Data, Error> {
+        Ok(changes::settle(content, is_new, &mut self.data().next))
     }
 
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {

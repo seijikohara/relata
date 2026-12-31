@@ -12,6 +12,10 @@ use crate::{
 
 /// The field that identifies a document.
 pub(super) const ID: &str = "_id";
+/// The explanation for a new document without an identifier. The server would choose one, and
+/// the reversal could not find the document.
+const NO_ID: &str = "The new document has no field _id, so Yorozu could not undo the change. Add \
+                     the field, for example _id: ObjectId().";
 
 /// A change, and the command for it.
 #[derive(Debug)]
@@ -42,21 +46,27 @@ pub(super) fn check(place: &Place, changes: &[DocumentChange]) -> Result<(), Err
     Err(Error::NotPossible(text.to_owned()))
 }
 
-/// Calculates the values of a change that would be different for each command, and adds the
-/// identifier to a new document. The reversal needs the values that the server received.
+/// Calculates the values of a content that would be different for each command, and adds the
+/// identifier to a new document. The user then sees the same identifier that the server
+/// stores.
+pub(super) fn settle(content: Data, is_new: bool) -> Result<Data, Error> {
+    let mut content = values::settle(content).map_err(Error::NotPossible)?;
+    if let Data::Object(fields) = &mut content
+        && is_new
+        && field(fields, ID).is_none()
+    {
+        let id = Data::typed("ObjectId", [Data::Text(ObjectId::new().to_hex())]);
+        fields.insert(0, (ID.to_owned(), id));
+    }
+    Ok(content)
+}
+
+/// Calculates the values of a change that would be different for each command. The reversal
+/// needs the values that the server received.
 pub(super) fn settled(change: &DocumentChange) -> Result<DocumentChange, Error> {
-    let settle = |value: &Data| values::settle(value.clone()).map_err(Error::NotPossible);
+    let settle = |value: &Data| settle(value.clone(), false);
     Ok(match change {
-        DocumentChange::Insert(value) => {
-            let mut value = settle(value)?;
-            if let Data::Object(fields) = &mut value
-                && field(fields, ID).is_none()
-            {
-                let id = Data::typed("ObjectId", [Data::Text(ObjectId::new().to_hex())]);
-                fields.insert(0, (ID.to_owned(), id));
-            }
-            DocumentChange::Insert(value)
-        }
+        DocumentChange::Insert(value) => DocumentChange::Insert(settle(value)?),
         DocumentChange::Replace { before, after } => DocumentChange::Replace {
             before: before.clone(),
             after: settle(after)?,
@@ -97,7 +107,8 @@ fn is_adjusted(change: &DocumentChange) -> bool {
 fn insert(collection: &str, value: &Data) -> Result<Step, Error> {
     let value = id_first(value)?;
     let document = to_document(&value)?;
-    let id = value.get(ID).cloned().unwrap_or(Data::Null);
+    let id = value.get(ID).cloned();
+    let id = id.ok_or_else(|| Error::NotPossible(NO_ID.to_owned()))?;
     Ok(Step {
         text: Some(text(collection, "insertOne", &[document.clone().into()])),
         command: Some(doc! { "insert": collection, "documents": [document] }),
@@ -119,7 +130,11 @@ fn delete(collection: &str, document: &Document) -> Result<Step, Error> {
         text: Some(text(collection, "deleteOne", &arguments)),
         command: Some(doc! { "delete": collection, "deletes": [change] }),
         subject: subject(&document.id),
-        undo: Some(DocumentChange::Insert(document.value.clone())),
+        // A collection of the server itself can have documents without an identifier.
+        undo: document
+            .value
+            .get(ID)
+            .map(|_| DocumentChange::Insert(document.value.clone())),
     })
 }
 
@@ -400,24 +415,13 @@ mod tests {
 
     #[test]
     fn every_change_has_an_opposite() {
-        let insert = DocumentChange::Insert(Data::parse(r#"{"a": 1}"#).unwrap());
-        let plan = step(&orders(), &insert).unwrap();
-        assert_eq!(
-            plan.text.as_deref(),
-            Some(r#"db.orders.insertOne({"a": 1})"#)
-        );
-        let insert = settled(&insert).unwrap();
+        let insert = DocumentChange::Insert(Data::parse(r#"{"_id": 1, "a": 1}"#).unwrap());
         let undo = step(&orders(), &insert).unwrap().undo.unwrap();
         let DocumentChange::Delete(document) = &undo else {
             panic!("{undo:?}");
         };
-        assert_eq!(document.id.type_name(), "ObjectId");
+        assert_eq!(document.id, Data::integer(1));
         assert_eq!(step(&orders(), &undo).unwrap().undo, Some(insert));
-        let text = step(&orders(), &undo).unwrap().text.unwrap();
-        assert!(
-            text.starts_with(r#"db.orders.deleteOne({"_id": {"$eq": ObjectId("#),
-            "{text}"
-        );
 
         let change = update(r#"{"_id": 1, "a": 1}"#, r#"{"_id": 1, "b": 1}"#).undo;
         let back = step(&orders(), &change.unwrap()).unwrap();
@@ -442,10 +446,42 @@ mod tests {
     }
 
     #[test]
+    fn a_new_document_gets_its_identifier_before_the_review() {
+        let parse = |text: &str| Data::parse(text).unwrap();
+        let new = settle(parse("{ a: 1 }"), true).unwrap();
+        let id = new.get(ID).unwrap().clone();
+        assert_eq!(id.type_name(), "ObjectId");
+        assert_eq!(new.fields().unwrap()[0].0, ID);
+        // The identifier stays after another change of the new document.
+        assert_eq!(settle(new.clone(), true).unwrap(), new);
+        let plan = step(&orders(), &DocumentChange::Insert(new)).unwrap();
+        let expected = format!(
+            r#"db.orders.insertOne({{"_id": {}, "a": 1}})"#,
+            id.to_text()
+        );
+        assert_eq!(plan.text.unwrap(), expected);
+        // The user can choose another identifier, and also null.
+        for text in ["{ a: 1, _id: 7 }", "{ _id: null }"] {
+            assert_eq!(settle(parse(text), true).unwrap(), parse(text));
+        }
+        // An existing document cannot get another identifier.
+        assert_eq!(settle(parse("{ a: 1 }"), false).unwrap(), parse("{ a: 1 }"));
+    }
+
+    #[test]
+    fn a_new_document_needs_its_identifier() {
+        let insert = DocumentChange::Insert(Data::parse("{ a: 1 }").unwrap());
+        for change in [settled(&insert).unwrap(), insert] {
+            let error = step(&orders(), &change).unwrap_err();
+            assert_eq!(error, Error::NotPossible(NO_ID.to_owned()));
+        }
+    }
+
+    #[test]
     fn a_change_calculates_its_values_once() {
-        let new = "{ a: ISODate(), b: [new Date(), { c: UUID() }], d: DBRef('x', ObjectId()) }";
+        let new = "{ _id: ObjectId(), a: ISODate(), b: [new Date(), { c: UUID() }], d: DBRef('x', ObjectId()) }";
         let insert = DocumentChange::Insert(Data::parse(new).unwrap());
-        let after = format!("{{ _id: 1, {}", &new[1..]);
+        let after = new.replace("_id: ObjectId()", "_id: 1");
         let replace = DocumentChange::Replace {
             before: document("{ _id: 1, a: 1 }"),
             after: Data::parse(&after).unwrap(),

@@ -99,9 +99,11 @@ impl DocumentsTab {
         Ok(())
     }
 
-    fn settled(&self, value: Data) -> Result<Data, String> {
+    /// Returns the content that the user reviews and that the database gets. A new document
+    /// can get its identifier here.
+    fn settled(&self, value: Data, is_new: bool) -> Result<Data, String> {
         documents(&self.store)
-            .and_then(|all| all.settle(value))
+            .and_then(|all| all.settle(value, is_new))
             .map_err(|error| error.to_string())
     }
 
@@ -116,7 +118,7 @@ impl DocumentsTab {
         value: Data,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let value = Arc::new(self.settled(value)?);
+        let value = Arc::new(self.settled(value, matches!(key, Key::New(_)))?);
         let change = match key {
             Key::New(number) => Change::Added {
                 number: *number,
@@ -163,7 +165,7 @@ impl DocumentsTab {
         for value in values {
             changes.push(Change::Added {
                 number: self.pending.take_number(),
-                value: Arc::new(self.settled(value)?),
+                value: Arc::new(self.settled(value, true)?),
             });
         }
         let first = changes.first().map(Change::key);

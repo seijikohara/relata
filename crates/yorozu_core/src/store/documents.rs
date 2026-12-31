@@ -43,7 +43,8 @@ pub struct DocumentPage {
 /// A change of one document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentChange {
-    /// Adds a document. A node or a relationship of the value has no identifier.
+    /// Adds a document with the content of [`Documents::settle`]. A node or a relationship of
+    /// the value has no identifier.
     Insert(Data),
     /// Replaces the content of a document.
     Replace {
@@ -92,10 +93,14 @@ pub trait Documents: Send + Sync {
     /// `ObjectId()` or the current time. The caller settles a content before it creates a
     /// [`DocumentChange`], so the plan, the change, and its reversal contain the same value.
     ///
+    /// `is_new` tells that the content is for [`DocumentChange::Insert`]. A new document then
+    /// gets its identifier if the database needs one before the change.
+    ///
     /// # Errors
     ///
     /// Returns an error if the content is not valid for the database.
-    fn settle(&self, content: Data) -> Result<Data, Error> {
+    fn settle(&self, content: Data, is_new: bool) -> Result<Data, Error> {
+        let _ = is_new;
         Ok(content)
     }
 

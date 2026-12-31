@@ -4,7 +4,11 @@ use yorozu_core::{
     ChangeReport, Data, Document, DocumentChange, Error, Fields, Place, PlaceKind, field,
 };
 
-use super::{Collections, ID, content, id_of};
+use super::{super::shop::NOW, Collections, ID, content, id_of};
+
+/// The explanation for a new document that the app did not settle.
+const NO_ID: &str = "The new document has no field _id, so Yorozu could not undo the change. Add \
+                     the field, for example _id: ObjectId().";
 
 /// The rules for the comparison of texts. Every command of the app contains them.
 const OPTIONS: &str = r#"{"collation": {"locale": "simple"}}"#;
@@ -34,15 +38,57 @@ pub fn check(place: &Place, changes: &[DocumentChange]) -> Result<(), Error> {
     Err(Error::NotPossible(text.to_owned()))
 }
 
-/// Adds the identifier to a new document.
-pub fn with_id(document: &Data, number: usize) -> Data {
-    let mut fields = document.fields().cloned().unwrap_or_default();
-    match fields.iter().position(|(name, _)| name == ID) {
-        // The server moves the identifier to the start.
-        Some(position) => fields[..=position].rotate_right(1),
-        None => fields.insert(0, (ID.to_owned(), content::new_id(number))),
+/// Calculates the values such as `ObjectId()`, and adds the identifier to a new document. The
+/// values come from a counter, so every image of the app is equal.
+pub fn settle(content: Data, is_new: bool, next: &mut usize) -> Data {
+    let mut content = calculate(content, next);
+    if let Data::Object(fields) = &mut content
+        && is_new
+        && field(fields, ID).is_none()
+    {
+        *next += 1;
+        fields.insert(0, (ID.to_owned(), content::new_id(*next)));
     }
-    Data::Object(fields)
+    content
+}
+
+fn calculate(content: Data, next: &mut usize) -> Data {
+    match content {
+        Data::Typed(typed) if typed.arguments.is_empty() => match typed.name.as_str() {
+            "ObjectId" => {
+                *next += 1;
+                content::new_id(*next)
+            }
+            "UUID" => {
+                *next += 1;
+                content::new_uuid(*next)
+            }
+            "Date" | "ISODate" => content::date(NOW),
+            _ => Data::Typed(typed),
+        },
+        Data::Array(parts) => {
+            let parts = parts.into_iter().map(|part| calculate(part, next));
+            Data::Array(parts.collect())
+        }
+        Data::Object(fields) => {
+            let fields = fields.into_iter();
+            Data::Object(
+                fields
+                    .map(|(name, value)| (name, calculate(value, next)))
+                    .collect(),
+            )
+        }
+        content => content,
+    }
+}
+
+/// Moves the identifier to the start, as the server does.
+fn id_first(value: &Data) -> Result<Data, Error> {
+    let mut fields = fields_of(value)?.clone();
+    let position = fields.iter().position(|(name, _)| name == ID);
+    let position = position.ok_or_else(|| Error::NotPossible(NO_ID.to_owned()))?;
+    fields[..=position].rotate_right(1);
+    Ok(Data::Object(fields))
 }
 
 /// Creates the command for a change.
@@ -52,11 +98,11 @@ pub fn step(place: &Place, change: &DocumentChange) -> Result<Step, Error> {
     };
     match change {
         DocumentChange::Insert(value) => {
-            fields_of(value)?;
+            let value = id_first(value)?;
             Ok(Step {
                 text: command("insertOne", &value.to_text()),
                 fields: None,
-                undo: DocumentChange::Delete(as_document(value.clone())),
+                undo: DocumentChange::Delete(as_document(value)),
             })
         }
         DocumentChange::Delete(document) => Ok(Step {
@@ -216,8 +262,7 @@ fn apply_one(
 ) -> Result<DocumentChange, Error> {
     let step = step(place, change)?;
     if let DocumentChange::Insert(value) = change {
-        data.next += 1;
-        let document = with_id(value, data.next);
+        let document = id_first(value)?;
         let id = id_of(&document);
         let documents = data.documents_mut(place.root(), place.name());
         if documents.iter().any(|document| id_of(document) == id) {

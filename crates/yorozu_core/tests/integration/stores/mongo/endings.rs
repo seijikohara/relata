@@ -240,7 +240,10 @@ fn of_mongo_restore_a_calculated_value() {
         "{ _id: ObjectId(), at: new Date(), list: [ISODate(), UUID()] }",
         "{ _id: 1, a: ISODate(), b: { c: ObjectId() } }",
     ];
-    let settle = |text: &str| store.documents().unwrap().settle(data(text)).unwrap();
+    let settle = |text: &str| {
+        let documents = store.documents().unwrap();
+        documents.settle(data(text), true).unwrap()
+    };
     // The first contents are the ones that the user confirmed.
     for [new, after] in [texts.map(settle), texts.map(data)] {
         let changes = [

@@ -204,7 +204,7 @@ fn the_documents_change_after_the_review_and_go_back(cx: &mut TestAppContext) {
     let id = old[0].id.to_text();
     let changes = vec![
         stock(&old[0], 1_001),
-        DocumentChange::Insert(Data::parse("{sku: 'new'}").unwrap()),
+        DocumentChange::Insert(Data::parse("{_id: 1, sku: 'new'}").unwrap()),
         DocumentChange::Delete(old[1].clone()),
     ];
     let events = desk.review(CATALOG, DocumentChanges(products()), changes);
@@ -215,7 +215,7 @@ fn the_documents_change_after_the_review_and_go_back(cx: &mut TestAppContext) {
     );
     assert_eq!(
         desk.change(1).unwrap(),
-        "Add New document\nsku, after: \"new\""
+        "Add New document\n_id, after: 1\nsku, after: \"new\""
     );
     let deletion = desk.change(2).unwrap();
     assert!(deletion.starts_with("Delete "), "{deletion}");

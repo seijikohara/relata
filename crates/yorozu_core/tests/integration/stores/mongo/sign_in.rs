@@ -184,11 +184,12 @@ fn of_mongo_sends_a_change_once_after_a_new_password() {
     let password = Password::command(format!("cat '{}'", file.display()));
     let store = DataStore::open(server.profile(), password, &Control::default()).unwrap();
     let place = collection("shop", "orders");
-    // The server would accept a repeated document, because it has no identifier.
-    let content = Data::parse("{ a: 1 }").unwrap();
     let insert = || {
-        let changes = [DocumentChange::Insert(content.clone())];
         let (documents, permit) = (store.documents().unwrap(), store.permit().unwrap());
+        // The server would accept a repeated document, because each one has a new identifier.
+        let content = Data::parse("{ a: 1 }").unwrap();
+        let content = documents.settle(content, true).unwrap();
+        let changes = [DocumentChange::Insert(content)];
         let report = documents.apply(&place, &changes, permit, &Control::default());
         report.map(|report| (report.applied, report.failure))
     };

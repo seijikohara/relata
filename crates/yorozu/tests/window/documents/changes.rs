@@ -82,7 +82,10 @@ fn the_steps_go_back_and_return(cx: &mut TestAppContext) {
     desk.select_document(0, "name");
     desk.press("cmd-d");
     assert_eq!(desk.document_count(), count + 1);
-    assert_eq!(desk.document_value(count, "_id"), None);
+    // The copy has an identifier of its own before the review.
+    let id = desk.document_value(count, "_id").unwrap();
+    assert_eq!(id.type_name(), "ObjectId");
+    assert_ne!(desk.document_value(0, "_id"), Some(id));
     desk.select_document(0, "name");
     desk.press("cmd-backspace");
     desk.select_document(1, "name");
@@ -146,6 +149,33 @@ fn the_text_of_a_document_becomes_a_change(cx: &mut TestAppContext) {
         .iter()
         .find(|product| product.get("name") == Some(&Data::text("Lamp")));
     assert_eq!(lamp.unwrap().get("_id"), Some(&Data::text("new")));
+}
+
+#[gpui_kit::test]
+fn the_review_shows_the_identifier_of_a_new_document(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_products();
+    desk.click("add-document");
+    desk.write_text("{name: \"Lamp\", tags: [], at: new Date()}");
+    let row = desk.document_count() - 1;
+    let id = desk.document_value(row, "_id").unwrap();
+    // A later change does not give the document another identifier.
+    desk.edit_document(row, "name", "Lantern");
+    assert_eq!(desk.document_value(row, "_id"), Some(id.clone()));
+    let time = desk.document_value(row, "at").unwrap().to_text();
+    assert!(time.starts_with("ISODate(\""), "{time}");
+
+    desk.press("cmd-s");
+    desk.click("copy-commands");
+    let commands = desk.cx.read_from_clipboard().unwrap().text().unwrap();
+    let id_text = id.to_text();
+    assert!(
+        commands.contains(&format!("{{\"_id\": {id_text}, \"name\": \"Lantern\"")),
+        "{commands}"
+    );
+    desk.click("apply-changes");
+    let documents = server.documents_of(&collection(PRODUCTS));
+    assert_eq!(documents.last().unwrap().get("_id"), Some(&id));
 }
 
 #[gpui_kit::test]

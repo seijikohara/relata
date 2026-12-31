@@ -114,8 +114,8 @@ impl Documents for Mongo {
         })
     }
 
-    fn settle(&self, content: Data) -> Result<Data, Error> {
-        values::settle(content).map_err(Error::NotPossible)
+    fn settle(&self, content: Data, is_new: bool) -> Result<Data, Error> {
+        changes::settle(content, is_new)
     }
 
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {

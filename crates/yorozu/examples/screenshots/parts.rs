@@ -116,7 +116,7 @@ impl Scene<'_> {
         let documents = page.documents;
         let mut changes: Vec<DocumentChange> = documents[..2].iter().map(move_away).collect();
         let new = Data::parse(r#"{name: "Kai Lund", city: "Kobe", tags: ["new", "newsletter"]}"#)?;
-        changes.push(DocumentChange::Insert(new));
+        changes.push(DocumentChange::Insert(server.settle(new, true)?));
         changes.push(DocumentChange::Delete(documents[2].clone()));
         server.change(&place, &documents[1].id, "city", Data::text("Nara"));
         self.review(CATALOG, DocumentChanges(place), changes)?;

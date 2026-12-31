@@ -208,7 +208,7 @@ impl Pending {
     }
 }
 
-/// Returns the content of a copy. The database gives the copy an identifier of its own.
+/// Returns the content of a copy without the identifier. The copy gets one of its own.
 pub fn copy_of(value: &Data) -> Data {
     match value {
         Data::Object(fields) => {

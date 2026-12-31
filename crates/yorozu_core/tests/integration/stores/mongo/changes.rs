@@ -27,6 +27,12 @@ fn insert(text: &str) -> DocumentChange {
     DocumentChange::Insert(data(text))
 }
 
+/// Adds a document that gets its identifier from Yorozu.
+fn insert_new(store: &DataStore, text: &str) -> DocumentChange {
+    let documents = store.documents().unwrap();
+    DocumentChange::Insert(documents.settle(data(text), true).unwrap())
+}
+
 /// Reads the documents of a place as Yorozu shows them.
 fn read(store: &DataStore, place: &Place) -> Vec<Document> {
     let query = DocumentQuery {
@@ -69,7 +75,10 @@ fn apply_every_change(server: &Mongo, is_atomic: bool) {
     let store = server.open();
     let shown = read(&store, &place);
     let changes = [
-        insert(r#"{"name": "new", "at": ISODate("2026-01-02T03:04:05Z")}"#),
+        insert_new(
+            &store,
+            r#"{"name": "new", "at": ISODate("2026-01-02T03:04:05Z")}"#,
+        ),
         insert(r#"{"_id": 9, "size": NumberDecimal("1.5")}"#),
         // Only some fields change.
         replace(
@@ -274,6 +283,16 @@ fn of_mongo_follow_the_rules_of_the_place() {
     let view = Place::new(PlaceKind::View, [database, "names"]);
     assert_eq!(read(&store, &view), read(&store, &items));
     let change = [insert(r#"{"a": 1}"#)];
+    // The server would choose the identifier, and Yorozu could not undo the change.
+    let before = find(&server, &items, doc! {});
+    for error in [
+        documents.plan(&items, &change).unwrap_err(),
+        apply(&store, &items, &change).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("no field _id"), "{error}");
+    }
+    assert_eq!(find(&server, &items, doc! {}), before);
+    let change = [insert_new(&store, r#"{"a": 1}"#)];
     assert!(matches!(
         documents.plan(&view, &change),
         Err(Error::NotPossible(_))
@@ -289,7 +308,10 @@ fn of_mongo_follow_the_rules_of_the_place() {
     let report = apply(
         &store,
         &heat,
-        &[insert(r#"{"at": ISODate("2026-01-01"), "t": 20}"#)],
+        &[insert_new(
+            &store,
+            r#"{"at": ISODate("2026-01-01"), "t": 20}"#,
+        )],
     );
     let report = report.unwrap();
     assert_eq!((report.applied, report.undo), (1, Vec::new()));

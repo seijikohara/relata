@@ -44,7 +44,7 @@ fn put(document: &mut Data, name: &str, value: Data) {
     }
 }
 
-fn date(seconds: i64) -> Data {
+pub fn date(seconds: i64) -> Data {
     let text = format!("{}.000Z", shop::time(seconds));
     Data::typed("ISODate", [Data::Text(text)])
 }
@@ -63,6 +63,12 @@ fn object_id(seconds: i64, group: Group, number: usize) -> Data {
 /// Creates the identifier of a document that a user adds.
 pub fn new_id(number: usize) -> Data {
     object_id(NOW, Group::New, number)
+}
+
+/// Creates the value of the call `UUID()`.
+pub fn new_uuid(number: usize) -> Data {
+    let text = format!("6f1c2b9e-0a4d-4c1b-8e57-{number:012x}");
+    Data::typed("UUID", [Data::Text(text)])
 }
 
 fn customer_id(customer: &Customer) -> Data {

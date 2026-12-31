@@ -133,9 +133,12 @@ fn a_change_has_the_text_of_the_shell_and_a_way_back() {
     let server = DocumentServer::new();
     let place = collection("customers");
     let customer = read(&server, "customers", &query("name: 'Mina Sato'", &[], 1)).remove(0);
+    let new = Data::parse("{name: 'Kai Lund'}").unwrap();
+    let new = server.settle(new, true).unwrap();
+    let new_id = new.get("_id").unwrap().to_text();
     let changes = [
         replace(&customer, "city", Some(Data::text("Osaka"))),
-        DocumentChange::Insert(Data::parse("{name: 'Kai Lund'}").unwrap()),
+        DocumentChange::Insert(new),
     ];
     let plan = Documents::plan(&server, &place, &changes).unwrap();
     assert!(!plan.is_atomic);
@@ -147,7 +150,7 @@ fn a_change_has_the_text_of_the_shell_and_a_way_back() {
             format!(
                 r#"db.customers.updateOne({{"_id": {{"$eq": {id}}}, "$expr": {{"$and": [{{"$eq": ["$city", {{"$literal": {city}}}]}}]}}}}, {{"$set": {{"city": "Osaka"}}}}, {{"collation": {{"locale": "simple"}}}})"#
             ),
-            r#"db.customers.insertOne({"name": "Kai Lund"})"#.to_owned(),
+            format!(r#"db.customers.insertOne({{"_id": {new_id}, "name": "Kai Lund"}})"#),
         ]
     );
     let report = apply(&server, &place, &changes).unwrap();
@@ -163,6 +166,23 @@ fn a_change_has_the_text_of_the_shell_and_a_way_back() {
     assert_eq!(report.applied, 2);
     assert_eq!(stored("name: 'Mina Sato'"), [customer]);
     assert!(stored("name: 'Kai Lund'").is_empty());
+}
+
+#[test]
+fn a_new_document_needs_its_identifier() {
+    let server = DocumentServer::new();
+    let place = collection("customers");
+    let new = Data::parse("{name: 'Kai Lund'}").unwrap();
+    assert_eq!(server.settle(new.clone(), false), Ok(new.clone()));
+    let settled = server.settle(new.clone(), true).unwrap();
+    assert_eq!(server.settle(settled.clone(), true), Ok(settled));
+    let change = [DocumentChange::Insert(new)];
+    for error in [
+        Documents::plan(&server, &place, &change).unwrap_err(),
+        apply(&server, &place, &change).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("no field _id"), "{error}");
+    }
 }
 
 #[test]
@@ -206,7 +226,8 @@ fn a_view_and_a_time_series_refuse_changes() {
     let server = DocumentServer::new();
     let view = Place::new(PlaceKind::View, ["shop", "order_totals"]);
     let series = Place::new(PlaceKind::TimeSeries, ["shop", "page_views"]);
-    let insert = DocumentChange::Insert(Data::parse("{duration_ms: 5}").unwrap());
+    let new = Data::parse("{duration_ms: 5}").unwrap();
+    let insert = DocumentChange::Insert(server.settle(new, true).unwrap());
     let problem = |place: &Place, change: &DocumentChange| {
         let result = Documents::plan(&server, place, std::slice::from_ref(change));
         result.unwrap_err().to_string()

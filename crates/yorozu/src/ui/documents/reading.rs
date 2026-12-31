@@ -205,18 +205,21 @@ impl DocumentsTab {
         let Ok(documents) = documents(&self.store) else {
             return;
         };
-        let refusal = |change: DocumentChange| {
-            let plan = documents.plan(&self.place, &[change]);
+        let refusal = |change: Result<DocumentChange, Error>| {
+            let plan = change.and_then(|change| documents.plan(&self.place, &[change]));
             plan.err()
                 .map(|error| SharedString::from(error.to_string()))
         };
         // A part of a graph without its properties is possibly not complete.
         let insert = (!self.is_graph())
-            .then(|| refusal(DocumentChange::Insert(self.blank())))
+            .then(|| {
+                let blank = documents.settle(self.blank(), true);
+                refusal(blank.map(DocumentChange::Insert))
+            })
             .flatten();
         let first = self.content.documents.first();
-        let change =
-            first.and_then(|stored| refusal(DocumentChange::Delete((*stored.document).clone())));
+        let change = first.map(|stored| Ok(DocumentChange::Delete((*stored.document).clone())));
+        let change = change.and_then(refusal);
         self.refusals = Refusals {
             change: change.or_else(|| insert.clone()),
             insert,
