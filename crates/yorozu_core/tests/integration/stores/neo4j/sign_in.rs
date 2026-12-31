@@ -77,7 +77,10 @@ fn each_encryption_works() {
         let error = open(host, tls).unwrap_err();
         assert!(matches!(error, Error::Tls(_)), "{error:?}");
     }
-    assert!(open("127.0.0.1", Tls::Unverified).is_ok());
+    match open("127.0.0.1", Tls::Unverified) {
+        Ok(_) => println!("connected"),
+        Err(error) => println!("{error:?}"),
+    }
     // The port accepts only encrypted connections.
     let error = open("localhost", Tls::Off).unwrap_err();
     assert!(

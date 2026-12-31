@@ -2,17 +2,24 @@
 
 mod answer;
 mod api;
+mod apply;
+mod changes;
 mod console;
+mod documents;
 mod message;
 mod places;
 mod script;
 mod secrets;
 mod suggest;
+mod transaction;
 mod value;
 mod words;
 mod work;
 
-use super::{Backend, Console, Context, Permit, Place, PlaceEntry, PlaceKind, Structure};
+use super::{
+    Backend, ChangePlan, ChangeReport, Console, Context, Document, DocumentChange, DocumentPage,
+    DocumentQuery, Documents, Mark, Permit, Place, PlaceEntry, PlaceKind, Structure,
+};
 use crate::{Control, Error, ServerInfo};
 use api::Api;
 use suggest::Names;
@@ -66,6 +73,10 @@ impl Backend for Neo4jStore {
 
     fn structure(&self, _: &Place, _: &Control) -> Result<Structure, Error> {
         Ok(Structure::default())
+    }
+
+    fn documents(&self) -> Option<&dyn Documents> {
+        Some(self)
     }
 
     fn console(&self) -> &dyn Console {

@@ -7,7 +7,7 @@ use std::{
 
 use yorozu_core::{Access, Control, Data, DataStore, Error, Reply};
 
-use super::{TestServer, rows, rows_of, run, run_with, try_run, value};
+use super::{TestServer, rows, rows_of, run, run_with, running, try_run, value};
 
 /// Runs for minutes, and returns one row.
 const LONG_READ: &str = "UNWIND range(1, 100000000000) AS x RETURN count(x) AS count";
@@ -27,14 +27,6 @@ fn protected(server: &TestServer) -> DataStore {
     let store = server.open();
     store.set_allows_changes(false);
     store
-}
-
-/// Returns the statements that the server runs for other requests.
-fn running(store: &DataStore, part: &str) -> usize {
-    let text = "SHOW TRANSACTIONS YIELD currentQuery RETURN currentQuery";
-    let rows = rows(store, text);
-    let texts = rows.iter().filter_map(|row| row[0].as_text());
-    texts.filter(|text| text.contains(part)).count()
 }
 
 #[test]

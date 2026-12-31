@@ -114,10 +114,11 @@ impl Api {
             tag: format!("{}-{count}.", self.tag),
             token: token.clone(),
         };
-        let is_done = Cell::new(false);
+        let is_running = Cell::new(false);
         let mut running = Box::pin(async {
+            is_running.set(true);
             let result = work(&handle).await;
-            is_done.set(true);
+            is_running.set(false);
             result
         });
         let result = self.context.executor.run(control, async {
@@ -137,8 +138,9 @@ impl Api {
         let Err(reason @ (Error::Canceled | Error::Closed)) = result else {
             return result;
         };
-        // The work can also end with this reason by itself.
-        if is_done.get() {
+        // The store can be closed before the work starts, and the work can end with this
+        // reason by itself.
+        if !is_running.get() {
             return Err(reason);
         }
         token.cancel();

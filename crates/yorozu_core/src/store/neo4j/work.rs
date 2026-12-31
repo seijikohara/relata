@@ -177,6 +177,9 @@ impl Work<'_> {
         };
         let mut has_columns = false;
         while let Some(chunk) = body.chunk().await? {
+            if !status.is_success() {
+                println!("{status} {}", String::from_utf8_lossy(&chunk));
+            }
             let rows = splitter
                 .push(&chunk)
                 .map_err(|error| unexpected(status).unwrap_or(error))?;

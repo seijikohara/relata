@@ -1,6 +1,7 @@
 //! Neo4j.
 
 mod console;
+mod documents;
 mod sign_in;
 
 use std::{
@@ -254,4 +255,12 @@ fn value(store: &DataStore, text: &str) -> Data {
         [row] if row.len() == 1 => row.remove(0),
         other => panic!("{other:?} is not one value\n{text}"),
     }
+}
+
+/// Returns the number of running statements with a text.
+fn running(store: &DataStore, part: &str) -> usize {
+    let text = "SHOW TRANSACTIONS YIELD currentQuery RETURN currentQuery";
+    let rows = rows(store, text);
+    let texts = rows.iter().filter_map(|row| row[0].as_text());
+    texts.filter(|text| text.contains(part)).count()
 }
