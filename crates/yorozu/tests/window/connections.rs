@@ -1,6 +1,6 @@
 //! The settings of the connections, and the work that ends with a connection.
 
-use gpui_kit::{ClipboardItem, component::WindowExt as _};
+use gpui_kit::{ClipboardItem, component::WindowExt as _, point, px};
 use yorozu::model::{ConnectionId, State};
 
 use super::*;
@@ -34,6 +34,15 @@ impl Desk<'_> {
         self.act(|_, cx| cx.read_from_clipboard())
             .and_then(|item| item.text())
             .filter(|text| text != "nothing")
+    }
+
+    /// Gives the focus to the field with the password.
+    fn focus_password(&mut self) {
+        self.act(|window, cx| {
+            let button = window.find("toggle-mask").bounds();
+            let field = button.center() - point(px(60.), px(0.));
+            window.drag(field, field, cx);
+        });
     }
 
     pub(super) fn has_dialog(&mut self) -> bool {
@@ -137,6 +146,19 @@ fn the_settings_are_saved_although_the_user_presses_escape(cx: &mut TestAppConte
     assert_eq!(saved.name, "shop on db.example.com");
     let password = desk.secrets.read(&saved.id).unwrap();
     assert_eq!(password.as_deref(), Some("se@cret"));
+}
+
+#[gpui_kit::test]
+fn the_form_hides_the_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.press("cmd-n");
+    // The URL fills the field of the password.
+    desk.write("mysql://leo:se%40cret@db.example.com:3307/shop");
+    desk.focus_password();
+    assert_eq!(desk.copied_text(), None);
+    desk.click("toggle-mask");
+    desk.focus_password();
+    assert_eq!(desk.copied_text().as_deref(), Some("se@cret"));
 }
 
 #[gpui_kit::test]

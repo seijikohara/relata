@@ -9902,6 +9902,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-width",
  "yorozu_core",
  "yorozu_macos",
  "yorozu_sql",

@@ -287,6 +287,7 @@ impl Form {
             window,
         );
         let tunnel_arguments = field(arguments.unwrap_or_default(), "-p 2222", window);
+        password.update(cx, |password, cx| password.set_masked(true, window, cx));
         let startup = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(2)

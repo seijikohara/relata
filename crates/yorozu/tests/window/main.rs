@@ -14,6 +14,7 @@ mod fields;
 mod files;
 mod graph;
 mod keys;
+mod menu;
 mod quit;
 mod review;
 mod sql;
@@ -300,6 +301,26 @@ fn the_end_of_the_rows_loads_the_next_page(cx: &mut TestAppContext) {
     desk.select(count - 1, 0);
     desk.act(|_, _| {});
     assert!(desk.rows().1.len() > count, "the grid has {count} rows");
+}
+
+#[gpui_kit::test]
+fn the_next_page_does_not_stop_the_count(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.cx
+        .update(|cx| Settings::update(cx, |values| values.page_size = 200));
+    desk.open("production", "orders");
+    let count = desk.rows().1.len();
+    let table = desk.table();
+    desk.act(|window, cx| {
+        window.click("count", cx);
+        let grid = table.read(cx).grid().clone();
+        grid.update(cx, |grid, cx| grid.select(count - 1, 0, cx));
+        window.render_frame(cx);
+    });
+    assert!(desk.rows().1.len() > count, "the grid has {count} rows");
+    // The result replaces the button.
+    let button = desk.act(|window, _| window.try_find("count").is_some());
+    assert!(!button, "the footer shows no result");
 }
 
 #[gpui_kit::test]
