@@ -198,8 +198,8 @@ fn logged(index: &str) -> String {
     )
 }
 
-/// Starts a server with a data stream. The server gives the answer to the question for its
-/// indexes.
+/// Starts a server with a data stream and other indexes. The server gives the answer to the
+/// question for the indexes of the data stream.
 fn host_with_stream(status: u16, indexes: &'static str) -> Host {
     let host = Host::start_with("elastic", Password::text("pw"), move |line, _, _| {
         let name = line.split('/').nth(1).unwrap_or_default();
@@ -208,7 +208,11 @@ fn host_with_stream(status: u16, indexes: &'static str) -> Host {
             "GET /" => ok(DESCRIPTION),
             "GET /_data_stream/logs" => Answer::Json(status, indexes.to_owned()),
             line if line.ends_with("?flat_settings=true") => {
-                ok(format!(r#"{{"{index}": {{"mappings": {{}}}}}}"#))
+                let stream = match index.starts_with(".ds-logs-") {
+                    true => r#", "data_stream": "logs""#,
+                    false => "",
+                };
+                ok(format!(r#"{{"{index}": {{"mappings": {{}}{stream}}}}}"#))
             }
             line if line.starts_with("GET") => ok(logged(index)),
             _ => ok(SAVED.replace("orders", index)),
@@ -246,12 +250,34 @@ fn only_the_newest_index_of_a_data_stream_gets_its_documents_back() {
         assert_eq!((report.applied, &report.failure), (changes.len(), &None));
         assert_eq!(report.undo.len(), undo, "{changes:?}");
     }
-    // An alias keeps its reversal, because a request can name the index.
-    let host = host_with_stream(403, FORBIDDEN);
-    let alias = Place::new(PlaceKind::Alias, ["shop"]);
-    let report = host.apply_to(&alias, &[delete(&old)]).unwrap();
-    assert_eq!((report.applied, report.undo.len()), (1, 1));
-    assert!(host.requests("_data_stream").is_empty());
+}
+
+/// The server accepts a new document in an index only if no data stream has the index.
+#[test]
+fn an_index_of_a_data_stream_gets_no_document_back() {
+    for (place, index, undo) in [
+        (
+            Place::new(PlaceKind::Index, [".ds-logs-2"]),
+            ".ds-logs-2",
+            0,
+        ),
+        (Place::new(PlaceKind::Alias, ["shop"]), ".ds-logs-2", 0),
+        // A request to an alias can name the index.
+        (Place::new(PlaceKind::Alias, ["shop"]), "orders-1", 1),
+        (Place::new(PlaceKind::Index, ["orders-1"]), "orders-1", 1),
+    ] {
+        let host = host_with_stream(403, FORBIDDEN);
+        let mut hit = Data::parse(&logged(index)).unwrap();
+        let present = crate::store::search::changes::document(&place, &mut hit);
+        let delete = DocumentChange::Delete(present.clone());
+        let report = host.apply_to(&place, &[delete]).unwrap();
+        assert_eq!((report.applied, &report.failure), (1, &None));
+        assert_eq!(report.undo.len(), undo, "{place:?} {index}");
+        assert!(host.requests("_data_stream").is_empty());
+        // A change keeps its index.
+        let report = host.apply_to(&place, &[set(&present, 2)]).unwrap();
+        assert_eq!((report.applied, report.undo.len()), (1, 1), "{place:?}");
+    }
 }
 
 #[test]

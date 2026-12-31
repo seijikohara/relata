@@ -380,6 +380,35 @@ fn only_the_newest_index_of_a_data_stream_gets_its_documents_back() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
+fn an_index_of_a_data_stream_gets_no_document_back() {
+    let server = TestServer::shared();
+    let store = server.open();
+    let template = r#"{"index_patterns": ["held*"], "data_stream": {}}"#;
+    server.send("PUT", "/_index_template/held", template);
+    server.send("PUT", "/_data_stream/held", "");
+    let content = r#"{"@timestamp": "2026-12-31T00:00:00Z", "n": 1}"#;
+    server.send("PUT", "/held/_create/1?refresh=true", content);
+    let stream = Place::new(PlaceKind::DataStream, ["held"]);
+    let document = find(&store, &stream, "1").unwrap();
+    let name = document.value.get("_index").unwrap().as_text().unwrap();
+    let answer = server.send("GET", &format!("/{name}"), "");
+    let owner = answer.get(name).unwrap().get("data_stream");
+    assert_eq!(owner, Some(&Data::text("held")));
+
+    let place = index(name);
+    let document = find(&store, &place, "1").unwrap();
+    let report = apply(&store, &place, &[DocumentChange::Delete(document)]).unwrap();
+    assert_eq!((report.applied, &report.failure), (1, &None));
+    assert!(report.undo.is_empty(), "{:?}", report.undo);
+    assert!(contents(&store, &place).is_empty());
+    // The server refuses the request that would restore the document.
+    let path = format!("/{name}/_create/1");
+    let (status, answer) = server.try_send("PUT", &path, content);
+    assert!(status >= 400, "{status} {answer}");
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
 fn an_index_without_its_content_protects_the_documents() {
     let server = TestServer::shared();
     let store = server.open();

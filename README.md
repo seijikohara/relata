@@ -332,6 +332,7 @@ Yorozu opens network connections only to your databases and SSH servers.
 - **MongoDB without a replica set:** A single server has no transactions. If an edit fails, the earlier edits of the sheet stay, and Yorozu shows how many edits the server applied.
 - **Elasticsearch and OpenSearch:** The servers have no transactions. If an edit fails, the earlier edits of the sheet stay, and Yorozu shows how many edits the server applied.
 - **Data streams:** You cannot undo the deletion of a document from an earlier index of the stream, because only the newest index accepts new documents.
+- **Indexes of a data stream:** If you open an index of a data stream directly or through an alias, you cannot undo a deletion. The server accepts new documents only through the stream.
 - **Address of a document:** You cannot edit `_index`, `_id`, and `_routing`, because the three fields identify the document.
 - **Incomplete documents:** Yorozu refuses to edit a document if the index does not store the complete `_source`. The edit would delete the missing fields.
 - **Hidden fields:** Yorozu cannot detect fields that the permissions of a search engine hide from you. An edit of the document deletes the hidden fields.

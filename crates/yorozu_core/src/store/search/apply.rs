@@ -136,9 +136,14 @@ async fn check_content(
             let answer = work.read(&Read::index(&draft.target)).await?;
             targets.indexes.insert(draft.target.clone(), answer);
         }
-        let indexes = json::fields_at(&targets.indexes[&draft.target], &[]).iter();
-        let mut problems =
-            indexes.filter_map(|(_, index)| missing_content(index, can_miss_vectors));
+        let indexes = json::fields_at(&targets.indexes[&draft.target], &[]);
+        // The server refuses a new document in an index of a data stream.
+        let is_part = indexes
+            .iter()
+            .any(|(_, index)| index.get("data_stream").is_some());
+        let mut problems = indexes
+            .iter()
+            .filter_map(|(_, index)| missing_content(index, can_miss_vectors));
         let problem = problems.next();
         match (change, problem) {
             (DocumentChange::Replace { .. }, Some(problem)) => {
@@ -148,6 +153,9 @@ async fn check_content(
                 )));
             }
             (DocumentChange::Delete(_), Some(_)) => targets.is_restorable = false,
+            (DocumentChange::Delete(_), None) if is_part && place.kind != PlaceKind::DataStream => {
+                targets.is_restorable = false;
+            }
             _ => {}
         }
     }
