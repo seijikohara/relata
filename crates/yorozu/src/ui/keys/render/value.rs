@@ -6,6 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         input::Input,
         resizable::{resizable_panel, v_resizable},
@@ -25,7 +26,7 @@ use crate::{
     format,
     theme::{BODY, TITLE, pending_color},
     ui::{
-        elements::{Placeholder, banner, caption, icon_button, quiet_icon, reading},
+        elements::{banner, caption, empty, empty_rows, icon_button, quiet_icon, reading},
         grid::tabular_figures,
         keys::{
             KeysTab, Reading,
@@ -64,11 +65,9 @@ fn count(number: usize, kind: KeyKind) -> String {
 impl KeysTab {
     pub(super) fn render_value(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(open) = &self.open else {
-            return Placeholder::new(IconName::KeyRound, "Select a key")
-                .explanation(
-                    "The value appears here. You can change it before the server receives it.",
-                )
-                .render(cx)
+            let explanation =
+                "The value appears here. You can change it before the server receives it.";
+            return empty(IconName::KeyRound, "Select a key", Some(explanation.into()))
                 .into_any_element();
         };
         // The text of the user stays on the screen, even if its value does not exist any more.
@@ -76,17 +75,19 @@ impl KeysTab {
         let content = if open.is_gone && has_text {
             self.viewer.clone().into_any_element()
         } else if open.is_gone {
-            Placeholder::new(IconName::KeyRound, "This key does not exist any more")
-                .explanation("The time of the key ended, or another client deleted or renamed it.")
-                .action(
-                    Button::new("read-list")
-                        .outline()
-                        .small()
-                        .label("Read the keys again")
-                        .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
-                )
-                .render(cx)
-                .into_any_element()
+            let explanation = "The time of the key ended, or another client deleted or renamed it.";
+            let read = Button::new("read-list")
+                .outline()
+                .small()
+                .label("Read the keys again")
+                .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
+            empty(
+                IconName::KeyRound,
+                "This key does not exist any more",
+                Some(explanation.into()),
+            )
+            .content(EmptyContent::new().child(read))
+            .into_any_element()
         } else {
             self.render_content(open, cx)
         };
@@ -256,7 +257,7 @@ impl KeysTab {
 }
 
 /// Explains why the window does not show the value.
-fn render_unknown(kind: KeyKind, cx: &mut Context<KeysTab>) -> AnyElement {
+fn render_unknown(kind: KeyKind) -> AnyElement {
     let (icon, title, explanation) = match kind {
         KeyKind::Hidden => (
             IconName::Lock,
@@ -269,16 +270,13 @@ fn render_unknown(kind: KeyKind, cx: &mut Context<KeysTab>) -> AnyElement {
             "Open a console, and read the key with the commands of its extension.",
         ),
     };
-    Placeholder::new(icon, title)
-        .explanation(explanation)
-        .action(
-            Button::new("open-console")
-                .outline()
-                .small()
-                .label("Open a console")
-                .on_click(dispatch(NewEditor)),
-        )
-        .render(cx)
+    let open = Button::new("open-console")
+        .outline()
+        .small()
+        .label("Open a console")
+        .on_click(dispatch(NewEditor));
+    empty(icon, title, Some(explanation.into()))
+        .content(EmptyContent::new().child(open))
         .into_any_element()
 }
 
@@ -298,7 +296,7 @@ impl KeysTab {
         let kind = self.open_kind();
         let has_value = !matches!(kind, KeyKind::Unknown(_) | KeyKind::Hidden);
         let content = if !has_value && !self.viewer.read(cx).is_editing() {
-            render_unknown(kind, cx)
+            render_unknown(kind)
         } else if columns(kind).is_empty() {
             self.viewer.clone().into_any_element()
         } else {
@@ -367,16 +365,7 @@ impl KeysTab {
                     } else {
                         "Yorozu did not read an element yet."
                     };
-                    this.child(
-                        div()
-                            .absolute()
-                            .top(px(56.))
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(caption(text, cx)),
-                    )
+                    this.child(empty_rows(text))
                 });
         let has_value = self.viewer.read(cx).shown().is_some();
         v_flex()

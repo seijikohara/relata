@@ -1,19 +1,20 @@
 //! Small elements that several parts of the window share.
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        alert::{Alert, AlertVariant},
         button::{Button, ButtonVariants as _},
+        empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         h_flex,
         notification::{Notification, NotificationType},
         spinner::Spinner,
-        v_flex,
+        tag::Tag,
     },
-    div,
-    prelude::FluentBuilder as _,
-    px, relative,
+    div, px, relative, rems,
 };
 
 use crate::{
@@ -22,7 +23,7 @@ use crate::{
 };
 
 /// The widest line of an explanation.
-const EXPLANATION_WIDTH: f32 = 440.;
+const EXPLANATION_WIDTH: Rems = rems(27.5);
 
 /// Shows text in the font for code.
 pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -47,91 +48,56 @@ pub fn quiet_icon(icon: IconName, cx: &App) -> Icon {
 }
 
 /// Shows a short state, such as "Protected".
-pub fn badge(text: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
+pub fn tag(text: impl Into<SharedString>, color: Hsla) -> Tag {
+    Tag::custom(color.opacity(0.08), color, color.opacity(0.4))
+        .small()
         .flex_none()
         .max_w_64()
-        .truncate()
-        .px_1p5()
-        .rounded_sm()
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .bg(color.opacity(0.08))
+        .overflow_hidden()
         .text_size(CAPTION)
-        .text_color(color)
-        .child(text.into())
+        .child(div().min_w_0().truncate().child(text.into()))
 }
 
-/// Shows an explanation in the middle of a page without content.
-pub struct Placeholder {
+/// Explains in the middle of a page why the page is empty, or what the user can do.
+pub fn empty(
     icon: IconName,
-    title: SharedString,
+    title: impl Into<SharedString>,
     explanation: Option<SharedString>,
-    actions: Vec<AnyElement>,
+) -> Empty {
+    let title = title.into();
+    // The component `EmptyTitle` has no role for VoiceOver.
+    let heading = div().id(title.clone()).role(Role::Heading).child(title);
+    let header = EmptyHeader::new()
+        .max_w(EXPLANATION_WIDTH)
+        .media(
+            EmptyMedia::new()
+                .with_variant(EmptyMediaVariant::Icon)
+                .child(Icon::new(icon)),
+        )
+        .title(EmptyTitle::new().text_size(TITLE).child(heading));
+    Empty::new().size_full().header(match explanation {
+        Some(text) => header.description(empty_description(text)),
+        None => header,
+    })
 }
 
-impl Placeholder {
-    pub fn new(icon: IconName, title: impl Into<SharedString>) -> Self {
-        Self {
-            icon,
-            title: title.into(),
-            explanation: None,
-            actions: Vec::new(),
-        }
-    }
-
-    /// Explains why the page is empty, or what the user can do.
-    pub fn explanation(mut self, text: impl Into<SharedString>) -> Self {
-        self.explanation = Some(text.into());
-        self
-    }
-
-    /// Adds a button.
-    pub fn action(mut self, button: impl IntoElement) -> Self {
-        self.actions.push(button.into_any_element());
-        self
-    }
-
-    pub fn render(self, cx: &App) -> Div {
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_6()
-            .child(
-                Icon::new(self.icon)
-                    .size_8()
-                    .text_color(cx.theme().muted_foreground.opacity(0.6)),
-            )
-            .child(
-                v_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(TITLE)
-                            .font_semibold()
-                            .text_center()
-                            .child(self.title),
-                    )
-                    .children(self.explanation.map(|text| {
-                        div()
-                            .max_w(px(EXPLANATION_WIDTH))
-                            .text_size(BODY)
-                            .line_height(relative(1.5))
-                            .text_center()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(text)
-                    })),
-            )
-            .when(!self.actions.is_empty(), |this| {
-                this.child(h_flex().gap_2().pt_1().children(self.actions))
-            })
-    }
+/// Returns the explanation of an area without content.
+pub fn empty_description(text: impl Into<SharedString>) -> EmptyDescription {
+    EmptyDescription::new().text_size(BODY).child(text.into())
 }
 
-/// Shows that a page reads its content.
+/// Explains below the column titles of a table why the table has no rows.
+pub fn empty_rows(text: impl Into<SharedString>) -> Div {
+    div()
+        .absolute()
+        .top(px(56.))
+        .left_0()
+        .right_0()
+        .px_4()
+        .child(empty_description(text))
+}
+
+/// Shows that a page reads its content. The component `Spinner` has no text.
 pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
     h_flex()
         .size_full()
@@ -144,7 +110,51 @@ pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Shows an important state above the content of a page.
+/// Shows an important state above the content of a page. The text must also name the state.
+pub fn alert(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    variant: AlertVariant,
+    text: impl Into<SharedString>,
+) -> Alert {
+    boxed_alert(id, icon, variant, text)
+        .banner()
+        .flex_none()
+        .px_4()
+        .border_x_0()
+        .border_t_0()
+}
+
+/// Shows an important state between the other parts of a dialog.
+pub fn boxed_alert(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    variant: AlertVariant,
+    text: impl Into<SharedString>,
+) -> Alert {
+    Alert::new(id, text.into())
+        .with_variant(variant)
+        .icon(Icon::new(icon))
+        .small()
+        .text_size(BODY)
+        .line_height(relative(1.45))
+}
+
+/// Shows a fact about the content of a page. The user does not have to act.
+pub fn note(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> Alert {
+    alert(id, icon, AlertVariant::Default, text)
+        .py_1p5()
+        .text_size(CAPTION)
+        .text_color(cx.theme().muted_foreground)
+}
+
+/// Shows an important state with the buttons that answer it. The component `Alert` accepts
+/// only a text.
 pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) -> Div {
     h_flex()
         .flex_none()

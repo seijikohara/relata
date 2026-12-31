@@ -150,6 +150,7 @@ mod tests {
                 let surfaces = [
                     theme.background,
                     theme.sidebar,
+                    theme.status_bar,
                     theme.list_hover,
                     composite(theme.list_active, theme.background),
                 ];
@@ -171,6 +172,25 @@ mod tests {
                             "{appearance:?}: {text} on {surface} has {contrast:.2}"
                         );
                     }
+                }
+                // The tags and the alerts have a light background of their own color.
+                let tinted = [
+                    theme.danger,
+                    theme.warning,
+                    theme.red,
+                    theme.green,
+                    theme.yellow,
+                    theme.blue,
+                    theme.muted_foreground,
+                    pending_color(cx),
+                ];
+                for color in tinted {
+                    let background = composite(color.opacity(0.08), theme.background);
+                    let contrast = contrast(color, background);
+                    assert!(
+                        contrast >= TEXT,
+                        "{appearance:?}: a tag in {color} has {contrast:.2}"
+                    );
                 }
                 assert!(contrast(theme.primary_foreground, theme.primary) >= TEXT);
                 assert!(contrast(theme.danger_foreground, theme.danger) >= TEXT);

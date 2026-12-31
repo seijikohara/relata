@@ -6,6 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
         button::Button,
+        empty::EmptyContent,
         h_flex,
         input::{Editor, EditorState},
         scroll::ScrollableElement as _,
@@ -24,7 +25,7 @@ use crate::{
     theme::BODY,
     ui::{
         console::highlight,
-        elements::{Placeholder, caption, copy, icon_button, reading},
+        elements::{caption, copy, empty, icon_button, reading},
     },
 };
 
@@ -140,18 +141,16 @@ impl DocumentsTab {
                     .into_any_element();
             }
             State::Failed(error) => {
-                return Placeholder::new(IconName::CircleAlert, "Yorozu cannot read the structure")
-                    .explanation(error.clone())
-                    .action(
-                        Button::new("retry-structure")
-                            .outline()
-                            .small()
-                            .label("Read again")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.describe_place(window, cx);
-                            })),
-                    )
-                    .render(cx)
+                let title = "Yorozu cannot read the structure";
+                let retry = Button::new("retry-structure")
+                    .outline()
+                    .small()
+                    .label("Read again")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.describe_place(window, cx);
+                    }));
+                return empty(IconName::CircleAlert, title, Some(error.clone()))
+                    .content(EmptyContent::new().child(retry))
                     .into_any_element();
             }
             State::Known(structure, editor) => (structure, editor),

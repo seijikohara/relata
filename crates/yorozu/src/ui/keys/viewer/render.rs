@@ -5,6 +5,7 @@ use gpui_kit::{
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::{Editor, EditorState},
@@ -23,7 +24,7 @@ use crate::{
     assets::IconName,
     theme::{BODY, CAPTION},
     ui::{
-        elements::{banner, caption, copy, icon_button},
+        elements::{alert, caption, copy, icon_button},
         keys::{bytes, hex, size},
     },
 };
@@ -233,14 +234,12 @@ impl Render for Viewer {
             .map(|shown| self.render_header(&shown, cx));
         let note = self.note.clone().filter(|_| !self.is_editing());
         let loss = self.loss.clone().map(|loss| {
-            let text = div()
-                .id("value-problem")
-                .role(Role::Status)
-                .aria_label(loss.clone())
-                .test_support()
-                .min_w_0()
-                .child(loss);
-            banner(IconName::CircleAlert, cx.theme().red, text, cx)
+            alert(
+                "value-problem",
+                IconName::CircleAlert,
+                AlertVariant::Error,
+                loss,
+            )
         });
         v_flex()
             .id("value")

@@ -6,6 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         input::Editor,
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -31,7 +32,7 @@ use crate::{
     settings::Settings,
     theme::{BODY, connection_color, protected_color},
     ui::{
-        elements::{Placeholder, badge, banner, caption, icon_button, reading},
+        elements::{banner, caption, empty, icon_button, reading, tag},
         grid::tabular_figures,
     },
 };
@@ -176,7 +177,7 @@ impl SqlTab {
         h_flex()
             .flex_none()
             .gap_2()
-            .child(badge("Transaction open", cx.theme().blue))
+            .child(tag("Transaction open", cx.theme().blue))
             .child(
                 command("commit", "Commit")
                     .tooltip_with_action("Save the changes", &Commit, Some(SQL_CONTEXT))
@@ -281,33 +282,37 @@ impl SqlTab {
     fn render_start(&self, cx: &mut Context<Self>) -> AnyElement {
         let connections = self.connections.read(cx);
         let Some(entry) = self.id.as_ref().and_then(|id| connections.entry(id)) else {
-            return Placeholder::new(IconName::FileCode, "Select a connection")
-                .explanation("The connection above the editor runs the statements.")
-                .render(cx)
-                .into_any_element();
+            let explanation = "The connection above the editor runs the statements.";
+            return empty(
+                IconName::FileCode,
+                "Select a connection",
+                Some(explanation.into()),
+            )
+            .into_any_element();
         };
         match entry.state {
-            State::Open(_) => Placeholder::new(IconName::Play, "The results appear here")
-                .explanation(
-                    "Press ⌘Return to run the statement at the cursor, or ⇧⌘Return to run all \
-                     statements.",
+            State::Open(_) => {
+                let explanation = "Press ⌘Return to run the statement at the cursor, or \
+                                   ⇧⌘Return to run all statements.";
+                empty(
+                    IconName::Play,
+                    "The results appear here",
+                    Some(explanation.into()),
                 )
-                .render(cx)
-                .into_any_element(),
+                .into_any_element()
+            }
             State::Closed => {
                 let id = entry.saved.id.clone();
                 let name = &entry.saved.name;
-                Placeholder::new(IconName::Unplug, format!("{name} is not connected"))
-                    .action(
-                        Button::new("connect")
-                            .outline()
-                            .small()
-                            .label("Connect")
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(SqlEvent::Connect(id.clone()));
-                            })),
-                    )
-                    .render(cx)
+                let connect = Button::new("connect")
+                    .outline()
+                    .small()
+                    .label("Connect")
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SqlEvent::Connect(id.clone()));
+                    }));
+                empty(IconName::Unplug, format!("{name} is not connected"), None)
+                    .content(EmptyContent::new().child(connect))
                     .into_any_element()
             }
             _ => reading("Connecting…", cx).into_any_element(),

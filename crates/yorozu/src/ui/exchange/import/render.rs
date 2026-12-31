@@ -5,6 +5,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -23,10 +24,10 @@ use crate::{
     assets::IconName,
     format,
     model::Entry,
-    theme::{BODY, CAPTION, protected_color},
+    theme::{BODY, CAPTION},
     ui::{
         dialogs::{hint, protection, take_focus},
-        elements::{banner, caption},
+        elements::{boxed_alert, caption},
     },
 };
 
@@ -379,13 +380,12 @@ impl Render for Sheet {
             .child(self.render_check(cx))
             .when(needs_permission, |this| {
                 let text = "This connection is protected. Allow changes before the import.";
-                this.child(banner(IconName::Lock, protected_color(cx), text, cx))
+                let icon = IconName::Lock;
+                this.child(boxed_alert("protected", icon, AlertVariant::Warning, text))
             })
             .children(failure.map(|problem| {
-                div()
-                    .text_size(BODY)
-                    .text_color(cx.theme().red)
-                    .child(problem)
+                let icon = IconName::CircleAlert;
+                boxed_alert("failure", icon, AlertVariant::Error, problem)
             }))
             .child(self.render_buttons(is_protected, cx))
     }

@@ -5,7 +5,9 @@ use gpui_kit::{
     SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         resizable::{h_resizable, resizable_panel},
         spinner::Spinner,
@@ -29,7 +31,7 @@ use crate::{
     settings::Settings,
     theme::{BODY, TITLE, pending_color},
     ui::{
-        elements::{Placeholder, banner, caption, quiet_icon, reading},
+        elements::{alert, caption, empty, empty_rows, note, reading},
         grid::tabular_figures,
     },
 };
@@ -207,16 +209,14 @@ impl TableTab {
         if self.content.columns.is_empty()
             && let Reading::Failed(error) = &self.reading
         {
-            return Placeholder::new(IconName::CircleAlert, "Yorozu cannot read this table")
-                .explanation(error.clone())
-                .action(
-                    Button::new("retry")
-                        .outline()
-                        .small()
-                        .label("Read again")
-                        .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
-                )
-                .render(cx)
+            let title = "Yorozu cannot read this table";
+            let retry = Button::new("retry")
+                .outline()
+                .small()
+                .label("Read again")
+                .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
+            return empty(IconName::CircleAlert, title, Some(error.clone()))
+                .content(EmptyContent::new().child(retry))
                 .into_any_element();
         }
         let is_empty = self.grid.read(cx).rows(cx).is_empty() && !is_first;
@@ -231,16 +231,7 @@ impl TableTab {
                 } else {
                     "This table has no rows."
                 };
-                this.child(
-                    div()
-                        .absolute()
-                        .top(px(56.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(caption(text, cx)),
-                )
+                this.child(empty_rows(text))
             })
             .into_any_element()
     }
@@ -372,52 +363,51 @@ impl Render for TableTab {
                     }
                     _ => None,
                 };
-                let red = cx.theme().red;
-                let rows = v_flex()
-                    .size_full()
-                    .min_w_0()
-                    .child(self.filters.clone())
-                    .children(problem.map(|error| banner(IconName::CircleAlert, red, error, cx)))
-                    .children(self.edit_problem().map(|problem| {
-                        h_flex()
-                            .flex_none()
-                            .gap_2()
-                            .px_4()
-                            .py_1p5()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .child(quiet_icon(IconName::Eye, cx).xsmall())
-                            .child(caption(problem.clone(), cx).min_w_0())
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .key_context(ROWS_CONTEXT)
-                            .on_action(cx.listener(|this, _: &EditCell, window, cx| {
-                                this.edit_selected_cell(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &SetNull, window, cx| {
-                                this.set_null(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &InsertRow, window, cx| {
-                                this.insert_row(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &DuplicateRows, window, cx| {
-                                this.duplicate_rows(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &DeleteRows, window, cx| {
-                                this.delete_rows(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &UndoChange, window, cx| {
-                                this.step(true, window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &RedoChange, window, cx| {
-                                this.step(false, window, cx);
-                            }))
-                            .child(self.render_rows(cx)),
-                    )
-                    .child(self.render_footer(cx));
+                let rows =
+                    v_flex()
+                        .size_full()
+                        .min_w_0()
+                        .child(self.filters.clone())
+                        .children(problem.map(|error| {
+                            alert(
+                                "read-problem",
+                                IconName::CircleAlert,
+                                AlertVariant::Error,
+                                error,
+                            )
+                        }))
+                        .children(self.edit_problem().map(|problem| {
+                            note("edit-problem", IconName::Eye, problem.clone(), cx)
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .key_context(ROWS_CONTEXT)
+                                .on_action(cx.listener(|this, _: &EditCell, window, cx| {
+                                    this.edit_selected_cell(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &SetNull, window, cx| {
+                                    this.set_null(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &InsertRow, window, cx| {
+                                    this.insert_row(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &DuplicateRows, window, cx| {
+                                    this.duplicate_rows(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &DeleteRows, window, cx| {
+                                    this.delete_rows(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &UndoChange, window, cx| {
+                                    this.step(true, window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &RedoChange, window, cx| {
+                                    this.step(false, window, cx);
+                                }))
+                                .child(self.render_rows(cx)),
+                        )
+                        .child(self.render_footer(cx));
                 if shows_inspector {
                     h_resizable("table-columns")
                         .child(resizable_panel().child(rows))

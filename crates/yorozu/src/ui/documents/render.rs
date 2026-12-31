@@ -6,6 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         resizable::{h_resizable, resizable_panel},
         spinner::Spinner,
@@ -29,7 +30,7 @@ use crate::{
     settings::Settings,
     theme::{BODY, TITLE, pending_color},
     ui::{
-        elements::{Placeholder, badge, banner, caption, quiet_icon, reading},
+        elements::{banner, caption, empty, empty_rows, note, reading, tag},
         grid::tabular_figures,
     },
 };
@@ -92,7 +93,7 @@ impl DocumentsTab {
                     ),
             )
             .when(is_special, |this| {
-                this.child(badge(self.place.kind.name(), theme.muted_foreground))
+                this.child(tag(self.place.kind.name(), theme.muted_foreground))
             })
             .children(self.estimate(cx).map(|count| {
                 let text = format!("about {} {}s", format::rough(count), words.one);
@@ -211,17 +212,21 @@ impl DocumentsTab {
         if self.content.query.is_none() && !has_rows {
             let title = format!("Yorozu cannot read the {}s", self.words.one);
             return match &self.reading {
-                Reading::Failed(error) => Placeholder::new(IconName::CircleAlert, title)
-                    .explanation(error.clone())
-                    .action(self.read_again(cx))
-                    .render(cx),
-                Reading::Stopped => Placeholder::new(IconName::Braces, "You stopped the request")
-                    .explanation(format!("The table has no {}s yet.", self.words.one))
-                    .action(self.read_again(cx))
-                    .render(cx),
-                _ => reading(format!("Reading the {}s…", self.words.one), cx),
-            }
-            .into_any_element();
+                Reading::Failed(error) => empty(IconName::CircleAlert, title, Some(error.clone()))
+                    .content(EmptyContent::new().child(self.read_again(cx)))
+                    .into_any_element(),
+                Reading::Stopped => {
+                    let explanation = format!("The table has no {}s yet.", self.words.one);
+                    empty(
+                        IconName::Braces,
+                        "You stopped the request",
+                        Some(explanation.into()),
+                    )
+                    .content(EmptyContent::new().child(self.read_again(cx)))
+                    .into_any_element()
+                }
+                _ => reading(format!("Reading the {}s…", self.words.one), cx).into_any_element(),
+            };
         }
         let is_first = matches!(self.reading, Reading::First(_));
         div()
@@ -229,16 +234,7 @@ impl DocumentsTab {
             .size_full()
             .child(self.grid.clone())
             .when(!has_rows && !is_first, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top(px(56.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(caption(self.empty_text(), cx)),
-                )
+                this.child(empty_rows(self.empty_text()))
             })
             .into_any_element()
     }
@@ -282,22 +278,14 @@ impl DocumentsTab {
             )
         });
         let refusal = self.refusals.change.as_ref().map(ToString::to_string);
-        let notes = [(IconName::Eye, refusal), (IconName::ListOrdered, limit)];
+        let notes = [
+            ("change-refusal", IconName::Eye, refusal),
+            ("field-limit", IconName::ListOrdered, limit),
+        ];
         let notes = notes
             .into_iter()
-            .filter_map(|(icon, text)| Some((icon, text?)));
-        banners.extend(notes.map(|(icon, text)| {
-            h_flex()
-                .flex_none()
-                .gap_2()
-                .px_4()
-                .py_1p5()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(quiet_icon(icon, cx).xsmall())
-                .child(caption(text, cx).min_w_0())
-                .into_any_element()
-        }));
+            .filter_map(|(id, icon, text)| Some(note(id, icon, text?, cx).into_any_element()));
+        banners.extend(notes);
         banners
     }
 

@@ -1,11 +1,12 @@
 //! The results of a console, and its page without results.
 
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Rems,
     SharedString, StatefulInteractiveElement as _, Styled as _,
     component::{
         ActiveTheme as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         tab::{Tab, TabBar},
         tooltip::Tooltip,
@@ -13,7 +14,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 
 use super::{
@@ -28,7 +29,7 @@ use crate::{
     model::State,
     theme::BODY,
     ui::{
-        elements::{Placeholder, caption, code, copy, icon_button, reading},
+        elements::{caption, code, copy, empty, icon_button, reading},
         grid::tabular_figures,
         sql::log::render_line,
     },
@@ -39,7 +40,7 @@ const FOOTER_HEIGHT: f32 = 28.;
 /// layout slow. The copy has all characters.
 const TEXT_LIMIT: usize = 20_000;
 /// The width of the list with the examples.
-const EXAMPLES_WIDTH: f32 = 460.;
+const EXAMPLES_WIDTH: Rems = rems(28.75);
 
 impl ConsoleTab {
     pub(super) fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -65,10 +66,13 @@ impl ConsoleTab {
     fn render_start(&self, cx: &mut Context<Self>) -> AnyElement {
         let connections = self.connections.read(cx);
         let Some(entry) = self.id.as_ref().and_then(|id| connections.entry(id)) else {
-            return Placeholder::new(IconName::SquareTerminal, "Select a connection")
-                .explanation("The connection above the editor runs the commands.")
-                .render(cx)
-                .into_any_element();
+            let explanation = "The connection above the editor runs the commands.";
+            return empty(
+                IconName::SquareTerminal,
+                "Select a connection",
+                Some(explanation.into()),
+            )
+            .into_any_element();
         };
         match &entry.state {
             State::Store(open) => {
@@ -77,29 +81,28 @@ impl ConsoleTab {
                     let collection = contents.first().map(|entry| entry.place.name());
                     return render_examples(examples(kind, collection), cx);
                 }
-                Placeholder::new(IconName::Play, "The results appear here")
-                    .explanation(
-                        "Press ⌘Return to run the command at the cursor, or ⇧⌘Return to run all \
-                         commands.",
-                    )
-                    .render(cx)
-                    .into_any_element()
+                let explanation = "Press ⌘Return to run the command at the cursor, or \
+                                   ⇧⌘Return to run all commands.";
+                empty(
+                    IconName::Play,
+                    "The results appear here",
+                    Some(explanation.into()),
+                )
+                .into_any_element()
             }
             State::Connecting(_) => reading("Connecting…", cx).into_any_element(),
             State::Closed | State::Open(_) => {
                 let id = entry.saved.id.clone();
                 let name = &entry.saved.name;
-                Placeholder::new(IconName::Unplug, format!("{name} is not connected"))
-                    .action(
-                        Button::new("connect")
-                            .outline()
-                            .small()
-                            .label("Connect")
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(ConsoleEvent::Connect(id.clone()));
-                            })),
-                    )
-                    .render(cx)
+                let connect = Button::new("connect")
+                    .outline()
+                    .small()
+                    .label("Connect")
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ConsoleEvent::Connect(id.clone()));
+                    }));
+                empty(IconName::Unplug, format!("{name} is not connected"), None)
+                    .content(EmptyContent::new().child(connect))
                     .into_any_element()
             }
         }
@@ -256,9 +259,8 @@ fn render_answer(answer: &Answer, cx: &mut Context<ConsoleTab>) -> AnyElement {
     if let Content::Documents(_) = &answer.content
         && answer.content.count() == 0
     {
-        return Placeholder::new(IconName::Braces, "The command returned no documents")
-            .render(cx)
-            .into_any_element();
+        let title = "The command returned no documents";
+        return empty(IconName::Braces, title, None).into_any_element();
     }
     let element = match answer.view {
         View::Graph => answer.graph.clone().map(|graph| graph.into_any_element()),
@@ -316,25 +318,11 @@ fn render_examples(examples: [Example; 3], cx: &mut Context<ConsoleTab>) -> AnyE
                     .update(cx, |editor, cx| editor.focus(window, cx));
             }))
     });
-    v_flex()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .p_6()
-        .child(
-            v_flex()
-                .w_full()
-                .max_w(px(EXAMPLES_WIDTH))
+    empty(IconName::SquareTerminal, "Start with an example", None)
+        .content(
+            EmptyContent::new()
+                .max_w(EXAMPLES_WIDTH)
                 .gap_1()
-                .child(
-                    div()
-                        .id("examples")
-                        .role(Role::Heading)
-                        .px_2p5()
-                        .pb_1()
-                        .text_size(BODY)
-                        .child("Start with an example"),
-                )
                 .children(buttons),
         )
         .into_any_element()

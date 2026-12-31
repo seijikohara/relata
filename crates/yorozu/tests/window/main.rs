@@ -24,8 +24,8 @@ mod stores;
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext, Window,
-    base::Root, test::TestWindowExt as _,
+    AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext,
+    VisualTestContext, Window, base::Root, test::TestWindowExt as _,
 };
 use tempfile::TempDir;
 use yorozu::{
@@ -132,6 +132,22 @@ impl<'a> Desk<'a> {
 
     fn has(&mut self, id: &'static str) -> bool {
         self.act(|window, _| window.try_find(id).is_some())
+    }
+
+    /// Returns the text of an important state. The component `Alert` keeps its text only for
+    /// VoiceOver, so a test cannot find it by its identifier.
+    fn alert(&mut self, id: &'static str) -> Option<String> {
+        let id = format!("{:?}", ElementId::from(id));
+        VisualTestContext::from_window(self.window, self.cx).simulate_accessibility_activation();
+        let tree = self.act(|window, _| window.debug_a11y_tree_json())?;
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let nodes = &tree["nodes"];
+        let is_alert = |node: &&serde_json::Value| {
+            node["element_id"] == id.as_str() && node["aria"]["role"] == "Alert"
+        };
+        let alert = nodes.as_object()?.values().find(is_alert)?;
+        let text = alert["children"][0].as_str()?;
+        Some(nodes[text]["aria"]["value"].as_str()?.to_owned())
     }
 
     /// Clicks a choice of a bar.

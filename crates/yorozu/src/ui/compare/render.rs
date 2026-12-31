@@ -5,6 +5,7 @@ use gpui_kit::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::Editor,
@@ -29,7 +30,7 @@ use crate::{
     assets::IconName,
     format,
     theme::{BODY, CAPTION, connection_color},
-    ui::elements::{Placeholder, badge, banner, caption, reading},
+    ui::elements::{alert, caption, empty, reading, tag},
 };
 
 const EDITOR_HEIGHT: f32 = 96.;
@@ -240,21 +241,17 @@ impl CompareTab {
             return reading("Reading both sides…", cx).into_any_element();
         }
         if let State::Failed(problem) = &self.state {
-            return Placeholder::new(IconName::CircleAlert, "The comparison did not run")
-                .explanation(problem.clone())
-                .render(cx)
-                .into_any_element();
+            let title = "The comparison did not run";
+            return empty(IconName::CircleAlert, title, Some(problem.clone())).into_any_element();
         }
         let Some(content) = &self.content else {
-            return Placeholder::new(
+            let explanation = "Yorozu compares the rows with the same key, and the definitions \
+                               of two tables. Neither database changes.";
+            return empty(
                 IconName::GitCompareArrows,
                 "Compare two tables or two results",
+                Some(explanation.into()),
             )
-            .explanation(
-                "Yorozu compares the rows with the same key, and the definitions of two \
-                     tables. Neither database changes.",
-            )
-            .render(cx)
             .into_any_element();
         };
         if let (View::Structure, Some(structure)) = (self.view, &content.structure) {
@@ -262,10 +259,10 @@ impl CompareTab {
         }
         match &content.rows {
             Ok(comparison) => self.render_rows(content, comparison, cx),
-            Err(problem) => Placeholder::new(IconName::KeyRound, "Yorozu cannot identify the rows")
-                .explanation(problem.clone())
-                .render(cx)
-                .into_any_element(),
+            Err(problem) => {
+                let title = "Yorozu cannot identify the rows";
+                empty(IconName::KeyRound, title, Some(problem.clone())).into_any_element()
+            }
         }
     }
 
@@ -303,13 +300,16 @@ impl CompareTab {
             .collect();
         let position = choices.iter().position(|(shown, _)| *shown == self.shown);
         let kinds: Vec<Shown> = choices.iter().map(|(shown, _)| *shown).collect();
-        let yellow = cx.theme().yellow;
         v_flex()
             .size_full()
             .min_w_0()
             .children(warning.map(|text| {
-                let text = div().min_w_0().child(text);
-                banner(IconName::TriangleAlert, yellow, text, cx)
+                alert(
+                    "coverage",
+                    IconName::TriangleAlert,
+                    AlertVariant::Warning,
+                    text,
+                )
             }))
             .child(
                 v_flex()
@@ -379,9 +379,8 @@ fn render_legend(names: &[String; 2], cx: &App) -> impl IntoElement + use<> {
 /// Shows the differences between the definitions.
 fn render_structure(structure: &TableComparison, names: &[String; 2], cx: &App) -> AnyElement {
     if structure.is_empty() {
-        return Placeholder::new(IconName::CircleCheck, "Both tables have the same structure")
-            .render(cx)
-            .into_any_element();
+        let title = "Both tables have the same structure";
+        return empty(IconName::CircleCheck, title, None).into_any_element();
     }
     let lines = result::structure_lines(structure);
     div()
@@ -425,7 +424,7 @@ fn render_line(line: &StructureLine, names: &[String; 2], cx: &App) -> impl Into
                 .child(div().font_medium().truncate().child(line.name.clone()))
                 .children(values),
         )
-        .child(badge(label, color))
+        .child(tag(label, color))
 }
 
 impl Render for CompareTab {

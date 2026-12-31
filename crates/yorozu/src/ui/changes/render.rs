@@ -5,6 +5,7 @@ use gpui_kit::{
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::Editor,
@@ -23,10 +24,10 @@ use super::{
 use crate::{
     assets::IconName,
     format,
-    theme::{BODY, CAPTION, pending_color, protected_color},
+    theme::{BODY, CAPTION, pending_color},
     ui::{
         dialogs::{protection, take_focus},
-        elements::{badge, banner, caption, copy, icon_button},
+        elements::{alert, banner, caption, copy, icon_button, tag},
     },
 };
 
@@ -211,7 +212,7 @@ impl<S: Subject> Review<S> {
                 h_flex()
                     .gap_2()
                     .text_size(BODY)
-                    .child(badge(kind_name(description.kind), color))
+                    .child(tag(kind_name(description.kind), color))
                     .child(
                         div()
                             .min_w_0()
@@ -338,18 +339,25 @@ impl<S: Subject> Review<S> {
     fn render_banners(&self, is_protected: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut banners = Vec::new();
         if let State::Failed(failure) = &self.state {
-            let red = cx.theme().red;
-            let text = status("failure", failure.message.clone());
-            banners.push(banner(IconName::CircleAlert, red, text, cx).into_any_element());
+            let failed = alert(
+                "failure",
+                IconName::CircleAlert,
+                AlertVariant::Error,
+                failure.message.clone(),
+            );
+            banners.push(failed.into_any_element());
             if failure.end == End::Unclear {
                 let text = match self.direction {
                     Direction::Apply => UNCLEAR,
                     Direction::Undo => UNCLEAR_UNDO,
                 };
-                let content = status("unclear-end", text);
-                let yellow = cx.theme().yellow;
-                let banner = banner(IconName::TriangleAlert, yellow, content, cx);
-                banners.push(banner.into_any_element());
+                let unclear = alert(
+                    "unclear-end",
+                    IconName::TriangleAlert,
+                    AlertVariant::Warning,
+                    text,
+                );
+                banners.push(unclear.into_any_element());
             }
             if self.applied > 0 {
                 banners.push(self.render_progress(cx));
@@ -357,8 +365,8 @@ impl<S: Subject> Review<S> {
         }
         if is_protected {
             let text = "This connection is protected. Allow changes before you apply them.";
-            let banner = banner(IconName::Lock, protected_color(cx), text, cx);
-            banners.push(banner.into_any_element());
+            let protected = alert("protected", IconName::Lock, AlertVariant::Warning, text);
+            banners.push(protected.into_any_element());
         }
         banners
     }

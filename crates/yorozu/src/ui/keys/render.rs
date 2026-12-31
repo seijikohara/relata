@@ -8,6 +8,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         input::Input,
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -36,7 +37,7 @@ use crate::{
     format,
     theme::{BODY, pending_color},
     ui::{
-        elements::{Placeholder, banner, caption, icon_button, quiet_icon, reading},
+        elements::{banner, caption, empty, icon_button, quiet_icon, reading},
         grid::tabular_figures,
     },
 };
@@ -205,34 +206,43 @@ impl KeysTab {
         if !self.rows.is_empty() {
             return self.render_list(window, cx);
         }
-        let placeholder = match &self.scan.reading {
+        let content = match &self.scan.reading {
             Reading::First(_) => return reading("Reading the keys…", cx).into_any_element(),
             Reading::More(_) => return reading("Searching for keys…", cx).into_any_element(),
             Reading::Failed(_) | Reading::Stopped => return div().into_any_element(),
             Reading::Done if self.scan.next.is_some() => {
-                Placeholder::new(IconName::Search, "No key meets the conditions yet").explanation(
-                    "The server examined only a part of the keys. Read more to continue.",
+                let explanation =
+                    "The server examined only a part of the keys. Read more to continue.";
+                empty(
+                    IconName::Search,
+                    "No key meets the conditions yet",
+                    Some(explanation.into()),
                 )
             }
             Reading::Done if self.scan.has_condition() => {
-                Placeholder::new(IconName::Search, "No key meets the conditions")
-                    .explanation("Change the name or the type above.")
+                let explanation = "Change the name or the type above.";
+                empty(
+                    IconName::Search,
+                    "No key meets the conditions",
+                    Some(explanation.into()),
+                )
             }
-            Reading::Done => Placeholder::new(IconName::KeyRound, "This database has no keys")
-                .explanation("Add the first key.")
-                .action(
-                    Button::new("first-key")
-                        .outline()
-                        .small()
-                        .label("New key")
-                        .on_click(cx.listener(|this, _, window, cx| this.ask_for_key(window, cx))),
-                ),
+            Reading::Done => {
+                let add = Button::new("first-key")
+                    .outline()
+                    .small()
+                    .label("New key")
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_for_key(window, cx)));
+                let title = "This database has no keys";
+                empty(IconName::KeyRound, title, Some("Add the first key.".into()))
+                    .content(EmptyContent::new().child(add))
+            }
         };
         div()
             .id("keys")
             .size_full()
             .track_focus(&self.list_focus)
-            .child(placeholder.render(cx))
+            .child(content)
             .into_any_element()
     }
 

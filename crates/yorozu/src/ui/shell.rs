@@ -32,6 +32,7 @@ use super::{
     notices,
     sidebar::{Sidebar, SidebarEvent},
     table::TableTab,
+    welcome,
 };
 use crate::{
     actions::{
@@ -562,7 +563,7 @@ impl Shell {
     fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_connections = !self.connections.read(cx).entries().is_empty();
         if !has_connections && self.tabs.is_empty() {
-            return self.render_welcome(cx).into_any_element();
+            return welcome::render().into_any_element();
         }
         let page = v_flex()
             .size_full()
@@ -571,7 +572,7 @@ impl Shell {
             .children(self.render_tabs(cx))
             .child(div().flex_1().min_h_0().child(match self.tab() {
                 Some(tab) => tab.content.view(),
-                None => self.render_no_tab(cx).into_any_element(),
+                None => Self::render_no_tab().into_any_element(),
             }));
         if Settings::get(cx).hides_sidebar {
             return page.into_any_element();
