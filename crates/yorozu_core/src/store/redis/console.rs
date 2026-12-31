@@ -292,8 +292,8 @@ mod tests {
         };
         assert_eq!(**columns, ANSWERS);
         assert_eq!(rows[0], [Data::text("INCR a"), Data::integer(2)]);
-        assert_eq!(rows[1][0], Data::text("AUTH ***"));
-        let hidden = Data::typed(ERROR, [Data::text("ERR wrong '***'")]);
+        assert_eq!(rows[1][0], Data::text("AUTH <hidden>"));
+        let hidden = Data::typed(ERROR, [Data::text("ERR wrong '<hidden>'")]);
         assert_eq!(rows[1][1], hidden);
     }
 
@@ -307,6 +307,6 @@ mod tests {
             panic!("the transaction has an error");
         };
         assert_eq!(problem.line, Some(4));
-        assert_eq!(problem.message, "wrong '***'");
+        assert_eq!(problem.message, "wrong '<hidden>'");
     }
 }

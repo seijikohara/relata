@@ -268,7 +268,10 @@ fn the_history_has_no_password_and_the_names_complete() {
     for (console, text, typed, name) in consoles {
         let masked = console.mask_secrets(text);
         assert!(
-            !masked.contains("secret") && masked.contains("***"),
+            !masked.contains("secret")
+                && ["***", "<hidden>"]
+                    .iter()
+                    .any(|hidden| masked.contains(hidden)),
             "{masked}"
         );
         let suggestions = console.suggest(typed, typed.len(), None);
