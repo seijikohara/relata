@@ -9,6 +9,9 @@ use gpui_kit::{
 /// The key context of a menu in the library.
 const MENU_CONTEXT: &str = "PopupMenu";
 
+/// The keys of the commands that go one step: undo and redo, and the size of the text.
+const STEP_KEYS: [&str; 4] = ["z", "=", "+", "-"];
+
 /// Tells whether the present key event is a repetition. A binding does not get the answer
 /// from GPUI, so the answer comes from macOS. Tests use another function.
 pub struct HeldKey(pub fn() -> bool);
@@ -104,7 +107,8 @@ fn can_repeat(key: &Keystroke, start: Start, input: Option<&AnyInputState>) -> b
         // The key adds a space to a text with several lines.
         "tab" => is_command || !has_lines || start == Start::Here,
         _ => match start {
-            Start::Here => true,
+            // Outside of a text, a second command can reverse the first one.
+            Start::Here => !is_command || input.is_some() || STEP_KEYS.contains(&key.key.as_str()),
             Start::Elsewhere => false,
             Start::Unknown => input.is_some(),
         },

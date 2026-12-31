@@ -149,3 +149,18 @@ fn a_held_command_for_the_rows_keeps_the_next_text(cx: &mut TestAppContext) {
     desk.repeat("backspace");
     assert_eq!(text_of(&mut desk, &sql), "SELECT 7");
 }
+
+#[gpui_kit::test]
+fn a_held_command_changes_the_rows_once(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "customers");
+    desk.select(2, CITY);
+    // A second operation would keep the row.
+    desk.hold("cmd-backspace");
+    let work = desk.unfinished_work().unwrap_or_default();
+    assert!(work.contains("1 deleted"), "{work}");
+    // The key for the last step repeats, because it moves through the steps.
+    desk.edit(3, CITY, "Osaka");
+    desk.hold("cmd-z");
+    assert_eq!(desk.unfinished_work(), None);
+}
