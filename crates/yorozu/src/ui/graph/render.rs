@@ -3,7 +3,7 @@
 use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, PinchEvent,
-    Pixels, Point, Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _,
+    Pixels, Point, Rems, Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window, canvas,
     component::{
         ActiveTheme as _, Sizable as _,
@@ -15,13 +15,13 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 
 use super::{
     GraphView, Selection,
     colors::{fill, label_color},
-    geometry::{Line, RADIUS, line},
+    geometry::{Circle, Line, RADIUS, line, name_top},
     layout::{LINK_LENGTH, Spot},
     movement::Direction,
 };
@@ -44,15 +44,17 @@ const NODE_TEXT: f32 = 10.5;
 const NODE_LINES: usize = 3;
 /// The space between the text and the edge of a node in points.
 const NODE_SPACE: f32 = 5.;
-/// The smallest zoom with the names below the nodes. The nodes are too close in a smaller
+/// The smallest zoom with the names beside the nodes. The nodes are too close in a smaller
 /// picture.
 const NAME_ZOOM: f32 = 0.3;
-/// The largest number of nodes with a name below each node. More names cover each other.
+/// The largest number of nodes with a name beside each node. More names cover each other.
 const NAME_NODES: usize = 80;
-/// The smallest width of a name below a node in points.
+/// The smallest width for a name beside a node in points.
 const NAME_WIDTH: f32 = 72.;
-/// The space between a node and the name below it in points.
+/// The space between a node and its name in points.
 const NAME_SPACE: f32 = 3.;
+/// The space at the left and at the right of the text of a name.
+const NAME_PADDING: Rems = rems(0.25);
 /// The opacity of the area behind a name. The lines stay visible through it.
 const NAME_OPACITY: f32 = 0.7;
 /// The size of the area for the name of a relationship. The name is in its middle.
@@ -244,31 +246,58 @@ impl GraphView {
         Some(element.into_any_element())
     }
 
-    /// Returns whether the names are below the nodes. The text in a small node is not
+    /// Returns whether the names are beside the nodes. The text in a small node is not
     /// readable.
-    pub fn has_names_below(&self) -> bool {
+    pub fn has_names_beside(&self) -> bool {
         (NAME_ZOOM..TEXT_ZOOM).contains(&self.zoom) && self.spots.len() <= NAME_NODES
     }
 
-    /// Shows the name of a small node below it.
-    fn render_name(&self, index: usize, cx: &App) -> Option<AnyElement> {
+    /// Returns the nodes that the names must not cover. The ring belongs to a selected node.
+    fn circles(&self) -> Vec<Circle> {
+        let circles = self.spots.iter().enumerate().map(|(index, spot)| {
+            let is_selected = self.selection == Some(Selection::Node(index));
+            let ring = if is_selected { RING_SPACE } else { 0. };
+            Circle {
+                center: Spot {
+                    x: spot.x * self.zoom,
+                    y: spot.y * self.zoom,
+                },
+                radius: RADIUS * self.zoom + ring,
+            }
+        });
+        circles.collect()
+    }
+
+    /// Shows the name of a small node below or above it.
+    fn render_name(
+        &self,
+        index: usize,
+        circles: &[Circle],
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let center = self.node_position(index)?;
         let width = (LINK_LENGTH * self.zoom).max(NAME_WIDTH);
         if !self.is_visible(center, px(width / 2.)) {
             return None;
         }
-        let top = RADIUS * self.zoom + NAME_SPACE;
+        let caption = SharedString::from(self.graph.nodes()[index].caption());
+        let (text_width, height) = name_size(&caption, window);
+        let size = (text_width.min(width), height);
+        // The ring of a selected node is wider than the usual space.
+        let distance = (RADIUS * self.zoom + NAME_SPACE).max(circles.get(index)?.radius);
+        let top = name_top(index, circles, size, distance);
         let origin = center - self.area?.origin + point(px(-width / 2.), px(top));
         let theme = cx.theme();
         let name = div()
             .max_w_full()
             .truncate()
-            .px_1()
+            .px(NAME_PADDING)
             .rounded(theme.radius / 2.)
             .bg(theme.background.opacity(NAME_OPACITY))
             .text_size(CAPTION)
             .text_color(theme.foreground)
-            .child(self.graph.nodes()[index].caption());
+            .child(caption);
         let element = h_flex()
             .absolute()
             .left(origin.x)
@@ -425,9 +454,13 @@ impl GraphView {
         let nodes: Vec<_> = (0..self.spots.len())
             .filter_map(|index| self.render_node(index, has_focus, cx))
             .collect();
-        let names: Vec<_> = (0..self.spots.len())
-            .filter(|_| self.has_names_below())
-            .filter_map(|index| self.render_name(index, cx))
+        let circles = if self.has_names_beside() {
+            self.circles()
+        } else {
+            Vec::new()
+        };
+        let names: Vec<_> = (0..circles.len())
+            .filter_map(|index| self.render_name(index, &circles, window, cx))
             .collect();
         let border = if has_focus && self.selection.is_none() {
             cx.theme().ring
@@ -492,6 +525,23 @@ impl GraphView {
             )
             .into_any_element()
     }
+}
+
+/// Returns the width and the height of a complete name on the screen in points.
+fn name_size(name: &str, window: &Window) -> (f32, f32) {
+    let rem_size = window.rem_size();
+    let mut style = window.text_style();
+    style.font_size = CAPTION.into();
+    let widths = name.split('\n').map(|line| {
+        let run = style.to_run(line.len());
+        let size = CAPTION.to_pixels(rem_size);
+        let text = window.text_system().layout_line(line, size, &[run], None);
+        text.width.as_f32()
+    });
+    let width = widths.fold(0., f32::max) + 2. * NAME_PADDING.to_pixels(rem_size).as_f32();
+    let lines = name.split('\n').count() as f32;
+    let height = lines * style.line_height_in_pixels(rem_size).as_f32();
+    (width, height)
 }
 
 /// Draws a line with its arrowhead.
