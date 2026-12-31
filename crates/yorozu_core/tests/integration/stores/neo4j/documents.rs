@@ -240,7 +240,12 @@ fn relationships_have_all_changes() {
         new.start = third.id.as_text().unwrap().to_owned();
         new.end = first.id.as_text().unwrap().to_owned();
     }
-    apply(&store, &place, &[DocumentChange::Insert(new)]);
+    apply(&store, &place, &[DocumentChange::Insert(new.clone())]);
+    if let Data::Relationship(new) = &mut new {
+        new.end = "4:00000000-0000-0000-0000-000000000000:1".to_owned();
+    }
+    let error = try_apply(&store, &place, &[DocumentChange::Insert(new)]).unwrap_err();
+    assert!(error.to_string().contains("does not exist"), "{error:?}");
     assert_eq!(count(&store, &place, "a.x = 3 AND b.x = 1"), 1);
 
     // The node has two relationships, and one of them belongs to the same changes.

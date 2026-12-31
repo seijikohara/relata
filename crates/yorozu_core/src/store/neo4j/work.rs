@@ -177,9 +177,6 @@ impl Work<'_> {
         };
         let mut has_columns = false;
         while let Some(chunk) = body.chunk().await? {
-            if !status.is_success() {
-                println!("{status} {}", String::from_utf8_lossy(&chunk));
-            }
             let rows = splitter
                 .push(&chunk)
                 .map_err(|error| unexpected(status).unwrap_or(error))?;
@@ -220,6 +217,10 @@ fn unexpected(status: StatusCode) -> Option<Error> {
             let text = "The server needs a user name and a password.";
             return Some(Error::Authentication(text.to_owned()));
         }
+        StatusCode::BAD_REQUEST => "The server did not accept the request. With encryption, the \
+                                    host in the settings must be a name in the certificate of \
+                                    the server."
+            .to_owned(),
         status => format!("The server did not accept the request. Its status is {status}."),
     };
     Some(Error::NotPossible(text))

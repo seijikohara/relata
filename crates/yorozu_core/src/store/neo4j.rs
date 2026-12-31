@@ -10,6 +10,7 @@ mod message;
 mod places;
 mod script;
 mod secrets;
+mod structure;
 mod suggest;
 mod transaction;
 mod value;
@@ -71,8 +72,8 @@ impl Backend for Neo4jStore {
         }
     }
 
-    fn structure(&self, _: &Place, _: &Control) -> Result<Structure, Error> {
-        Ok(Structure::default())
+    fn structure(&self, place: &Place, control: &Control) -> Result<Structure, Error> {
+        self.describe(place, control)
     }
 
     fn documents(&self) -> Option<&dyn Documents> {

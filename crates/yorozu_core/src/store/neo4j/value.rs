@@ -157,7 +157,11 @@ pub(super) fn literal(data: &Data) -> Result<String, Error> {
             format!("{{{}}}", fields?.join(", "))
         }
         Data::Typed(value) => match special(&value.name, &value.arguments)? {
-            Special::Text { name, text, .. } if name == "Point" => point(text)?,
+            Special::Text {
+                name: "Point",
+                text,
+                ..
+            } => point(text)?,
             Special::Text { function, text, .. } => match function {
                 Some(function) => format!("{function}({})", quote_text(text)),
                 None => "$bytes".to_owned(),

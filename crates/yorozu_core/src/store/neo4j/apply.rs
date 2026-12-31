@@ -58,16 +58,19 @@ async fn send(
             results.push(None);
             continue;
         };
+        if let Some(lock) = &draft.lock {
+            transaction.rows(&lock.statement()?).await?;
+        }
         if let Some(id) = &draft.deleted_node {
             check_relationships(transaction, id).await?;
         }
-        let rows = transaction.rows(&draft.statement()?).await?;
+        let rows = transaction.rows(&draft.change.statement()?).await?;
         let value = rows
             .into_iter()
             .next()
             .and_then(|row| row.into_iter().next());
         match value {
-            None => return Err(Error::Conflict(draft.subject.to_owned())),
+            None => return Err(draft.on_missing.clone()),
             Some(value @ (Data::Node(_) | Data::Relationship(_))) => results.push(Some(value)),
             Some(_) => results.push(None),
         }

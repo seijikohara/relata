@@ -14,6 +14,8 @@ use crate::{Data, Error, Fields, Node, Relationship, data::field};
 const NO_NODES: &str = "A new relationship needs the identifiers of its two nodes. Create it in a \
                         console, for example with MATCH (a:A {id: 1}), (b:B {id: 2}) CREATE \
                         (a)-[:TYPE]->(b).";
+/// The explanation for a new relationship with an unknown node.
+const MISSING_NODES: &str = "A node of the new relationship does not exist. Read the nodes again.";
 /// The explanation for a relationship that moves.
 const FIXED: &str = "Neo4j cannot change the type or the nodes of a relationship. Delete the \
                      relationship, and create another one.";
@@ -21,7 +23,8 @@ const FIXED: &str = "Neo4j cannot change the type or the nodes of a relationship
 /// Writes the statements for the review.
 pub(super) fn plan(place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
     let drafts = drafts(place, changes)?;
-    let commands = drafts.iter().flatten().map(Draft::text);
+    let commands = drafts.iter().flatten().flat_map(Draft::commands);
+    let commands = commands.map(Command::text);
     Ok(ChangePlan {
         commands: commands.collect::<Result<_, Error>>()?,
         is_atomic: true,
@@ -41,17 +44,30 @@ pub(super) fn drafts(
     drafts.collect()
 }
 
-/// A statement that performs one change. It returns one row if the content is still the one
-/// that the user saw.
-#[derive(Debug, Default)]
+/// The statements that perform one change.
+#[derive(Debug)]
 pub(super) struct Draft {
-    /// The text and the values in turn. A value follows each text except the last one.
-    parts: Vec<String>,
-    values: Vec<Value>,
+    /// Locks the node or the relationship before the next statement compares its values.
+    ///
+    /// The server takes the lock first if an assignment reads the same property. The
+    /// comparison needs a statement of its own, because a statement can compare values
+    /// from before its lock.
+    pub lock: Option<Command>,
+    /// Performs the change. It returns one row if the content is still the one that the
+    /// user saw.
+    pub change: Command,
     /// The identifier of a node that the statement deletes.
     pub deleted_node: Option<String>,
-    /// What another user can have changed.
-    pub subject: &'static str,
+    /// Why the server returned no row.
+    pub on_missing: Error,
+}
+
+/// A statement with its values.
+#[derive(Debug)]
+pub(super) struct Command {
+    /// A value follows each text except the last one.
+    parts: Vec<String>,
+    values: Vec<Value>,
 }
 
 #[derive(Debug)]
@@ -62,16 +78,51 @@ enum Value {
 }
 
 impl Draft {
-    /// Creates a draft for a new or an existing part of the graph.
-    fn new(is_node: bool) -> Self {
+    /// Creates a draft for a new part of the graph.
+    fn new(is_node: bool, change: Command) -> Self {
         Self {
-            parts: vec![String::new()],
-            subject: match is_node {
-                true => "the node",
-                false => "the relationship",
-            },
-            ..Self::default()
+            lock: None,
+            change,
+            deleted_node: None,
+            on_missing: Error::Conflict(
+                match is_node {
+                    true => "the node",
+                    false => "the relationship",
+                }
+                .to_owned(),
+            ),
         }
+    }
+
+    fn commands(&self) -> impl Iterator<Item = &Command> {
+        self.lock.iter().chain([&self.change])
+    }
+}
+
+impl Command {
+    fn new(text: impl Into<String>) -> Self {
+        Self {
+            parts: vec![text.into()],
+            values: Vec::new(),
+        }
+    }
+
+    /// Selects a node or a relationship by its identifier.
+    fn select(id: &str, variable: &str) -> Self {
+        let mut command = Self::new(match variable {
+            "n" => "MATCH (n) WHERE elementId(n) = ",
+            _ => "MATCH ()-[r]->() WHERE elementId(r) = ",
+        });
+        command.push_value(Value::One(Data::text(id)));
+        command
+    }
+
+    /// Writes a value to the property that already has it.
+    fn lock(id: &str, variable: &str, name: &str) -> Self {
+        let mut command = Self::select(id, variable);
+        let property = format!("{variable}.{}", quote(name));
+        command.push(&format!(" SET {property} = {property}"));
+        command
     }
 
     fn push(&mut self, text: &str) {
@@ -126,29 +177,10 @@ impl Draft {
         Ok(text)
     }
 
-    /// Selects a node or a relationship. The server locks it before the statement compares
-    /// the old values, because the assignment reads the same property.
-    fn select(&mut self, id: &str, variable: &str, lock: Option<&str>) {
-        self.push(match variable {
-            "n" => "MATCH (n) WHERE elementId(n) = ",
-            _ => "MATCH ()-[r]->() WHERE elementId(r) = ",
-        });
-        self.push_value(Value::One(Data::text(id)));
-        match lock {
-            Some(name) => {
-                let name = quote(name);
-                self.push(&format!(
-                    " SET {variable}.{name} = {variable}.{name} WITH {variable} WHERE "
-                ));
-            }
-            // An empty node has no property for a lock.
-            None => self.push(" AND "),
-        }
-    }
-
     /// Adds a condition for an old value.
     fn expect(&mut self, variable: &str, name: &str, value: Option<&Data>) {
         let property = format!("{variable}.{}", quote(name));
+        self.push(" AND ");
         match value {
             None => self.push(&format!("{property} IS NULL")),
             // The number is different from itself.
@@ -200,8 +232,7 @@ fn insert(place: &Place, value: &Data) -> Result<Draft, Error> {
             if relationship.start.is_empty() || relationship.end.is_empty() {
                 return Err(Error::NotPossible(NO_NODES.to_owned()));
             }
-            let mut draft = Draft::new(false);
-            draft.push("MATCH (a), (b) WHERE elementId(a) = ");
+            let mut draft = Command::new("MATCH (a), (b) WHERE elementId(a) = ");
             draft.push_value(Value::One(Data::text(&relationship.start)));
             draft.push(" AND elementId(b) = ");
             draft.push_value(Value::One(Data::text(&relationship.end)));
@@ -212,7 +243,10 @@ fn insert(place: &Place, value: &Data) -> Result<Draft, Error> {
             draft.push(&format!(" CREATE (a)-[r:{} ", quote(kind)));
             draft.push_value(Value::All(fields));
             draft.push("]->(b) RETURN r");
-            return Ok(draft);
+            return Ok(Draft {
+                on_missing: Error::NotPossible(MISSING_NODES.to_owned()),
+                ..Draft::new(false, draft)
+            });
         }
         Data::Node(node) => node.labels.as_slice(),
         _ if is_node_place => std::slice::from_ref(place.path.last().ok_or(Error::Closed)?),
@@ -222,11 +256,10 @@ fn insert(place: &Place, value: &Data) -> Result<Draft, Error> {
         .iter()
         .map(|name| format!(":{}", quote(name)))
         .collect();
-    let mut draft = Draft::new(true);
-    draft.push(&format!("CREATE (n{names} "));
+    let mut draft = Command::new(format!("CREATE (n{names} "));
     draft.push_value(Value::All(fields));
     draft.push(") RETURN n");
-    Ok(draft)
+    Ok(Draft::new(true, draft))
 }
 
 /// Returns the identifier in the result of the server.
@@ -240,18 +273,20 @@ fn delete(document: &Document) -> Result<Draft, Error> {
     let is_node = !matches!(document.value, Data::Relationship(_));
     let variable = if is_node { "n" } else { "r" };
     let fields = properties(&document.value)?;
-    let mut draft = Draft::new(is_node);
-    draft.deleted_node = is_node.then(|| id.to_owned());
-    draft.select(id, variable, fields.first().map(|(name, _)| name.as_str()));
+    let mut draft = Command::select(id, variable);
     for (name, value) in &fields {
         draft.expect(variable, name, Some(value));
-        draft.push(" AND ");
     }
     draft.push(&format!(
-        "size(keys({variable})) = {} DELETE {variable} RETURN 1 AS done",
+        " AND size(keys({variable})) = {} DELETE {variable} RETURN 1 AS done",
         fields.len()
     ));
-    Ok(draft)
+    let first = fields.first();
+    Ok(Draft {
+        lock: first.map(|(name, _)| Command::lock(id, variable, name)),
+        deleted_node: is_node.then(|| id.to_owned()),
+        ..Draft::new(is_node, draft)
+    })
 }
 
 /// The names in the first list that are missing in the second one.
@@ -291,25 +326,17 @@ fn replace(before: &Document, after: &Data) -> Result<Option<Draft>, Error> {
         return Ok(None);
     }
 
-    let mut draft = Draft::new(is_node);
-    let mut existing = changed.iter().filter(|name| field(&old, name).is_some());
-    let first = old.first().map(|(name, _)| name.as_str());
-    draft.select(old_id, variable, existing.next().copied().or(first));
-    let mut separator = "";
+    let mut draft = Command::select(old_id, variable);
     for name in &changed {
-        draft.push(separator);
         draft.expect(variable, name, field(&old, name));
-        separator = " AND ";
     }
-    for (label, negation) in removed
-        .iter()
-        .map(|label| (label, ""))
-        .chain(added.iter().map(|label| (label, "NOT ")))
-    {
-        draft.push(&format!("{separator}{negation}{variable}:{}", quote(label)));
-        separator = " AND ";
+    for label in &removed {
+        draft.push(&format!(" AND {variable}:{}", quote(label)));
     }
-    separator = " SET ";
+    for label in &added {
+        draft.push(&format!(" AND NOT {variable}:{}", quote(label)));
+    }
+    let mut separator = " SET ";
     for name in &changed {
         if let Some(value) = field(&new, name) {
             draft.push(&format!("{separator}{variable}.{} = ", quote(name)));
@@ -331,7 +358,14 @@ fn replace(before: &Document, after: &Data) -> Result<Option<Draft>, Error> {
         separator = ", ";
     }
     draft.push(&format!(" RETURN {variable}"));
-    Ok(Some(draft))
+    let mut existing = changed.iter().filter(|name| field(&old, name).is_some());
+    let first = old.first().map(|(name, _)| name.as_str());
+    // An empty node has no property for a lock.
+    let lock = existing.next().copied().or(first);
+    Ok(Some(Draft {
+        lock: lock.map(|name| Command::lock(old_id, variable, name)),
+        ..Draft::new(is_node, draft)
+    }))
 }
 
 /// Returns the names of both lists once.

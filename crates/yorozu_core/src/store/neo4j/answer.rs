@@ -159,6 +159,9 @@ pub(super) struct Problem {
     pub message: String,
 }
 
+/// A number with its noun for one and for more.
+type Count = (u64, &'static str, &'static str);
+
 /// The number of the changes of a statement.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -253,7 +256,7 @@ impl Counters {
     }
 
     fn sentences(&self) -> Vec<String> {
-        let groups: [(&str, Vec<(u64, &str, &str)>); 5] = [
+        let groups: [(&str, Vec<Count>); 5] = [
             (
                 "Created",
                 vec![

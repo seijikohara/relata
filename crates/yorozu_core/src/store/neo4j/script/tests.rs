@@ -23,8 +23,10 @@ fn the_cursor_selects_a_statement() {
     assert_eq!(texts(0..0), [""; 0]);
     let start = TEXT.find("(n)").unwrap();
     assert_eq!(texts(start..start + 10), ["(n) RETURN"]);
-    assert_eq!(selected("RETURN 1", 8..8), [0..8]);
-    assert_eq!(selected("RETURN 1", 99..99), [0..8]);
+    for cursor in [8, 99] {
+        let range = selected("RETURN 1", cursor..cursor).remove(0);
+        assert_eq!(range, 0..8);
+    }
 }
 
 fn access(text: &str) -> Access {

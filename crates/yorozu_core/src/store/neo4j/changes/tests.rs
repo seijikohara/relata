@@ -45,7 +45,7 @@ fn replace(before: Data, after: Data) -> DocumentChange {
 fn text(change: DocumentChange) -> String {
     let plan = plan(&place(), &[change]).unwrap();
     assert!(plan.is_atomic);
-    plan.commands.concat()
+    plan.commands.join("; ")
 }
 
 fn problem(change: DocumentChange) -> String {
@@ -73,8 +73,8 @@ fn a_replacement_contains_only_the_differences() {
     );
     assert_eq!(
         text(replace(before.clone(), after)),
-        "MATCH (n) WHERE elementId(n) = '4:a:1' SET n.`total` = n.`total` \
-         WITH n WHERE n.`total` = 5 AND n.`a``b` = 'it\\'s' AND n.`city` IS NULL AND n:`Old` \
+        "MATCH (n) WHERE elementId(n) = '4:a:1' SET n.`total` = n.`total`; \
+         MATCH (n) WHERE elementId(n) = '4:a:1' AND n.`total` = 5 AND n.`a``b` = 'it\\'s' AND n.`city` IS NULL AND n:`Old` \
          AND NOT n:`New one` \
          SET n.`total` = 6, n.`city` = 'Chiba', n:`New one` REMOVE n.`a``b`, n:`Old` RETURN n"
     );
@@ -85,8 +85,8 @@ fn a_replacement_contains_only_the_differences() {
     ]));
     assert_eq!(
         text(replace(before.clone(), after)),
-        "MATCH (n) WHERE elementId(n) = '4:a:1' SET n.`kept` = n.`kept` \
-         WITH n WHERE n.`kept` = 1 REMOVE n.`kept` RETURN n"
+        "MATCH (n) WHERE elementId(n) = '4:a:1' SET n.`kept` = n.`kept`; \
+         MATCH (n) WHERE elementId(n) = '4:a:1' AND n.`kept` = 1 REMOVE n.`kept` RETURN n"
     );
     assert_eq!(
         plan(&place(), &[replace(before.clone(), before)])
@@ -109,11 +109,11 @@ fn a_change_without_an_old_value_locks_another_property() {
     );
     assert_eq!(
         text(replace(before.clone(), after)),
-        "MATCH (n) WHERE elementId(n) = '4:a:1' SET n.`a` = n.`a` \
-         WITH n WHERE n.`b` IS NULL SET n.`b` = true RETURN n"
+        "MATCH (n) WHERE elementId(n) = '4:a:1' SET n.`a` = n.`a`; \
+         MATCH (n) WHERE elementId(n) = '4:a:1' AND n.`b` IS NULL SET n.`b` = true RETURN n"
     );
     let after = node(&["Shop"], [("a", Data::integer(1))]);
-    assert!(text(replace(before, after)).contains("WITH n WHERE n.`a` <> n.`a` SET"));
+    assert!(text(replace(before, after)).contains(" AND n.`a` <> n.`a` SET"));
     let empty = node(&[], []);
     let after = node(&[], [("a", Data::integer(1))]);
     assert_eq!(
@@ -149,8 +149,8 @@ fn a_deletion_checks_all_values() {
     let shop = node(&["Shop"], [("a", Data::integer(1))]);
     assert_eq!(
         text(DocumentChange::Delete(document(shop))),
-        "MATCH (n) WHERE elementId(n) = '4:a:1' SET n.`a` = n.`a` \
-         WITH n WHERE n.`a` = 1 AND size(keys(n)) = 1 DELETE n RETURN 1 AS done"
+        "MATCH (n) WHERE elementId(n) = '4:a:1' SET n.`a` = n.`a`; \
+         MATCH (n) WHERE elementId(n) = '4:a:1' AND n.`a` = 1 AND size(keys(n)) = 1 DELETE n RETURN 1 AS done"
     );
     let bought = relationship("4:a:9", []);
     assert_eq!(
@@ -177,12 +177,11 @@ fn the_statement_of_the_server_has_parameters() {
     let before = node(&["Shop"], [("a", Data::text("old"))]);
     let after = node(&["Shop"], [("a", Data::text("secret"))]);
     let drafts = drafts(&place(), &[replace(before, after)]).unwrap();
-    let statement = drafts[0].as_ref().unwrap().statement().unwrap();
+    let statement = drafts[0].as_ref().unwrap().change.statement().unwrap();
     assert_eq!(statement.access, Access::Write);
     assert_eq!(
         statement.text,
-        "MATCH (n) WHERE elementId(n) = $p0 SET n.`a` = n.`a` \
-         WITH n WHERE n.`a` = $p1 SET n.`a` = $p2 RETURN n"
+        "MATCH (n) WHERE elementId(n) = $p0 AND n.`a` = $p1 SET n.`a` = $p2 RETURN n"
     );
     assert_eq!(statement.parameters["p2"]["_value"], "secret");
 }
