@@ -6,6 +6,9 @@ use super::*;
 
 /// The position of the column "city" in the table of the customers.
 const CITY: usize = 3;
+/// Adds a row that moves all other rows down.
+const INSERT_FIRST: &str =
+    "INSERT INTO customers VALUES (0, 'Zero', 'zero@example.com', NULL, NULL, '2026-01-01')";
 /// The position of the column "note" in the table of the orders.
 const NOTE: usize = 4;
 /// The statement for the row with the key 7, whose city is "Bremen".
@@ -96,10 +99,7 @@ fn a_refresh_accepts_the_field_for_its_own_row(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("staging", "customers");
     desk.type_into(6, CITY, "Osaka");
-    // The new row moves all other rows down.
-    let insert =
-        "INSERT INTO customers VALUES (0, 'Zero', 'zero@example.com', NULL, NULL, '2026-01-01')";
-    desk.stored("staging", insert);
+    desk.stored("staging", INSERT_FIRST);
     desk.press("cmd-r");
     assert_eq!(desk.cell(7, 0), Value::Integer(7));
     assert_eq!(desk.statements(), [OSAKA]);
@@ -141,9 +141,7 @@ fn another_table_does_not_get_the_text_of_the_field(cx: &mut TestAppContext) {
 fn a_field_that_opens_during_the_reading_follows_its_row(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("staging", "customers");
-    let insert =
-        "INSERT INTO customers VALUES (0, 'Zero', 'zero@example.com', NULL, NULL, '2026-01-01')";
-    desk.stored("staging", insert);
+    desk.stored("staging", INSERT_FIRST);
     desk.select(6, CITY);
     // The rows arrive after all of these steps.
     desk.act(|window, cx| {
@@ -291,4 +289,65 @@ fn a_field_with_several_lines_follows_the_same_rules(cx: &mut TestAppContext) {
         "{statements:?}"
     );
     assert_eq!(desk.apply(VISIBLE), text("one line"));
+}
+
+#[gpui_kit::test]
+fn the_selection_stays_at_its_row_after_a_refresh(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "customers");
+    desk.select(6, CITY);
+    desk.stored("staging", INSERT_FIRST);
+    desk.press("cmd-r");
+    let table = desk.table();
+    let selection = move |desk: &mut Desk<'_>| {
+        desk.cx
+            .update(|cx| table.read(cx).grid().read(cx).selected_cell(cx))
+    };
+    assert_eq!(selection(&mut desk), Some((7, CITY)));
+
+    // Without the row, the next command concerns no other row.
+    desk.select(0, CITY);
+    desk.stored("staging", "DELETE FROM customers WHERE id = 0");
+    desk.press("cmd-r");
+    assert_eq!(selection(&mut desk), None);
+    desk.press("cmd-backspace");
+    assert_eq!(desk.unfinished_work(), None);
+}
+
+#[gpui_kit::test]
+fn a_larger_selection_ends_after_its_rows_moved(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "customers");
+    desk.select(4, 0);
+    desk.press("shift-down");
+    let table = desk.table();
+    let rows = move |desk: &mut Desk<'_>| {
+        desk.cx.update(|cx| {
+            let selection = table.read(cx).grid().read(cx).selection(cx);
+            selection.map(|(rows, _)| rows)
+        })
+    };
+    desk.press("cmd-r");
+    assert_eq!(rows(&mut desk), Some(vec![4, 5]));
+    desk.stored("staging", INSERT_FIRST);
+    desk.press("cmd-r");
+    assert_eq!(rows(&mut desk), Some(vec![6]));
+}
+
+#[gpui_kit::test]
+fn the_selection_stays_at_its_new_row_after_more_rows(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("staging", "orders");
+    let count = desk.rows().1.len();
+    desk.press("shift-cmd-n");
+    desk.press("escape");
+    desk.select(count, 1);
+    desk.click("load-more");
+    assert!(desk.rows().1.len() > count + 1);
+    let table = desk.table();
+    let last = desk.rows().1.len() - 1;
+    let selected = desk
+        .cx
+        .update(|cx| table.read(cx).grid().read(cx).selected_cell(cx));
+    assert_eq!(selected, Some((last, 1)));
 }

@@ -95,6 +95,7 @@ flowchart TD
 | `yorozu/src/secrets.rs` | Separates the window from the Keychain. The tests replace the Keychain. |
 | `yorozu/src/store.rs` | Reads and writes the files of the app |
 | `yorozu/src/actions.rs` | Lists the commands, the keyboard shortcuts, and the menus |
+| `yorozu/src/ui/repeats.rs` | Ends the repetitions of a key, and keeps the keys of an open menu away from the rows |
 | `yorozu/src/ui/table` | The rows and the structure of a table |
 | `yorozu/src/ui/sql` | The editor for SQL |
 | `yorozu/src/ui/documents` | The documents of a collection, and the nodes and relationships of a graph |

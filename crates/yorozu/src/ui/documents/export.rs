@@ -14,18 +14,17 @@ use gpui_kit::{
     AppContext as _, Context, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+        Disableable as _, Sizable as _, WindowExt as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
+        form::Field,
         h_flex,
         spinner::Spinner,
         switch::Switch,
-        tab::{Tab, TabBar},
         v_flex,
     },
-    div,
-    prelude::FluentBuilder as _,
-    px,
+    div, px,
 };
 use tempfile::{Builder, NamedTempFile};
 use yorozu_core::{
@@ -35,10 +34,12 @@ use yorozu_core::{
 
 use super::{DocumentsTab, documents, json};
 use crate::{
+    assets::IconName,
     format,
     theme::BODY,
     ui::{
-        dialogs::{Explanation, hint, take_focus},
+        dialogs::{Explanation, choice, form},
+        elements::boxed_alert,
         notices,
     },
 };
@@ -496,13 +497,13 @@ impl Export {
                     .label("Cancel")
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
-            .child(take_focus(
+            .child(
                 Button::new("export-file")
                     .primary()
+                    .track_focus(&self.focus)
                     .label("Choose a file…")
                     .on_click(cx.listener(|this, _, window, cx| this.select_file(window, cx))),
-                &self.focus,
-            ))
+            )
     }
 }
 
@@ -523,8 +524,23 @@ impl Render for Export {
                     this.source.is_canonical = *checked;
                     cx.notify();
                 }));
-            v_flex().gap_1().child(keep_types).child(hint(effect, cx))
+            Field::new()
+                .label_indent(false)
+                .child(keep_types)
+                .description(effect)
         });
+        let formats = choice(
+            "format",
+            "Format",
+            FileKind::ALL.map(FileKind::label),
+            position,
+            cx.listener(|this, index: &usize, _, cx| {
+                if !matches!(this.state, State::Running { .. }) {
+                    this.kind = FileKind::ALL[*index];
+                    cx.notify();
+                }
+            }),
+        );
         let problem = match &self.state {
             State::Failed(problem) => Some(problem.clone()),
             _ => None,
@@ -533,30 +549,18 @@ impl Render for Export {
             .gap_4()
             .child(Explanation(self.explanation.clone()))
             .child(
-                v_flex()
-                    .items_start()
-                    .gap_2()
+                form()
                     .child(
-                        TabBar::new("format")
-                            .segmented()
-                            .small()
-                            .selected_index(position.unwrap_or_default())
-                            .when(!is_running, |this| {
-                                this.on_click(cx.listener(|this, index: &usize, _, cx| {
-                                    this.kind = FileKind::ALL[*index];
-                                    cx.notify();
-                                }))
-                            })
-                            .children(FileKind::ALL.map(|kind| Tab::new().label(kind.label()))),
+                        Field::new()
+                            .label("Format")
+                            .child(formats)
+                            .description(self.kind.explanation(store)),
                     )
-                    .child(hint(self.kind.explanation(store), cx))
                     .children(types),
             )
             .children(problem.map(|problem| {
-                div()
-                    .text_size(BODY)
-                    .text_color(cx.theme().red)
-                    .child(problem)
+                let icon = IconName::CircleAlert;
+                boxed_alert("failure", icon, AlertVariant::Error, problem)
             }))
             .child(self.render_buttons(cx))
     }

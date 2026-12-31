@@ -3,11 +3,12 @@
 mod value;
 
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Rems, Render, SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         input::Input,
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -18,7 +19,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 use yorozu_core::KeyKind;
 
@@ -29,25 +30,24 @@ use super::{
 };
 use crate::{
     actions::{
-        DeleteRows, EditCell, Export, InsertRow, ROWS_CONTEXT, RedoChange, Refresh, ReviewChanges,
-        UndoChange, WINDOW_CONTEXT, dispatch,
+        DeleteRows, EditCell, Export, InsertRow, ROWS_CONTEXT, RedoChange, Refresh, UndoChange,
+        WINDOW_CONTEXT, dispatch,
     },
     assets::IconName,
     format,
-    theme::{BODY, pending_color},
-    ui::{
-        elements::{Placeholder, banner, caption, icon_button, quiet_icon, reading},
-        grid::tabular_figures,
+    theme::BODY,
+    ui::elements::{
+        NARROW_BAR_PADDING, announced, banner, caption, changes_bar, command_bar, empty,
+        icon_button, quiet_icon, reading, status_bar, top_bar,
     },
 };
 
 const LIST_WIDTH: f32 = 420.;
 const LIST_WIDTHS: (f32, f32) = (300., 720.);
 const HEADER_HEIGHT: f32 = 44.;
+/// The smallest width of the condition for the names.
+const PATTERN_WIDTH: Rems = rems(8.);
 const TOOLBAR_HEIGHT: f32 = 36.;
-const FOOTER_HEIGHT: f32 = 28.;
-/// The height of the band with the changes.
-const CHANGES_HEIGHT: f32 = 44.;
 /// The types for the condition. An unknown type has no command for the condition.
 const KINDS: [KeyKind; 7] = KeyKind::CREATABLE;
 
@@ -84,15 +84,10 @@ impl KeysTab {
                     ))
                 })
             });
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_2()
+        top_bar(HEADER_HEIGHT, cx)
             .px_3()
-            .border_b_1()
-            .border_color(cx.theme().border)
             .child(
-                div().flex_1().min_w_0().child(
+                div().flex_1().min_w(PATTERN_WIDTH).child(
                     Input::new(&self.pattern)
                         .small()
                         .prefix(quiet_icon(IconName::Search, cx))
@@ -106,8 +101,11 @@ impl KeysTab {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .flex_none()
-            .h(px(TOOLBAR_HEIGHT))
-            .gap_0p5()
+            .flex_wrap()
+            .min_h(px(TOOLBAR_HEIGHT))
+            .py_1()
+            .gap_x_0p5()
+            .gap_y_1()
             .px_3()
             .child(
                 TabBar::new("list-view")
@@ -125,9 +123,9 @@ impl KeysTab {
                     .child(Tab::new().label("List"))
                     .child(Tab::new().label("Tree")),
             )
-            .child(div().flex_1())
             .child(
                 Button::new("new-key")
+                    .ml_auto()
                     .ghost()
                     .small()
                     .icon(IconName::Plus)
@@ -205,39 +203,47 @@ impl KeysTab {
         if !self.rows.is_empty() {
             return self.render_list(window, cx);
         }
-        let placeholder = match &self.scan.reading {
+        let content = match &self.scan.reading {
             Reading::First(_) => return reading("Reading the keys…", cx).into_any_element(),
             Reading::More(_) => return reading("Searching for keys…", cx).into_any_element(),
             Reading::Failed(_) | Reading::Stopped => return div().into_any_element(),
             Reading::Done if self.scan.next.is_some() => {
-                Placeholder::new(IconName::Search, "No key meets the conditions yet").explanation(
-                    "The server examined only a part of the keys. Read more to continue.",
+                let explanation =
+                    "The server examined only a part of the keys. Read more to continue.";
+                empty(
+                    IconName::Search,
+                    "No key meets the conditions yet",
+                    Some(explanation.into()),
                 )
             }
             Reading::Done if self.scan.has_condition() => {
-                Placeholder::new(IconName::Search, "No key meets the conditions")
-                    .explanation("Change the name or the type above.")
+                let explanation = "Change the name or the type above.";
+                empty(
+                    IconName::Search,
+                    "No key meets the conditions",
+                    Some(explanation.into()),
+                )
             }
-            Reading::Done => Placeholder::new(IconName::KeyRound, "This database has no keys")
-                .explanation("Add the first key.")
-                .action(
-                    Button::new("first-key")
-                        .outline()
-                        .small()
-                        .label("New key")
-                        .on_click(cx.listener(|this, _, window, cx| this.ask_for_key(window, cx))),
-                ),
+            Reading::Done => {
+                let add = Button::new("first-key")
+                    .outline()
+                    .small()
+                    .label("New key")
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_for_key(window, cx)));
+                let title = "This database has no keys";
+                empty(IconName::KeyRound, title, Some("Add the first key.".into()))
+                    .content(EmptyContent::new().child(add))
+            }
         };
         div()
             .id("keys")
             .size_full()
             .track_focus(&self.list_focus)
-            .child(placeholder.render(cx))
+            .child(content)
             .into_any_element()
     }
 
     fn render_list_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let selected = self.selection.len();
         let is_running = self.scan.reading.is_running();
         let summary = SharedString::from(if selected > 1 {
@@ -246,21 +252,8 @@ impl KeysTab {
         } else {
             self.scan.summary(self.total(cx))
         });
-        h_flex()
-            .id("keys-footer")
-            .role(Role::Status)
-            .aria_label(summary.clone())
-            .test_support()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_2()
-            .px_3()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .font_features(tabular_figures())
-            .child(caption(summary, cx).min_w_0().truncate())
-            .child(div().flex_1())
+        let state = h_flex().child(caption(summary.clone(), cx).min_w_0());
+        let end = h_flex()
             .when(is_running, |this| {
                 this.child(Spinner::new().xsmall()).child(
                     Button::new("stop-keys")
@@ -281,8 +274,9 @@ impl KeysTab {
                             this.read_more_keys(window, cx);
                         })),
                 )
-            })
-            .into_any_element()
+            });
+        let bar = status_bar(state, end).px(NARROW_BAR_PADDING);
+        announced("keys-footer", summary, bar).into_any_element()
     }
 }
 
@@ -292,55 +286,13 @@ impl KeysTab {
         if self.pending.is_empty() {
             return None;
         }
-        let color = pending_color(cx);
-        let changes = SharedString::from(self.describe_changes());
-        Some(
-            h_flex()
-                .id("pending-changes")
-                .role(Role::Status)
-                .aria_label(changes.clone())
-                .test_support()
-                .flex_none()
-                .h(px(CHANGES_HEIGHT))
-                .gap_2()
-                .px_4()
-                .border_t_1()
-                .border_color(color.opacity(0.5))
-                .bg(color.opacity(0.13))
-                .text_size(BODY)
-                .child(div().flex_none().size_2().rounded_full().bg(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_medium()
-                        .child(changes),
-                )
-                .child(
-                    Button::new("discard")
-                        .ghost()
-                        .small()
-                        .label("Discard")
-                        .tooltip("Discard the changes. ⌘Z returns them.")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.discard_pending(window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("review")
-                        .primary()
-                        .small()
-                        .label("Review…")
-                        .tooltip_with_action(
-                            "See the commands before they run",
-                            &ReviewChanges,
-                            Some(WINDOW_CONTEXT),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.review(window, cx))),
-                )
-                .into_any_element(),
-        )
+        let text = self.describe_changes();
+        let discard = cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.discard_pending(window, cx);
+        });
+        let review = cx.listener(|this, _: &ClickEvent, window, cx| this.review(window, cx));
+        let hint = "See the commands before they run";
+        Some(changes_bar(text, hint, discard, review, cx))
     }
 
     /// Shows how many keys the file has.
@@ -358,30 +310,18 @@ impl KeysTab {
             text.push_str(" The file does not contain the changes that you did not apply.");
         }
         let text = SharedString::from(text);
-        Some(
-            h_flex()
-                .id("exporting")
-                .role(Role::Status)
-                .aria_label(text.clone())
-                .test_support()
-                .flex_none()
-                .h(px(CHANGES_HEIGHT))
-                .gap_2()
-                .px_4()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .text_size(BODY)
-                .child(Spinner::new().small())
-                .child(div().flex_1().min_w_0().truncate().child(text))
-                .child(
-                    Button::new("stop-export")
-                        .outline()
-                        .small()
-                        .label("Stop")
-                        .on_click(cx.listener(|this, _, _, _| this.stop_export())),
-                )
-                .into_any_element(),
-        )
+        let state = h_flex()
+            .text_size(BODY)
+            .text_color(cx.theme().foreground)
+            .child(Spinner::new().small())
+            .child(div().min_w_0().truncate().child(text.clone()));
+        let stop = Button::new("stop-export")
+            .outline()
+            .small()
+            .label("Stop")
+            .on_click(cx.listener(|this, _, _, _| this.stop_export()));
+        let bar = command_bar(state, h_flex().child(stop));
+        Some(announced("exporting", text, bar).into_any_element())
     }
 }
 

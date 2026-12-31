@@ -45,13 +45,13 @@ impl Browser<'_> {
     /// Checks that the text stays in the editor below the elements, and that no attempt adds
     /// a change.
     fn assert_lost(&mut self, reason: &str) {
-        assert_eq!(self.label("value-problem").as_deref(), Some(reason));
+        assert_eq!(self.alert("value-problem").as_deref(), Some(reason));
         assert!(self.unfinished_keys().is_some());
         self.click("accept-text");
         assert!(self.has("accept-text"));
         assert_eq!(self.pending(), [""; 0]);
         self.click("cancel-text");
-        assert!(!self.has("value-problem"));
+        assert!(self.alert("value-problem").is_none());
         assert_eq!(self.unfinished_keys(), None);
     }
 }
@@ -155,7 +155,7 @@ fn an_unchanged_field_closes_with_its_element(cx: &mut TestAppContext) {
     desk.press("enter");
     server.put("q", list(&["job0"]));
     desk.press("cmd-r");
-    assert!(!desk.has("value-problem"));
+    assert!(desk.alert("value-problem").is_none());
     assert!(!desk.has("accept-text"));
     assert_eq!(desk.unfinished_keys(), None);
 }
@@ -188,11 +188,11 @@ fn an_element_of_a_later_part_waits_for_its_part(cx: &mut TestAppContext) {
     desk.start_field(120, 1, "mine");
     // The refresh reads only the first part.
     desk.press("cmd-r");
-    assert_eq!(desk.label("value-problem").as_deref(), Some(UNREAD));
+    assert_eq!(desk.alert("value-problem").as_deref(), Some(UNREAD));
     desk.click("accept-text");
     assert_eq!(desk.pending(), [""; 0]);
     desk.click("more-elements");
-    assert!(!desk.has("value-problem"));
+    assert!(desk.alert("value-problem").is_none());
     desk.click("accept-text");
     assert_eq!(desk.pending(), ["HSET h f120 mine"]);
 }
@@ -203,7 +203,7 @@ fn the_end_of_a_key_keeps_the_text(cx: &mut TestAppContext) {
     let server = desk.open_keys();
     desk.open_key("config:shop");
     desk.click("change-expiry");
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.write("5 s");
     desk.click("perform");
     desk.apply();

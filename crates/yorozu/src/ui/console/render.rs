@@ -29,7 +29,7 @@ use crate::{
     settings::{RESULT_LIMITS, Settings},
     theme::{connection_color, protected_color},
     ui::{
-        elements::{banner, caption},
+        elements::{banner, bar_end, caption, top_bar},
         sidebar::place_name,
     },
 };
@@ -200,13 +200,8 @@ impl ConsoleTab {
                 .label(label)
                 .disabled(!is_ready)
         };
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_1()
-            .px_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        top_bar(HEADER_HEIGHT, cx)
+            .gap_x_1()
             .child(self.render_connection(cx))
             .children(self.render_place(cx))
             .child(div().w_2())
@@ -227,8 +222,7 @@ impl ConsoleTab {
                         .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx))),
                 )
             })
-            .child(div().flex_1())
-            .child(self.render_limit(cx))
+            .child(bar_end().child(self.render_limit(cx)))
             .into_any_element()
     }
 

@@ -1,31 +1,37 @@
 //! The layout of the open key on the right side.
 
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Rems, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         input::Input,
         resizable::{resizable_panel, v_resizable},
+        scroll::ScrollableElement as _,
         spinner::Spinner,
+        tooltip::Tooltip,
         v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 use yorozu_core::{KeyItems, KeyKind};
 
-use super::{FOOTER_HEIGHT, HEADER_HEIGHT, TOOLBAR_HEIGHT};
+use super::{HEADER_HEIGHT, TOOLBAR_HEIGHT};
 use crate::{
     actions::{InsertRow, NewEditor, ROWS_CONTEXT, dispatch},
     assets::IconName,
     format,
-    theme::{BODY, TITLE, pending_color},
+    theme::{TITLE, pending_color},
     ui::{
-        elements::{Placeholder, banner, caption, icon_button, quiet_icon, reading},
+        elements::{
+            announced, banner, caption, empty, empty_rows, icon_button, quiet_icon, reading,
+            status_bar, top_bar,
+        },
         grid::tabular_figures,
         keys::{
             KeysTab, Reading,
@@ -43,6 +49,10 @@ use crate::{
 const VIEWER_HEIGHT: f32 = 220.;
 const VIEWER_HEIGHTS: (f32, f32) = (110., 800.);
 const FILTER_WIDTH: f32 = 240.;
+/// The smallest height of the elements, or of a value without elements.
+const CONTENT_HEIGHT: Rems = rems(9.);
+/// The smallest height of the elements with the value of the selected element.
+const ELEMENTS_AND_VALUE_HEIGHT: Rems = rems(18.);
 
 /// Returns the word for the elements of a type.
 fn noun(kind: KeyKind) -> &'static str {
@@ -64,11 +74,9 @@ fn count(number: usize, kind: KeyKind) -> String {
 impl KeysTab {
     pub(super) fn render_value(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(open) = &self.open else {
-            return Placeholder::new(IconName::KeyRound, "Select a key")
-                .explanation(
-                    "The value appears here. You can change it before the server receives it.",
-                )
-                .render(cx)
+            let explanation =
+                "The value appears here. You can change it before the server receives it.";
+            return empty(IconName::KeyRound, "Select a key", Some(explanation.into()))
                 .into_any_element();
         };
         // The text of the user stays on the screen, even if its value does not exist any more.
@@ -76,17 +84,19 @@ impl KeysTab {
         let content = if open.is_gone && has_text {
             self.viewer.clone().into_any_element()
         } else if open.is_gone {
-            Placeholder::new(IconName::KeyRound, "This key does not exist any more")
-                .explanation("The time of the key ended, or another client deleted or renamed it.")
-                .action(
-                    Button::new("read-list")
-                        .outline()
-                        .small()
-                        .label("Read the keys again")
-                        .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
-                )
-                .render(cx)
-                .into_any_element()
+            let explanation = "The time of the key ended, or another client deleted or renamed it.";
+            let read = Button::new("read-list")
+                .outline()
+                .small()
+                .label("Read the keys again")
+                .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
+            empty(
+                IconName::KeyRound,
+                "This key does not exist any more",
+                Some(explanation.into()),
+            )
+            .content(EmptyContent::new().child(read))
+            .into_any_element()
         } else {
             self.render_content(open, cx)
         };
@@ -115,38 +125,42 @@ impl KeysTab {
             new_name.is_some().then_some("Renamed")
         };
         let deletion = if is_deleted { "Keep" } else { "Delete" };
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_2()
-            .px_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .when(is_known, |this| this.child(kind_mark(kind, cx)))
+        let tooltip = name.clone();
+        let heading = div()
+            .id("key-name")
+            .role(Role::Heading)
+            .aria_label(name.clone())
+            .test_support()
+            .min_w_0()
+            .truncate()
+            .text_size(TITLE)
+            .font_semibold()
+            .when(is_deleted || open.is_gone, |this| this.line_through())
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .child(name);
+        top_bar(HEADER_HEIGHT, cx)
             .child(
-                div()
-                    .id("key-name")
-                    .role(Role::Heading)
-                    .aria_label(name.clone())
-                    .test_support()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(TITLE)
-                    .font_semibold()
-                    .when(is_deleted || open.is_gone, |this| this.line_through())
-                    .child(name),
+                h_flex()
+                    .max_w_full()
+                    .gap_2()
+                    .when(is_known, |this| this.child(kind_mark(kind, cx)))
+                    .child(heading)
+                    .children(
+                        state.map(|state| {
+                            caption(state, cx).flex_none().text_color(pending_color(cx))
+                        }),
+                    )
+                    .child(
+                        icon_button("rename-key", IconName::Pencil, "Rename the key")
+                            .disabled(!can_change)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.ask_for_name(window, cx);
+                            })),
+                    ),
             )
-            .children(
-                state.map(|state| caption(state, cx).flex_none().text_color(pending_color(cx))),
-            )
-            .child(
-                icon_button("rename-key", IconName::Pencil, "Rename the key")
-                    .disabled(!can_change)
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_for_name(window, cx))),
-            )
-            .child(div().flex_1())
             .child(
                 Button::new("delete-key")
+                    .ml_auto()
                     .outline()
                     .small()
                     .label(deletion)
@@ -196,17 +210,12 @@ impl KeysTab {
             .map(|memory| format!("{} of memory", size(memory)));
         let facts = [Some(expiry.clone()), length.clone(), memory.clone()];
         let facts: Vec<String> = facts.into_iter().flatten().collect();
-        h_flex()
+        top_bar(TOOLBAR_HEIGHT, cx)
             .id("key-facts")
             .role(Role::Group)
             .aria_label(facts.join(", "))
             .test_support()
-            .flex_none()
-            .h(px(TOOLBAR_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
+            .gap_x_3()
             .font_features(tabular_figures())
             .child(caption(kind.name().to_owned(), cx).flex_none())
             .child(
@@ -223,7 +232,7 @@ impl KeysTab {
                     .on_click(cx.listener(|this, _, window, cx| this.ask_for_expiry(window, cx))),
             )
             .children(length.map(|length| caption(length, cx).flex_none()))
-            .children(memory.map(|memory| caption(memory, cx).min_w_0().truncate()))
+            .children(memory.map(|memory| caption(memory, cx).flex_none()))
             .into_any_element()
     }
 
@@ -256,7 +265,7 @@ impl KeysTab {
 }
 
 /// Explains why the window does not show the value.
-fn render_unknown(kind: KeyKind, cx: &mut Context<KeysTab>) -> AnyElement {
+fn render_unknown(kind: KeyKind) -> AnyElement {
     let (icon, title, explanation) = match kind {
         KeyKind::Hidden => (
             IconName::Lock,
@@ -269,16 +278,13 @@ fn render_unknown(kind: KeyKind, cx: &mut Context<KeysTab>) -> AnyElement {
             "Open a console, and read the key with the commands of its extension.",
         ),
     };
-    Placeholder::new(icon, title)
-        .explanation(explanation)
-        .action(
-            Button::new("open-console")
-                .outline()
-                .small()
-                .label("Open a console")
-                .on_click(dispatch(NewEditor)),
-        )
-        .render(cx)
+    let open = Button::new("open-console")
+        .outline()
+        .small()
+        .label("Open a console")
+        .on_click(dispatch(NewEditor));
+    empty(icon, title, Some(explanation.into()))
+        .content(EmptyContent::new().child(open))
         .into_any_element()
 }
 
@@ -297,17 +303,38 @@ impl KeysTab {
         }
         let kind = self.open_kind();
         let has_value = !matches!(kind, KeyKind::Unknown(_) | KeyKind::Hidden);
+        let has_elements = !columns(kind).is_empty();
+        let height = if has_elements && self.viewer.read(cx).shown().is_some() {
+            ELEMENTS_AND_VALUE_HEIGHT
+        } else {
+            CONTENT_HEIGHT
+        };
         let content = if !has_value && !self.viewer.read(cx).is_editing() {
-            render_unknown(kind, cx)
-        } else if columns(kind).is_empty() {
+            render_unknown(kind)
+        } else if !has_elements {
             self.viewer.clone().into_any_element()
         } else {
             self.render_elements(open, kind, cx)
         };
         v_flex()
             .size_full()
-            .child(self.render_facts(open, cx))
-            .child(div().flex_1().min_h_0().child(content))
+            .child(
+                // In a low window, the user can scroll to the value below the facts.
+                div().flex_1().min_h_0().child(
+                    v_flex()
+                        .size_full()
+                        .overflow_y_scrollbar()
+                        .child(self.render_facts(open, cx))
+                        .child(
+                            // The size of the content must not change the size of its place.
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_h(height)
+                                .child(div().absolute().inset_0().child(content)),
+                        ),
+                ),
+            )
             .child(self.render_value_footer(open, cx))
             .into_any_element()
     }
@@ -324,15 +351,17 @@ impl KeysTab {
                 .aria_label(text)
                 .test_support()
                 .min_w_0()
-                .truncate()
         });
         let toolbar = h_flex()
             .flex_none()
-            .h(px(TOOLBAR_HEIGHT))
-            .gap_2()
+            .flex_wrap()
+            .min_h(px(TOOLBAR_HEIGHT))
+            .py_1()
+            .gap_x_2()
+            .gap_y_1()
             .px_3()
             .child(
-                div().w(px(FILTER_WIDTH)).child(
+                div().w(px(FILTER_WIDTH)).max_w_full().child(
                     Input::new(&self.filter)
                         .id("filter-elements")
                         .small()
@@ -342,9 +371,9 @@ impl KeysTab {
                 ),
             )
             .children(note)
-            .child(div().flex_1())
             .child(
                 Button::new("add-element")
+                    .ml_auto()
                     .ghost()
                     .small()
                     .icon(IconName::Plus)
@@ -367,16 +396,7 @@ impl KeysTab {
                     } else {
                         "Yorozu did not read an element yet."
                     };
-                    this.child(
-                        div()
-                            .absolute()
-                            .top(px(56.))
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(caption(text, cx)),
-                    )
+                    this.child(empty_rows(text))
                 });
         let has_value = self.viewer.read(cx).shown().is_some();
         v_flex()
@@ -406,7 +426,6 @@ impl KeysTab {
 
     /// Shows how much of the value the app read.
     fn render_value_footer(&self, open: &OpenKey, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let kind = self.open_kind();
         let is_running = open.reading.is_running();
         let read = match &open.items {
@@ -428,22 +447,9 @@ impl KeysTab {
             }
             .into()
         });
-        h_flex()
-            .id("value-footer")
-            .role(Role::Status)
-            .aria_label(summary.clone().unwrap_or_default())
-            .test_support()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_2()
-            .px_4()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY)
-            .font_features(tabular_figures())
-            .children(summary.map(|summary| caption(summary, cx).min_w_0().truncate()))
-            .child(div().flex_1())
+        let text = summary.clone().unwrap_or_default();
+        let summary = summary.map(|summary| caption(summary, cx).min_w_0());
+        let end = h_flex()
             .when(is_running, |this| {
                 this.child(Spinner::new().xsmall()).child(
                     Button::new("stop-value")
@@ -464,8 +470,9 @@ impl KeysTab {
                             this.read_more_elements(window, cx);
                         })),
                 )
-            })
-            .into_any_element()
+            });
+        let bar = status_bar(h_flex().children(summary), end);
+        announced("value-footer", text, bar).into_any_element()
     }
 }
 

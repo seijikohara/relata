@@ -667,11 +667,11 @@ fn an_unclear_end_asks_for_a_check(cx: &mut TestAppContext) {
         server.fail_next(Request::Apply, error);
         let changes = vec![stock(&product, 1_001)];
         let events = desk.review(CATALOG, DocumentChanges(products()), changes);
-        assert!(!desk.shows("unclear-end"));
+        assert!(desk.alert("unclear-end").is_none());
         desk.click("apply-changes");
         // The tab keeps the change, and reads the content again.
         assert_eq!(results(&events), [ReviewEvent::Applied(0)]);
-        let text = desk.act(|window, _| window.find("unclear-end").label().unwrap().to_string());
+        let text = desk.alert("unclear-end").unwrap();
         assert!(text.contains("possibly has the changes"), "{text}");
         // The user checks the data before the next attempt.
         assert!(!desk.shows("apply-changes"));
@@ -685,7 +685,7 @@ fn an_unclear_end_asks_for_a_check(cx: &mut TestAppContext) {
     let changes = vec![stock(&product, 1_001)];
     let events = desk.review(CATALOG, DocumentChanges(products()), changes);
     desk.click("apply-changes");
-    assert!(!desk.shows("unclear-end"));
+    assert!(desk.alert("unclear-end").is_none());
     assert_eq!(results(&events), []);
     desk.click("apply-changes");
     assert_eq!(results(&events), [ReviewEvent::Applied(1)]);
@@ -700,7 +700,7 @@ fn the_user_can_discard_unclear_changes(cx: &mut TestAppContext) {
         server.fail_next(Request::Apply, error);
         let events = desk.review(SESSIONS, keys(), vec![set_text("a", "1", "2")]);
         desk.click("apply-changes");
-        assert!(desk.shows("unclear-end"));
+        assert!(desk.alert("unclear-end").is_some());
         assert!(!desk.shows("apply-changes"));
         desk.click("discard-changes");
         desk.click("perform");
@@ -748,7 +748,7 @@ fn the_keys_stay_in_the_list_after_an_unclear_end(cx: &mut TestAppContext) {
     server.fail_next(Request::Apply, lost);
     desk.press("cmd-s");
     desk.click("apply-changes");
-    assert!(desk.shows("unclear-end"));
+    assert!(desk.alert("unclear-end").is_some());
     assert!(!desk.shows("apply-changes"));
     desk.click("close-changes");
     assert_eq!(desk.cx.update(|cx| tab.read(cx).commands()), commands);
@@ -773,7 +773,7 @@ fn an_unclear_reversal_stays_possible(cx: &mut TestAppContext) {
         results(&events),
         [ReviewEvent::Applied(1), ReviewEvent::Reverted]
     );
-    assert!(desk.shows("unclear-end"));
+    assert!(desk.alert("unclear-end").is_some());
     // Only the sheet has the changes that restore the earlier content.
     desk.click("apply-changes");
     assert_eq!(numbers(&server), before);

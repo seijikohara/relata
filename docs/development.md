@@ -157,3 +157,5 @@ The next command also draws the states that the documentation does not show:
 ```sh
 cargo run -p yorozu --example screenshots -- target/screenshots --all
 ```
+
+The option `--small` draws the same states in the smallest window with the largest text.

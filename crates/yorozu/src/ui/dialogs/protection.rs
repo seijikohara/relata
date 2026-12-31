@@ -11,7 +11,7 @@ use gpui_kit::{
     },
 };
 
-use super::{Dialog, Explanation, field};
+use super::{Dialog, Explanation, form, input_field};
 use crate::model::{ConnectionId, Connections};
 
 /// The time after which a protected connection rejects changes again.
@@ -57,7 +57,7 @@ impl Render for Question {
         v_flex()
             .gap_4()
             .child(Explanation(self.explanation.clone()))
-            .child(field(self.label.clone(), input))
+            .child(form().child(input_field(self.label.clone(), input)))
     }
 }
 

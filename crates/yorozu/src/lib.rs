@@ -46,7 +46,7 @@ const EARLIER_FOLDER: &str = "Relata";
 const EARLIER_IDENTIFIER: &str = "io.github.seijikohara.relata";
 
 const WINDOW_SIZE: Size<Pixels> = size(px(1_280.), px(800.));
-const MIN_WINDOW_SIZE: Size<Pixels> = size(px(960.), px(600.));
+pub const MIN_WINDOW_SIZE: Size<Pixels> = size(px(960.), px(600.));
 /// The distance of the window buttons from the corner. The buttons are in the
 /// middle of the title bar.
 const WINDOW_BUTTONS: (f32, f32) = (16., 17.);

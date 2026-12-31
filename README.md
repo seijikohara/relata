@@ -310,12 +310,12 @@ Yorozu opens network connections only to your databases and SSH servers.
 | --- | --- | --- |
 | Open SQLite database | Memory | 28 MB |
 | Open SQLite database without use | CPU time in 10 min | 0.01 s |
-| On the disk | Size of the app | 44 MB |
+| On the disk | Size of the app | 46 MB |
 
 <details>
 <summary>Conditions of the measurement</summary>
 
-- **Build:** A release build on December 31, 2026
+- **Build:** A release build on January 1, 2027
 - **Mac:** Apple M2 Pro with 32 GB of memory and macOS 26.7.5
 - **Memory:** The physical footprint that the command `footprint` reports
 - **Database:** Two tables with 12,000 rows in total

@@ -4,8 +4,6 @@ use super::*;
 
 /// The position of the connection in the sidebar.
 const CONNECTION: usize = FIRST_STORE + 3;
-/// More rows than the sidebar of a test has.
-const ROWS: usize = 40;
 
 impl Desk<'_> {
     /// Returns the rows below the connection as VoiceOver reads them.
@@ -13,18 +11,10 @@ impl Desk<'_> {
         self.sidebar_rows().split_off(CONNECTION + 1)
     }
 
-    fn sidebar_rows(&mut self) -> Vec<String> {
-        self.act(|window, _| {
-            let rows = (0..ROWS).map_while(|row| window.within("rows").try_find(("row", row)));
-            rows.filter_map(|row| row.label().map(ToString::to_string))
-                .collect()
-        })
-    }
-
     /// Clicks a row below the connection. The first one has the number 0.
     fn click_name(&mut self, row: usize) {
         let row = CONNECTION + 1 + row;
-        self.act(|window, cx| window.within("rows").click(("row", row), cx));
+        self.click_row(row);
     }
 
     fn opened_place(&mut self) -> Option<Place> {

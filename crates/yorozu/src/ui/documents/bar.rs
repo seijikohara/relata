@@ -1,7 +1,7 @@
 //! The condition and the order of the documents.
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Rems, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, button::Button, button::ButtonVariants as _, h_flex,
@@ -9,7 +9,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 use yorozu_core::{Direction, SyntaxProblem};
 
@@ -24,6 +24,8 @@ use crate::{
 };
 
 const SORTING_WIDTH: f32 = 260.;
+/// The smallest width of the condition with its icon.
+const CONDITION_WIDTH: Rems = rems(14.);
 /// The number of characters around a problem that the explanation repeats.
 const EXCERPT: usize = 24;
 
@@ -161,31 +163,44 @@ impl DocumentsTab {
             .border_b_1()
             .border_color(theme.border)
             .child(
+                // The order continues on the next line if the condition would be too narrow.
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .px_4()
                     .py_1p5()
-                    .child(quiet_icon(IconName::ListFilter, cx).flex_none())
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.condition)
-                                .id("condition")
-                                .small()
-                                .cleanable(true)
-                                .font_family(mono.clone())
-                                .aria_label("Condition"),
-                        ),
+                        h_flex()
+                            .flex_1()
+                            .min_w(CONDITION_WIDTH)
+                            .gap_2()
+                            .child(quiet_icon(IconName::ListFilter, cx).flex_none())
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.condition)
+                                        .id("condition")
+                                        .small()
+                                        .cleanable(true)
+                                        .font_family(mono.clone())
+                                        .aria_label("Condition"),
+                                ),
+                            ),
                     )
-                    .child(quiet_icon(IconName::ListOrdered, cx).flex_none())
                     .child(
-                        div().flex_none().w(px(SORTING_WIDTH)).child(
-                            Input::new(&self.sorting)
-                                .id("order")
-                                .small()
-                                .cleanable(true)
-                                .font_family(mono)
-                                .aria_label("Order"),
-                        ),
+                        h_flex()
+                            .max_w_full()
+                            .gap_2()
+                            .child(quiet_icon(IconName::ListOrdered, cx).flex_none())
+                            .child(
+                                div().min_w_0().w(px(SORTING_WIDTH)).child(
+                                    Input::new(&self.sorting)
+                                        .id("order")
+                                        .small()
+                                        .cleanable(true)
+                                        .font_family(mono)
+                                        .aria_label("Order"),
+                                ),
+                            ),
                     )
                     .when(can_apply, |this| {
                         this.child(

@@ -196,6 +196,12 @@ impl KeysTab {
 
     /// Edits the selected cell, or the text or the document of the key.
     pub(super) fn edit_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let places = [self.grid.focus_handle(cx), self.viewer.focus_handle(cx)];
+        if !places.iter().any(|place| place.is_focused(window)) {
+            // The key Return presses the button with the keyboard focus.
+            cx.propagate();
+            return;
+        }
         if columns(self.open_kind()).is_empty() {
             self.viewer.update(cx, |viewer, cx| viewer.edit(window, cx));
         } else if let Some((row, column)) = self.grid.read(cx).selected_cell(cx) {

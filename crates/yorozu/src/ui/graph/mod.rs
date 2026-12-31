@@ -1,4 +1,6 @@
 //! A picture of nodes and relationships that the user can move and extend.
+//!
+//! GPUI Kit has no component for such a picture.
 
 mod colors;
 mod elements;

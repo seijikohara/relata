@@ -1,11 +1,13 @@
 //! The layout of a tab with a table.
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window,
+    AnyElement, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _,
+        alert::AlertVariant,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         resizable::{h_resizable, resizable_panel},
         spinner::Spinner,
@@ -22,24 +24,20 @@ use super::{Count, Reading, TableTab, View, edits};
 use crate::{
     actions::{
         DeleteRows, DuplicateRows, EditCell, Export, GoBack, InsertRow, ROWS_CONTEXT, RedoChange,
-        Refresh, ReviewChanges, SetNull, ToggleInspector, UndoChange, WINDOW_CONTEXT, dispatch,
+        Refresh, SetNull, ToggleInspector, UndoChange, WINDOW_CONTEXT, dispatch,
     },
     assets::IconName,
     format,
     settings::Settings,
-    theme::{BODY, TITLE, pending_color},
-    ui::{
-        elements::{Placeholder, banner, caption, quiet_icon, reading},
-        grid::tabular_figures,
+    ui::elements::{
+        alert, bar_end, caption, changes_bar, empty, empty_rows, note, place_name, reading,
+        status_bar, top_bar,
     },
 };
 
 const INSPECTOR_WIDTH: f32 = 300.;
 const INSPECTOR_WIDTHS: (f32, f32) = (220., 560.);
 const HEADER_HEIGHT: f32 = 44.;
-const FOOTER_HEIGHT: f32 = 28.;
-/// The height of the band with the changes.
-const CHANGES_HEIGHT: f32 = 44.;
 
 impl TableTab {
     /// Adds a condition for the rows.
@@ -68,7 +66,6 @@ impl TableTab {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let table = self.table();
         let icon_command = |id: &'static str, icon: IconName, label: &'static str| -> Button {
             Button::new(id)
@@ -77,94 +74,83 @@ impl TableTab {
                 .icon(icon)
                 .accessibility_label(label)
         };
-        h_flex()
-            .flex_none()
-            .h(px(HEADER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .text_size(TITLE)
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(theme.muted_foreground)
-                            .child(SharedString::from(format!("{}.", table.schema))),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_semibold()
-                            .child(SharedString::from(table.name.clone())),
-                    ),
-            )
+        top_bar(HEADER_HEIGHT, cx)
+            .gap_x_3()
+            .child(place_name(Some(&table.schema), &table.name, cx))
             .children(
                 self.estimated_rows(cx).map(|rows| {
                     caption(format!("about {} rows", format::rough(rows)), cx).flex_none()
                 }),
             )
-            .child(div().flex_1())
             .child(
-                TabBar::new("view")
-                    .segmented()
-                    .small()
-                    .selected_index(match self.view {
-                        View::Rows => 0,
-                        View::Structure => 1,
-                    })
-                    .on_click(cx.listener(|this, index: &usize, _, cx| {
-                        this.show(
-                            if *index == 0 {
-                                View::Rows
-                            } else {
-                                View::Structure
-                            },
-                            cx,
-                        );
-                    }))
-                    .child(Tab::new().label("Rows"))
-                    .child(Tab::new().label("Structure")),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_0p5()
+                bar_end()
+                    .gap_x_3()
                     .child(
-                        icon_command("refresh", IconName::RefreshCw, "Refresh")
-                            .loading(self.is_reading())
-                            .tooltip_with_action(
-                                "Read the rows again",
-                                &Refresh,
-                                Some(WINDOW_CONTEXT),
-                            )
-                            .on_click(dispatch(Refresh)),
+                        TabBar::new("view")
+                            .segmented()
+                            .small()
+                            .selected_index(match self.view {
+                                View::Rows => 0,
+                                View::Structure => 1,
+                            })
+                            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                                this.show(
+                                    if *index == 0 {
+                                        View::Rows
+                                    } else {
+                                        View::Structure
+                                    },
+                                    cx,
+                                );
+                            }))
+                            .child(Tab::new().label("Rows"))
+                            .child(Tab::new().label("Structure")),
                     )
-                    .when(self.can_edit() && self.view == View::Rows, |this| {
-                        this.child(
-                            Button::new("add-row")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Plus)
-                                .label("Add row")
-                                .tooltip_with_action("Add a row", &InsertRow, Some(ROWS_CONTEXT))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.insert_row(window, cx);
-                                })),
-                        )
-                    })
-                    .child(self.render_exchange(cx))
                     .child(
-                        icon_command("inspector", IconName::PanelRight, "Show or hide the row")
-                            .tooltip_with_action(
-                                "Show or hide the row",
-                                &ToggleInspector,
-                                Some(WINDOW_CONTEXT),
+                        h_flex()
+                            .flex_none()
+                            .gap_0p5()
+                            .child(
+                                icon_command("refresh", IconName::RefreshCw, "Refresh")
+                                    .loading(self.is_reading())
+                                    .tooltip_with_action(
+                                        "Read the rows again",
+                                        &Refresh,
+                                        Some(WINDOW_CONTEXT),
+                                    )
+                                    .on_click(dispatch(Refresh)),
                             )
-                            .on_click(dispatch(ToggleInspector)),
+                            .when(self.can_edit() && self.view == View::Rows, |this| {
+                                this.child(
+                                    Button::new("add-row")
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::Plus)
+                                        .label("Add row")
+                                        .tooltip_with_action(
+                                            "Add a row",
+                                            &InsertRow,
+                                            Some(ROWS_CONTEXT),
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.insert_row(window, cx);
+                                        })),
+                                )
+                            })
+                            .child(self.render_exchange(cx))
+                            .child(
+                                icon_command(
+                                    "inspector",
+                                    IconName::PanelRight,
+                                    "Show or hide the row",
+                                )
+                                .tooltip_with_action(
+                                    "Show or hide the row",
+                                    &ToggleInspector,
+                                    Some(WINDOW_CONTEXT),
+                                )
+                                .on_click(dispatch(ToggleInspector)),
+                            ),
                     ),
             )
             .into_any_element()
@@ -199,6 +185,12 @@ impl TableTab {
             .into_any_element()
     }
 
+    /// Returns whether the tab shows the grid. A table without its columns shows a text.
+    fn shows_grid(&self) -> bool {
+        let has_no_answer = matches!(self.reading, Reading::First(_) | Reading::Failed(_));
+        self.view == View::Rows && !(self.content.columns.is_empty() && has_no_answer)
+    }
+
     fn render_rows(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_first = matches!(self.reading, Reading::First(_));
         if is_first && self.content.columns.is_empty() {
@@ -207,16 +199,14 @@ impl TableTab {
         if self.content.columns.is_empty()
             && let Reading::Failed(error) = &self.reading
         {
-            return Placeholder::new(IconName::CircleAlert, "Yorozu cannot read this table")
-                .explanation(error.clone())
-                .action(
-                    Button::new("retry")
-                        .outline()
-                        .small()
-                        .label("Read again")
-                        .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
-                )
-                .render(cx)
+            let title = "Yorozu cannot read this table";
+            let retry = Button::new("retry")
+                .outline()
+                .small()
+                .label("Read again")
+                .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
+            return empty(IconName::CircleAlert, title, Some(error.clone()))
+                .content(EmptyContent::new().child(retry))
                 .into_any_element();
         }
         let is_empty = self.grid.read(cx).rows(cx).is_empty() && !is_first;
@@ -231,16 +221,7 @@ impl TableTab {
                 } else {
                     "This table has no rows."
                 };
-                this.child(
-                    div()
-                        .absolute()
-                        .top(px(56.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(caption(text, cx)),
-                )
+                this.child(empty_rows(text))
             })
             .into_any_element()
     }
@@ -249,55 +230,16 @@ impl TableTab {
     fn render_changes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let changes = self.pending()?;
         let table = changes.table().name.clone();
-        let color = pending_color(cx);
-        Some(
-            h_flex()
-                .id("pending-changes")
-                .flex_none()
-                .h(px(CHANGES_HEIGHT))
-                .gap_2()
-                .px_4()
-                .border_t_1()
-                .border_color(color.opacity(0.5))
-                .bg(color.opacity(0.13))
-                .text_size(BODY)
-                .child(div().flex_none().size_2().rounded_full().bg(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_medium()
-                        .child(edits::describe(&table, changes.summary())),
-                )
-                .child(
-                    Button::new("discard")
-                        .ghost()
-                        .small()
-                        .label("Discard")
-                        .tooltip("Discard the changes. ⌘Z returns them.")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.discard(&table, window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("review")
-                        .primary()
-                        .small()
-                        .label("Review…")
-                        .tooltip_with_action(
-                            "See the statements before they run",
-                            &ReviewChanges,
-                            Some(WINDOW_CONTEXT),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.review(window, cx))),
-                )
-                .into_any_element(),
-        )
+        let text = edits::describe(&table, changes.summary());
+        let discard = cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.discard(&table, window, cx);
+        });
+        let review = cx.listener(|this, _: &ClickEvent, window, cx| this.review(window, cx));
+        let hint = "See the statements before they run";
+        Some(changes_bar(text, hint, discard, review, cx))
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let shown = self.content.rows.len();
         let suffix = if self.content.next.is_some() {
             " shown, more below"
@@ -327,16 +269,7 @@ impl TableTab {
             )
             .into_any_element(),
         };
-        h_flex()
-            .flex_none()
-            .h(px(FOOTER_HEIGHT))
-            .gap_3()
-            .px_4()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY)
-            .font_features(tabular_figures())
+        let state = h_flex()
             .child(caption(
                 format!("{}{suffix}", format::count(shown, "row")),
                 cx,
@@ -353,10 +286,9 @@ impl TableTab {
             })
             .when(matches!(self.reading, Reading::More(_)), |this| {
                 this.child(Spinner::new().xsmall())
-            })
-            .child(div().flex_1())
-            .child(caption(format::duration(self.content.elapsed), cx))
-            .into_any_element()
+            });
+        let time = caption(format::duration(self.content.elapsed), cx);
+        status_bar(state, h_flex().child(time)).into_any_element()
     }
 }
 
@@ -372,52 +304,51 @@ impl Render for TableTab {
                     }
                     _ => None,
                 };
-                let red = cx.theme().red;
-                let rows = v_flex()
-                    .size_full()
-                    .min_w_0()
-                    .child(self.filters.clone())
-                    .children(problem.map(|error| banner(IconName::CircleAlert, red, error, cx)))
-                    .children(self.edit_problem().map(|problem| {
-                        h_flex()
-                            .flex_none()
-                            .gap_2()
-                            .px_4()
-                            .py_1p5()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .child(quiet_icon(IconName::Eye, cx).xsmall())
-                            .child(caption(problem.clone(), cx).min_w_0())
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .key_context(ROWS_CONTEXT)
-                            .on_action(cx.listener(|this, _: &EditCell, window, cx| {
-                                this.edit_selected_cell(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &SetNull, window, cx| {
-                                this.set_null(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &InsertRow, window, cx| {
-                                this.insert_row(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &DuplicateRows, window, cx| {
-                                this.duplicate_rows(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &DeleteRows, window, cx| {
-                                this.delete_rows(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &UndoChange, window, cx| {
-                                this.step(true, window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &RedoChange, window, cx| {
-                                this.step(false, window, cx);
-                            }))
-                            .child(self.render_rows(cx)),
-                    )
-                    .child(self.render_footer(cx));
+                let rows =
+                    v_flex()
+                        .size_full()
+                        .min_w_0()
+                        .child(self.filters.clone())
+                        .children(problem.map(|error| {
+                            alert(
+                                "read-problem",
+                                IconName::CircleAlert,
+                                AlertVariant::Error,
+                                error,
+                            )
+                        }))
+                        .children(self.edit_problem().map(|problem| {
+                            note("edit-problem", IconName::Eye, problem.clone(), cx)
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .key_context(ROWS_CONTEXT)
+                                .on_action(cx.listener(|this, _: &EditCell, window, cx| {
+                                    this.edit_selected_cell(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &SetNull, window, cx| {
+                                    this.set_null(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &InsertRow, window, cx| {
+                                    this.insert_row(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &DuplicateRows, window, cx| {
+                                    this.duplicate_rows(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &DeleteRows, window, cx| {
+                                    this.delete_rows(window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &UndoChange, window, cx| {
+                                    this.step(true, window, cx);
+                                }))
+                                .on_action(cx.listener(|this, _: &RedoChange, window, cx| {
+                                    this.step(false, window, cx);
+                                }))
+                                .child(self.render_rows(cx)),
+                        )
+                        .child(self.render_footer(cx));
                 if shows_inspector {
                     h_resizable("table-columns")
                         .child(resizable_panel().child(rows))
@@ -436,6 +367,10 @@ impl Render for TableTab {
         v_flex()
             .id("table")
             .size_full()
+            // The tab keeps the keyboard focus until the grid appears.
+            .when(!self.shows_grid(), |this| {
+                this.track_focus(&self.focus_handle(cx))
+            })
             .bg(cx.theme().background)
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.go_back(window, cx)))
             .children(self.render_trail(cx))

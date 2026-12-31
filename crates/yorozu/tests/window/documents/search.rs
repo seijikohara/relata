@@ -299,11 +299,8 @@ fn a_new_document_needs_a_place_and_a_new_identifier(cx: &mut TestAppContext) {
             .starts_with("PUT /orders/_create/new\n")
     );
     desk.click("apply-changes");
-    let label = desk.act(|window, _| {
-        let failure = window.find("failure");
-        failure.label().map(ToString::to_string).unwrap()
-    });
-    assert!(label.contains("no write index is defined"), "{label}");
+    let failure = desk.alert("failure").unwrap();
+    assert!(failure.contains("no write index is defined"), "{failure}");
     desk.click("close-changes");
     desk.click("discard");
 

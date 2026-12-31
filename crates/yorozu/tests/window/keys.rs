@@ -1,9 +1,11 @@
 //! The tab with the keys of a Redis database.
 
 mod changes;
+mod dialogs;
 mod files;
 mod lifetime;
 mod menu;
+mod narrow;
 mod password;
 mod targets;
 mod values;

@@ -5,11 +5,13 @@ use gpui_kit::{
     ParentElement as _, SharedString, Styled as _,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex,
-        scroll::ScrollableElement as _, v_flex,
+        scroll::ScrollableElement as _,
+        table::{TableCell, TableRow},
+        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    relative,
 };
 use yorozu_core::{ColumnDefinition, Control, ForeignKey, Object, TableStructure};
 
@@ -17,13 +19,8 @@ use super::{TableTab, is_reference};
 use crate::{
     assets::IconName,
     theme::{BODY, CAPTION},
-    ui::elements::{code, copy, icon_button, reading},
+    ui::elements::{code, copy, fact, facts, icon_button, readable, reading},
 };
-
-/// The width of the columns with a fixed content.
-const TYPE_WIDTH: f32 = 160.;
-const FLAG_WIDTH: f32 = 90.;
-const NAME_WIDTH: f32 = 220.;
 
 impl TableTab {
     /// Reads the CREATE statement once.
@@ -106,10 +103,9 @@ impl TableTab {
                                 .triggers
                                 .iter()
                                 .map(|trigger| {
-                                    row(cx)
-                                        .child(cell(trigger.name.clone(), Some(NAME_WIDTH)))
-                                        .child(cell(trigger.event.clone(), None))
-                                        .into_any_element()
+                                    TableRow::new()
+                                        .child(fact(trigger.name.clone(), 3.))
+                                        .child(fact(trigger.event.clone(), 7.))
                                 })
                                 .collect(),
                             cx,
@@ -163,35 +159,12 @@ fn title(text: &'static str) -> impl IntoElement {
 }
 
 /// Shows rows below a title.
-fn group(name: &'static str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+fn group(name: &'static str, rows: Vec<TableRow>, cx: &App) -> AnyElement {
     v_flex()
         .gap_1p5()
         .child(title(name))
-        .child(
-            v_flex()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .children(rows),
-        )
+        .child(facts(name, name, None, rows, cx))
         .into_any_element()
-}
-
-fn row(cx: &App) -> gpui_kit::Div {
-    h_flex()
-        .min_h(px(28.))
-        .gap_3()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .text_size(BODY)
-}
-
-/// Shows a text. A cell without a width uses the rest of the row.
-fn cell(text: impl Into<SharedString>, width: Option<f32>) -> gpui_kit::Div {
-    let cell = div().min_w_0().truncate().child(text.into());
-    match width {
-        Some(width) => cell.flex_none().w(px(width)),
-        None => cell.flex_1(),
-    }
 }
 
 fn columns(structure: &TableStructure, cx: &App) -> AnyElement {
@@ -222,31 +195,28 @@ fn columns(structure: &TableStructure, cx: &App) -> AnyElement {
             if let Some(comment) = &column.comment {
                 notes.push(comment.clone());
             }
-            row(cx)
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .w(px(NAME_WIDTH))
-                        .gap_1p5()
-                        .child(div().flex_none().size(px(14.)).children(
-                            icon(column).map(|icon| Icon::new(icon).xsmall().text_color(muted)),
-                        ))
-                        .child(cell(column.name.clone(), None).font_medium()),
-                )
-                .child(cell(column.type_name.to_lowercase(), Some(TYPE_WIDTH)).text_color(muted))
-                .child(
-                    cell(
-                        if column.is_nullable && !column.is_auto_increment {
-                            "allows NULL"
-                        } else {
-                            "required"
-                        },
-                        Some(FLAG_WIDTH),
-                    )
-                    .text_color(muted),
-                )
-                .child(cell(notes.join(", "), None).text_color(muted))
-                .into_any_element()
+            let null = if column.is_nullable && !column.is_auto_increment {
+                "allows NULL"
+            } else {
+                "required"
+            };
+            let mark = Icon::new(icon(column).unwrap_or(IconName::KeyRound))
+                .xsmall()
+                .flex_none()
+                .text_color(muted)
+                .when(icon(column).is_none(), |this| this.invisible());
+            let name = TableCell::new()
+                .min_w_0()
+                .flex_basis(relative(3.))
+                .gap_1p5()
+                .font_medium()
+                .child(mark)
+                .child(readable(column.name.clone()).flex_1().min_w_0());
+            TableRow::new()
+                .child(name)
+                .child(fact(column.type_name.to_lowercase(), 2.5).text_color(muted))
+                .child(fact(null, 1.7).text_color(muted))
+                .child(fact(notes.join(", "), 4.).text_color(muted))
         })
         .collect();
     group("Columns", rows, cx)
@@ -268,21 +238,18 @@ fn indexes(structure: &TableStructure, cx: &App) -> AnyElement {
                 .as_ref()
                 .map(|condition| format!(" where {condition}"))
                 .unwrap_or_default();
-            row(cx)
-                .child(cell(index.name.clone(), Some(NAME_WIDTH)).font_medium())
-                .child(cell(kind, Some(FLAG_WIDTH)).text_color(muted))
-                .child(cell(
-                    format!("{}{condition}", index.columns.join(", ")),
-                    None,
-                ))
-                .child(cell(index.method.clone(), Some(FLAG_WIDTH)).text_color(muted))
-                .into_any_element()
+            let columns = format!("{}{condition}", index.columns.join(", "));
+            TableRow::new()
+                .child(fact(index.name.clone(), 3.).font_medium())
+                .child(fact(kind, 1.7).text_color(muted))
+                .child(fact(columns, 5.))
+                .child(fact(index.method.clone(), 1.5).text_color(muted))
         })
         .collect();
     group("Indexes", rows, cx)
 }
 
-fn reference_row(key: &ForeignKey, cx: &App) -> AnyElement {
+fn reference_row(key: &ForeignKey, cx: &App) -> TableRow {
     let muted = cx.theme().muted_foreground;
     let side = |table: &str, columns: &[String]| format!("{table} ({})", columns.join(", "));
     let actions = [("on delete", &key.on_delete), ("on update", &key.on_update)]
@@ -291,10 +258,17 @@ fn reference_row(key: &ForeignKey, cx: &App) -> AnyElement {
         .map(|(event, action)| format!("{event} {}", action.to_lowercase()))
         .collect::<Vec<_>>()
         .join(", ");
-    row(cx)
-        .child(cell(side(&key.table.name, &key.columns), Some(NAME_WIDTH)))
-        .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
-        .child(cell(side(&key.target.name, &key.target_columns), None))
-        .child(cell(actions, None).text_color(muted))
-        .into_any_element()
+    let target = side(&key.target.name, &key.target_columns);
+    let arrow = Icon::new(IconName::ArrowRight).xsmall().flex_none();
+    TableRow::new()
+        .child(fact(side(&key.table.name, &key.columns), 3.))
+        .child(
+            TableCell::new()
+                .min_w_0()
+                .flex_basis(relative(4.))
+                .gap_2()
+                .child(arrow.text_color(muted))
+                .child(readable(target).flex_1().min_w_0()),
+        )
+        .child(fact(actions, 3.).text_color(muted))
 }

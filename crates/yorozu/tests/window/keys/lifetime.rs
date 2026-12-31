@@ -8,7 +8,7 @@ fn the_time_of_a_key_runs_until_its_end(cx: &mut TestAppContext) {
     let server = desk.open_keys();
     desk.open_key("page:home");
     desk.click("change-expiry");
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.write("40 s");
     desk.click("perform");
     desk.apply();
@@ -30,7 +30,7 @@ fn the_time_in_the_dialog_has_all_seconds(cx: &mut TestAppContext) {
     desk.open_keys();
     desk.open_key("config:shop");
     desk.click("change-expiry");
-    desk.select_tab("expiry-choice", 1);
+    desk.select_value("expiry-choice", 1);
     desk.write("90061 s");
     desk.click("perform");
     let expected = ["PEXPIRE config:shop 90061000"];
@@ -86,7 +86,7 @@ impl Browser<'_> {
     fn open_ending_key(&mut self, name: &str, time: &str) {
         self.open_key(name);
         self.click("change-expiry");
-        self.select_tab("expiry-choice", 1);
+        self.select_value("expiry-choice", 1);
         self.write(time);
         self.click("perform");
         self.apply();

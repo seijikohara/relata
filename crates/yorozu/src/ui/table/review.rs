@@ -8,6 +8,7 @@ use gpui_kit::{
     Styled as _, Subscription, WeakEntity, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _,
+        alert::{Alert, AlertVariant},
         button::{Button, ButtonVariants as _},
         dialog::{DialogEntrance, DialogId},
         h_flex,
@@ -30,10 +31,10 @@ use crate::{
     assets::IconName,
     format,
     model::{ConnectionId, Connections},
-    theme::{BODY, CAPTION, pending_color, protected_color},
+    theme::{BODY, CAPTION, pending_color},
     ui::{
-        dialogs::{keep_open, protection, take_focus},
-        elements::{badge, banner, caption},
+        dialogs::{keep_open, protection, review_height},
+        elements::{alert, caption, tag},
         grid::cell_text,
         notices,
     },
@@ -495,7 +496,7 @@ impl Review {
                 h_flex()
                     .gap_2()
                     .text_size(BODY)
-                    .child(badge(label, color).flex_none())
+                    .child(tag(label, color))
                     .child(div().min_w_0().truncate().font_medium().child(title)),
             )
             .when(
@@ -574,29 +575,30 @@ impl Review {
     }
 
     /// Returns the states that the user has to know before the statements run.
-    fn render_warnings(&self, is_protected: bool, cx: &App) -> Vec<AnyElement> {
+    fn render_warnings(&self, is_protected: bool) -> Vec<Alert> {
         let mut warnings = Vec::new();
         if let State::Failed(failure) = &self.state {
-            let red = cx.theme().red;
-            let text = div().min_w_0().child(failure.message.clone());
-            warnings.push(banner(IconName::CircleAlert, red, text, cx));
+            warnings.push(alert(
+                "failure",
+                IconName::CircleAlert,
+                AlertVariant::Error,
+                failure.message.clone(),
+            ));
         }
         if is_protected {
             let text = "This connection is protected. Allow changes before you apply them.";
-            warnings.push(banner(IconName::Lock, protected_color(cx), text, cx));
+            let icon = IconName::Lock;
+            warnings.push(alert("protected", icon, AlertVariant::Warning, text));
         }
         if !self.side_effects.is_empty() {
             let text = format!(
                 "The deletion also changes rows of {}. Yorozu cannot undo that.",
                 self.side_effects.join(", ")
             );
-            let yellow = cx.theme().yellow;
-            warnings.push(banner(IconName::TriangleAlert, yellow, text, cx));
+            let icon = IconName::TriangleAlert;
+            warnings.push(alert("side-effects", icon, AlertVariant::Warning, text));
         }
         warnings
-            .into_iter()
-            .map(IntoElement::into_any_element)
-            .collect()
     }
 
     fn render_buttons(&self, is_protected: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -643,8 +645,8 @@ impl Review {
         h_flex()
             .justify_end()
             .gap_2()
-            .child(take_focus(close, &self.focus[0]))
-            .child(take_focus(perform, &self.focus[1]))
+            .child(close.track_focus(&self.focus[0]))
+            .child(perform.track_focus(&self.focus[1]))
             .into_any_element()
     }
 }
@@ -695,18 +697,18 @@ fn render_cell(
 }
 
 impl Render for Review {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_protected = !self.connection.allows_changes();
         v_flex()
             .gap_4()
             .child(
                 v_flex()
-                    .h(px(HEIGHT))
+                    .h(review_height(HEIGHT, window))
                     .border_1()
                     .border_color(cx.theme().border)
                     .rounded(cx.theme().radius)
                     .overflow_hidden()
-                    .children(self.render_warnings(is_protected, cx))
+                    .children(self.render_warnings(is_protected))
                     .child(
                         h_flex()
                             .flex_1()
