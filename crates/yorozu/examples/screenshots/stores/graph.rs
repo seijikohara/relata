@@ -15,6 +15,7 @@ use yorozu_core::{
     Backend, ChangePlan, ChangeReport, Console, Control, Data, Document, DocumentChange,
     DocumentPage, DocumentQuery, Documents, Error, Fields, Mark, Node, Permit, Place, PlaceEntry,
     PlaceKind, Relationship, ServerError, ServerInfo, Structure, SyntaxProblem, field,
+    store::neo4j::write_changes,
 };
 
 use super::{
@@ -278,10 +279,8 @@ impl Documents for Sample<Graph> {
     }
 
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
-        let commands = changes.iter().map(|change| changes::text(place, change));
-        let commands = commands.collect::<Result<Vec<_>, _>>()?;
         Ok(ChangePlan {
-            commands: commands.into_iter().flatten().collect(),
+            commands: write_changes(place, changes)?,
             is_atomic: true,
         })
     }
@@ -293,9 +292,8 @@ impl Documents for Sample<Graph> {
         _: Permit,
         control: &Control,
     ) -> Result<ChangeReport<DocumentChange>, Error> {
-        for change in changes {
-            changes::text(place, change)?;
-        }
+        // The real app also checks all changes before the first one.
+        write_changes(place, changes)?;
         self.request(Request::Apply, control, |data| {
             changes::apply(data, changes)
         })

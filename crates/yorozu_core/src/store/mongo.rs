@@ -23,6 +23,8 @@ mod values;
 use cursors::Cursors;
 use hub::Hub;
 
+pub use changes::write_changes;
+
 use super::{Backend, Console, Context, Documents, Place, PlaceEntry, Structure};
 use crate::{Control, Error, ServerInfo, Target};
 

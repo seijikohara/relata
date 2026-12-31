@@ -4,14 +4,14 @@ use std::{ops::Range, time::Duration};
 
 use yorozu_core::{
     Access, CandidateKind, Command, Console, Control, Data, Error, KeyItems, KeyName, Language,
-    Permit, Place, Reply, ServerError, Suggestions, SyntaxProblem,
+    Permit, Place, Reply, ServerError, Suggestions,
+    store::redis::{escape, quote, split_words},
 };
 
 use super::{
     super::{
         ELAPSED, Request, Sample,
         keys::{Databases, Key, Keyspace, number},
-        words::{escape, quote, split},
     },
     HIDDEN, check_permit, select, suggest, table, word_start,
 };
@@ -210,12 +210,7 @@ impl Console for Sample<Databases> {
         on_reply: &mut dyn FnMut(Reply),
     ) -> Result<Duration, Error> {
         check_permit(command, permit)?;
-        let words = split(&command.text).ok_or_else(|| {
-            Error::Syntax(SyntaxProblem {
-                message: "The quotation mark has no end".to_owned(),
-                range: 0..command.text.len(),
-            })
-        })?;
+        let words = split_words(&command.text).map_err(Error::Syntax)?;
         let number = database(place)?;
         let replies = self.request(Request::Run, control, |data| {
             execute(data.keyspace(number), &words, limit)

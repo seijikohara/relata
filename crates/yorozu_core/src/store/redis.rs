@@ -27,12 +27,16 @@ use super::{
     KeyQuery, Keys, Mark, Permit, Place, PlaceEntry, PlaceKind, Structure,
 };
 use crate::{Control, Error, ServerInfo, Target};
+use changes::marker;
 use commands::CommandTable;
 use hub::Hub;
 use info::Info;
 use reply::{integer, text};
 use suggest::{Descriptions, SeenKeys};
 use wire::{command, field};
+
+pub use changes::write_changes;
+pub use words::{escape, quote, split_words};
 
 /// A list of databases with more numbers shows only the ones with keys.
 const MAX_LISTED: u32 = 16;
@@ -247,7 +251,10 @@ impl Keys for RedisStore {
     }
 
     fn plan(&self, changes: &[KeyChange]) -> ChangePlan {
-        changes::plan(changes)
+        ChangePlan {
+            commands: write_changes(changes, marker()),
+            is_atomic: true,
+        }
     }
 
     fn apply(

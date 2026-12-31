@@ -1,42 +1,11 @@
-//! Changes documents, and writes the commands for the review.
+//! Changes documents like the real server. The commands for the review come from
+//! `yorozu_core`.
 
-use yorozu_core::{
-    ChangeReport, Data, Document, DocumentChange, Error, Fields, Place, PlaceKind, field,
-};
+use std::collections::BTreeSet;
+
+use yorozu_core::{ChangeReport, Data, Document, DocumentChange, Error, Place, field};
 
 use super::{super::shop::NOW, Collections, ID, content, id_of};
-
-/// The explanation for a new document that the app did not settle.
-const NO_ID: &str = "The new document has no field _id, so Yorozu could not undo the change. Add \
-                     the field, for example _id: ObjectId().";
-
-/// The rules for the comparison of texts. Every command of the app contains them.
-const OPTIONS: &str = r#"{"collation": {"locale": "simple"}}"#;
-
-/// A change with its command.
-pub struct Step {
-    /// The command, or `None` if the change has no effect.
-    pub text: Option<String>,
-    /// The fields that must have the value that the user saw. `None` stands for the
-    /// complete document.
-    fields: Option<Vec<String>>,
-    undo: DocumentChange,
-}
-
-/// Checks whether the changes are possible for a place.
-pub fn check(place: &Place, changes: &[DocumentChange]) -> Result<(), Error> {
-    let mut changes = changes.iter();
-    let only_inserts = changes.all(|change| matches!(change, DocumentChange::Insert(_)));
-    let text = match place.kind {
-        PlaceKind::View => "A view is read-only. Change the documents of its collection.",
-        PlaceKind::TimeSeries if !only_inserts => {
-            "A time series accepts only new documents. MongoDB cannot change or delete a single \
-             measurement."
-        }
-        _ => return Ok(()),
-    };
-    Err(Error::NotPossible(text.to_owned()))
-}
 
 /// Calculates the values such as `ObjectId()`, and adds the identifier to a new document. The
 /// values come from a counter, so every image of the app is equal.
@@ -82,149 +51,12 @@ fn calculate(content: Data, next: &mut usize) -> Data {
     }
 }
 
-/// Moves the identifier to the start, as the server does.
-fn id_first(value: &Data) -> Result<Data, Error> {
-    let mut fields = fields_of(value)?.clone();
-    let position = fields.iter().position(|(name, _)| name == ID);
-    let position = position.ok_or_else(|| Error::NotPossible(NO_ID.to_owned()))?;
-    fields[..=position].rotate_right(1);
-    Ok(Data::Object(fields))
-}
-
-/// Creates the command for a change.
-pub fn step(place: &Place, change: &DocumentChange) -> Result<Step, Error> {
-    let command = |operation: &str, arguments: &str| {
-        Some(format!("db.{}.{operation}({arguments})", place.name()))
-    };
-    match change {
-        DocumentChange::Insert(value) => {
-            let value = id_first(value)?;
-            Ok(Step {
-                text: command("insertOne", &value.to_text()),
-                fields: None,
-                undo: DocumentChange::Delete(as_document(value)),
-            })
-        }
-        DocumentChange::Delete(document) => Ok(Step {
-            text: command(
-                "deleteOne",
-                &format!("{}, {OPTIONS}", same_document(document)),
-            ),
-            fields: None,
-            undo: DocumentChange::Insert(document.value.clone()),
-        }),
-        DocumentChange::Replace { before, after } => {
-            let fields = fields_of(after)?;
-            if field(fields, ID) != Some(&before.id) {
-                return Err(Error::NotPossible(format!(
-                    "The field {ID} identifies the document, so it cannot change. Add a new \
-                     document, and delete the old one."
-                )));
-            }
-            let names = changed_fields(before, fields);
-            let arguments = match &names {
-                Some(names) => update(before, after, names),
-                None => format!(
-                    r#"{}, [{{"$replaceWith": {{"$literal": {}}}}}]"#,
-                    same_document(before),
-                    after.to_text()
-                ),
-            };
-            let has_effect = before.value != *after;
-            Ok(Step {
-                text: has_effect
-                    .then(|| command("updateOne", &format!("{arguments}, {OPTIONS}")))
-                    .flatten(),
-                fields: names,
-                undo: DocumentChange::Replace {
-                    before: as_document(after.clone()),
-                    after: before.value.clone(),
-                },
-            })
-        }
-    }
-}
-
 fn as_document(value: Data) -> Document {
     Document {
         id: id_of(&value),
         value,
         version: None,
     }
-}
-
-fn fields_of(value: &Data) -> Result<&Fields, Error> {
-    match value {
-        Data::Object(fields) => Ok(fields),
-        _ => Err(Error::NotPossible(
-            "A document consists of fields. Write it as { name: value }.".to_owned(),
-        )),
-    }
-}
-
-/// Returns the names of the fields that differ, or `None` if the server can only replace
-/// the complete document.
-fn changed_fields(before: &Document, after: &Fields) -> Option<Vec<String>> {
-    let old = before.fields();
-    let previous = |name: &str| before.value.get(name);
-    let changed = after
-        .iter()
-        .filter(|(name, value)| previous(name) != Some(value));
-    let removed = old.iter().filter(|(name, _)| field(after, name).is_none());
-    let names: Vec<String> = changed
-        .chain(removed)
-        .map(|(name, _)| name.clone())
-        .collect();
-    // The server appends new fields in the order of the alphabet.
-    let mut added: Vec<&str> = after.iter().map(|(name, _)| name.as_str()).collect();
-    added.retain(|name| previous(name).is_none());
-    added.sort_unstable();
-    let kept = old.iter().map(|(name, _)| name.as_str());
-    let result = kept
-        .filter(|name| field(after, name).is_some())
-        .chain(added);
-    let is_plain = |name: &String| !name.contains('.') && !name.starts_with('$');
-    let is_possible =
-        names.iter().all(is_plain) && result.eq(after.iter().map(|(name, _)| name.as_str()));
-    is_possible.then_some(names)
-}
-
-/// Writes the condition and the change for some fields.
-fn update(before: &Document, after: &Data, names: &[String]) -> String {
-    let conditions = names.iter().map(|name| match before.value.get(name) {
-        Some(value) => format!(
-            r#"{{"$eq": ["${name}", {{"$literal": {}}}]}}"#,
-            value.to_text()
-        ),
-        None => format!(r#"{{"$eq": [{{"$type": "${name}"}}, "missing"]}}"#),
-    });
-    let conditions: Vec<String> = conditions.collect();
-    let (mut set, mut unset) = (Fields::new(), Fields::new());
-    for name in names {
-        match after.get(name) {
-            Some(value) => set.push((name.clone(), value.clone())),
-            None => unset.push((name.clone(), Data::text(""))),
-        }
-    }
-    let operators = [("$set", set), ("$unset", unset)].into_iter();
-    let operators = operators
-        .filter(|(_, fields)| !fields.is_empty())
-        .map(|(name, fields)| (name.to_owned(), Data::Object(fields)));
-    format!(
-        r#"{{"_id": {{"$eq": {}}}, "$expr": {{"$and": [{}]}}}}, {}"#,
-        before.id.to_text(),
-        conditions.join(", "),
-        Data::Object(operators.collect()).to_text()
-    )
-}
-
-/// Writes the condition for a document with exactly the same content.
-fn same_document(document: &Document) -> String {
-    format!(
-        r#"{{"_id": {{"$eq": {}}}, "$expr": {{"$eq": ["$$ROOT", {{"$literal": {}}}]}}}}"#,
-        document.id.to_text(),
-        document.value.to_text()
-    )
 }
 
 /// Performs the changes one after the other, and stops at the first failure.
@@ -260,47 +92,80 @@ fn apply_one(
     place: &Place,
     change: &DocumentChange,
 ) -> Result<DocumentChange, Error> {
-    let step = step(place, change)?;
-    if let DocumentChange::Insert(value) = change {
-        let document = id_first(value)?;
-        let id = id_of(&document);
-        let documents = data.documents_mut(place.root(), place.name());
-        if documents.iter().any(|document| id_of(document) == id) {
-            return Err(duplicate(place, &id));
-        }
-        documents.push(document.clone());
-        return Ok(DocumentChange::Delete(as_document(document)));
-    }
-    let (DocumentChange::Delete(before) | DocumentChange::Replace { before, .. }) = change else {
-        return Ok(step.undo);
-    };
     let documents = data.documents_mut(place.root(), place.name());
-    let is_same = |document: &Data| match &step.fields {
-        Some(names) => names
-            .iter()
-            .all(|name| document.get(name) == before.value.get(name)),
-        None => *document == before.value,
-    };
-    let position = documents
-        .iter()
-        .position(|document| id_of(document) == before.id && is_same(document));
-    let Some(position) = position else {
-        let id = before.id.to_text();
-        return Err(Error::Conflict(format!("the document {id}")));
-    };
-    match (change, step.fields) {
-        (DocumentChange::Replace { after, .. }, Some(names)) => {
-            if let Data::Object(fields) = &mut documents[position] {
-                set_fields(fields, after, &names);
+    match change {
+        DocumentChange::Insert(value) => {
+            let document = id_first(value.clone());
+            let id = id_of(&document);
+            if documents.iter().any(|document| id_of(document) == id) {
+                return Err(duplicate(place, &id));
             }
+            documents.push(document.clone());
+            Ok(DocumentChange::Delete(as_document(document)))
         }
-        (DocumentChange::Replace { after, .. }, None) => documents[position] = after.clone(),
-        _ => drop(documents.remove(position)),
+        DocumentChange::Delete(before) => {
+            let position = find(documents, before, |document| *document == before.value)?;
+            documents.remove(position);
+            Ok(DocumentChange::Insert(before.value.clone()))
+        }
+        DocumentChange::Replace { before, after } => {
+            let names = changed_fields(&before.value, after);
+            let update = |document: &Data| with_fields(document, after, &names);
+            // The server can only replace the complete document if an update of the fields would
+            // give another result.
+            if update(&before.value) == *after {
+                let is_same = |document: &Data| {
+                    let mut names = names.iter();
+                    names.all(|name| document.get(name) == before.value.get(name))
+                };
+                let position = find(documents, before, is_same)?;
+                documents[position] = update(&documents[position]);
+            } else {
+                let position = find(documents, before, |document| *document == before.value)?;
+                documents[position] = after.clone();
+            }
+            Ok(DocumentChange::Replace {
+                before: as_document(after.clone()),
+                after: before.value.clone(),
+            })
+        }
     }
-    Ok(step.undo)
 }
 
-fn set_fields(fields: &mut Fields, after: &Data, names: &[String]) {
+/// Moves the identifier to the start, as the server does.
+fn id_first(mut value: Data) -> Data {
+    if let Data::Object(fields) = &mut value
+        && let Some(position) = fields.iter().position(|(name, _)| name == ID)
+    {
+        fields[..=position].rotate_right(1);
+    }
+    value
+}
+
+/// Returns the position of a document that still has the content that the user saw.
+fn find(
+    documents: &[Data],
+    before: &Document,
+    is_same: impl Fn(&Data) -> bool,
+) -> Result<usize, Error> {
+    let mut documents = documents.iter();
+    let position = documents.position(|document| id_of(document) == before.id && is_same(document));
+    let id = before.id.to_text();
+    position.ok_or_else(|| Error::Conflict(format!("the document {id}")))
+}
+
+/// Returns the names of the fields that differ.
+fn changed_fields(before: &Data, after: &Data) -> BTreeSet<String> {
+    let fields = [before, after].into_iter().filter_map(Data::fields);
+    let names = fields.flatten().map(|(name, _)| name);
+    let names = names.filter(|name| before.get(name) != after.get(name));
+    names.cloned().collect()
+}
+
+/// Returns the document with some values of another one. The server appends new fields in the
+/// order of the alphabet.
+fn with_fields(document: &Data, after: &Data, names: &BTreeSet<String>) -> Data {
+    let mut fields = document.fields().cloned().unwrap_or_default();
     for name in names {
         let position = fields.iter().position(|(field, _)| field == name);
         match (position, after.get(name).cloned()) {
@@ -310,6 +175,7 @@ fn set_fields(fields: &mut Fields, after: &Data, names: &[String]) {
             (None, None) => {}
         }
     }
+    Data::Object(fields)
 }
 
 fn duplicate(place: &Place, id: &Data) -> Error {

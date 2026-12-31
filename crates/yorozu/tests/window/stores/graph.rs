@@ -88,14 +88,14 @@ fn a_change_has_a_cypher_text_and_a_way_back() {
     let change = move_to(&customer, "Osaka");
     let plan = Documents::plan(&server, &place, std::slice::from_ref(&change)).unwrap();
     assert!(plan.is_atomic);
-    let (id, old) = (customer.id.to_text(), node(&customer));
+    let old = node(&customer);
     let city = old.properties.iter().find(|(name, _)| name == "city");
-    let city = city.unwrap().1.to_text();
+    let (id, city) = (&old.id, city.unwrap().1.as_text().unwrap());
     assert_eq!(
         plan.commands,
         [format!(
-            "MATCH (n:`Customer`) WHERE elementId(n) = {id} AND n.`city` = {city} \
-             SET n.`city` = \"Osaka\""
+            "MATCH (n) WHERE elementId(n) = '{id}' AND n.`city` = '{city}' \
+             SET n.`city` = 'Osaka' RETURN n"
         )]
     );
     let report = apply(&server, &place, &[change]).unwrap();
@@ -144,7 +144,7 @@ fn a_node_with_relationships_stays() {
     let plan = Documents::plan(&server, &place, &[DocumentChange::Insert(new.clone())]);
     assert_eq!(
         plan.unwrap().commands,
-        [r#"CREATE (n:`Customer` {`name`: "Kai Lund"})"#]
+        ["CREATE (n:`Customer` {`name`: 'Kai Lund'}) RETURN n"]
     );
     let report = apply(&server, &place, &[DocumentChange::Insert(new)]).unwrap();
     assert_eq!(read(&server, &place, "n.name = 'Kai Lund'").len(), 1);
@@ -168,8 +168,8 @@ fn a_relationship_keeps_its_ends() {
     assert_eq!(
         plan.commands,
         [format!(
-            "MATCH (a) WHERE elementId(a) = \"{}\" MATCH (b) WHERE elementId(b) = \"{}\" \
-             CREATE (a)-[r:`BOUGHT` {{`quantity`: 99}}]->(b)",
+            "MATCH (a), (b) WHERE elementId(a) = '{}' AND elementId(b) = '{}' \
+             CREATE (a)-[r:`BOUGHT` {{`quantity`: 99}}]->(b) RETURN r",
             new.start, new.end
         )]
     );

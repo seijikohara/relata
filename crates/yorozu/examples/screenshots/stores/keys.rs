@@ -2,8 +2,6 @@
 
 #[path = "keys/changes.rs"]
 mod changes;
-#[path = "keys/commands.rs"]
-mod commands;
 #[path = "keys/content.rs"]
 mod content;
 #[path = "keys/structure.rs"]
@@ -14,7 +12,7 @@ use std::{collections::BTreeMap, time::Duration};
 use yorozu_core::{
     Backend, ChangePlan, ChangeReport, Console, Control, Error, KeyChange, KeyContent, KeyEntry,
     KeyItems, KeyKind, KeyName, KeyPage, KeyQuery, Keys, Mark, Permit, Place, PlaceEntry,
-    PlaceKind, ServerInfo, Structure, SyntaxProblem, TypeName,
+    PlaceKind, ServerInfo, Structure, SyntaxProblem, TypeName, store::redis::write_changes,
 };
 
 use super::{Request, Sample};
@@ -31,6 +29,9 @@ const ITEM_PART: usize = 100;
 const TEXT_PART: usize = 1024 * 1024;
 /// The memory that a key needs in addition to its content.
 const KEY_MEMORY: usize = 64;
+/// The text that replaces an element of a list before its removal. The real app has another text
+/// after each start, and the images need a fixed one.
+const MARKER: &str = "yorozu:removed";
 /// The type of a key with unknown elements: a Bloom filter.
 const UNKNOWN_TYPE: &str = "MBbloom--";
 
@@ -330,7 +331,10 @@ impl Keys for Sample<Databases> {
     }
 
     fn plan(&self, changes: &[KeyChange]) -> ChangePlan {
-        commands::plan(changes)
+        ChangePlan {
+            commands: write_changes(changes, MARKER),
+            is_atomic: true,
+        }
     }
 
     fn apply(

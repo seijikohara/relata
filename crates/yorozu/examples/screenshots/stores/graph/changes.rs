@@ -1,125 +1,12 @@
-//! Changes nodes and relationships, and writes the Cypher text for the review.
+//! Changes nodes and relationships like the real server. The statements for the review come
+//! from `yorozu_core`.
 
-use yorozu_core::{ChangeReport, Data, Document, DocumentChange, Error, Fields, Place, field};
+use yorozu_core::{ChangeReport, Data, Document, DocumentChange, Error, Fields, field};
 
-use super::{Graph, NODE, RELATIONSHIP, content, node_document, step_document};
-
-/// Writes the statement of a change, or `None` if the change has no effect.
-pub fn text(place: &Place, change: &DocumentChange) -> Result<Option<String>, Error> {
-    match change {
-        DocumentChange::Insert(value) => {
-            check_values(value)?;
-            insert(place, value).map(Some)
-        }
-        DocumentChange::Delete(document) => {
-            let (pattern, variable) = pattern(place, &document.value);
-            let properties = document.value.fields().map_or("{}".to_owned(), map);
-            Ok(Some(format!(
-                "MATCH {pattern} WHERE elementId({variable}) = {} AND properties({variable}) = \
-                 {properties} DELETE {variable}",
-                document.id.to_text()
-            )))
-        }
-        DocumentChange::Replace { before, after } => {
-            check_values(after)?;
-            check_shape(&before.value, after)?;
-            Ok(update(place, before, after))
-        }
-    }
-}
+use super::{Graph, content, node_document, step_document};
 
 fn not_possible(text: &str) -> Error {
     Error::NotPossible(text.to_owned())
-}
-
-/// Writes a name in backticks, because a name can contain any character.
-fn quote(name: &str) -> String {
-    format!("`{}`", name.replace('`', "``"))
-}
-
-fn map(fields: &Fields) -> String {
-    let fields = fields.iter();
-    let fields = fields.map(|(name, value)| format!("{}: {}", quote(name), value.to_text()));
-    format!("{{{}}}", fields.collect::<Vec<_>>().join(", "))
-}
-
-/// Returns the pattern of a place, and its variable.
-fn pattern(place: &Place, value: &Data) -> (String, &'static str) {
-    let name = quote(place.name());
-    match value {
-        Data::Relationship(_) => (format!("()-[{RELATIONSHIP}:{name}]->()"), RELATIONSHIP),
-        _ => (format!("({NODE}:{name})"), NODE),
-    }
-}
-
-fn insert(place: &Place, value: &Data) -> Result<String, Error> {
-    // A pattern without properties has no braces.
-    let properties = |fields: &Fields| match fields.is_empty() {
-        true => String::new(),
-        false => format!(" {}", map(fields)),
-    };
-    match value {
-        Data::Node(node) => {
-            let labels: String = node
-                .labels
-                .iter()
-                .map(|label| format!(":{}", quote(label)))
-                .collect();
-            let properties = properties(&node.properties);
-            Ok(format!("CREATE ({NODE}{labels}{properties})"))
-        }
-        Data::Relationship(step) => {
-            let find = |variable: &str, id: &str| {
-                let id = Data::text(id).to_text();
-                format!("MATCH ({variable}) WHERE elementId({variable}) = {id}")
-            };
-            Ok(format!(
-                "{} {} CREATE (a)-[{RELATIONSHIP}:{}{}]->(b)",
-                find("a", &step.start),
-                find("b", &step.end),
-                quote(place.name()),
-                properties(&step.properties)
-            ))
-        }
-        _ => Err(not_possible(
-            "The graph stores only nodes and relationships.",
-        )),
-    }
-}
-
-/// A property of Neo4j contains no other properties.
-fn check_values(value: &Data) -> Result<(), Error> {
-    let mut values = value.fields().into_iter().flatten();
-    if values.any(|(_, value)| matches!(value, Data::Object(_))) {
-        return Err(not_possible(
-            "Neo4j cannot store an object in a property. Use one property for each value.",
-        ));
-    }
-    Ok(())
-}
-
-fn check_shape(before: &Data, after: &Data) -> Result<(), Error> {
-    match (before, after) {
-        (Data::Node(before), Data::Node(after)) if before.id == after.id => Ok(()),
-        (Data::Relationship(before), Data::Relationship(after)) => {
-            let shape = |step: &yorozu_core::Relationship| {
-                (
-                    step.id.clone(),
-                    step.kind.clone(),
-                    step.start.clone(),
-                    step.end.clone(),
-                )
-            };
-            if shape(before) == shape(after) {
-                return Ok(());
-            }
-            Err(not_possible(
-                "The type and the nodes of a relationship cannot change. Add a new relationship, \
-                 and delete the old one.",
-            ))
-        }
-        _ => Err(not_possible("The identifier cannot change.")),
-    }
 }
 
 /// Returns the names of the properties that differ.
@@ -137,43 +24,6 @@ fn labels(value: &Data) -> &[String] {
         Data::Node(node) => &node.labels,
         _ => &[],
     }
-}
-
-/// Returns the labels of the first value that the second one does not have.
-fn missing_labels<'a>(first: &'a Data, second: &'a Data) -> impl Iterator<Item = &'a String> {
-    let second = labels(second);
-    labels(first).iter().filter(|label| !second.contains(label))
-}
-
-fn update(place: &Place, before: &Document, after: &Data) -> Option<String> {
-    let (pattern, variable) = pattern(place, after);
-    let (old, new) = (before.value.fields()?, after.fields()?);
-    let mut conditions = vec![format!("elementId({variable}) = {}", before.id.to_text())];
-    let (mut set, mut remove) = (Vec::new(), Vec::new());
-    for name in changed(old, new) {
-        let property = format!("{variable}.{}", quote(&name));
-        conditions.push(match field(old, &name) {
-            Some(value) => format!("{property} = {}", value.to_text()),
-            None => format!("{property} IS NULL"),
-        });
-        match field(new, &name) {
-            Some(value) => set.push(format!("{property} = {}", value.to_text())),
-            None => remove.push(property),
-        }
-    }
-    let label = |label: &String| format!("{variable}:{}", quote(label));
-    set.extend(missing_labels(after, &before.value).map(label));
-    remove.extend(missing_labels(&before.value, after).map(label));
-    if set.is_empty() && remove.is_empty() {
-        return None;
-    }
-    let mut text = format!("MATCH {pattern} WHERE {}", conditions.join(" AND "));
-    for (keyword, parts) in [("SET", set), ("REMOVE", remove)] {
-        if !parts.is_empty() {
-            text += &format!(" {keyword} {}", parts.join(", "));
-        }
-    }
-    Some(text)
 }
 
 /// Performs all changes or none.

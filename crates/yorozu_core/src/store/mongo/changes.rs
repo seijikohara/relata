@@ -30,6 +30,20 @@ pub(super) struct Step {
     pub undo: Option<DocumentChange>,
 }
 
+/// Writes the commands of the MongoDB shell for changes, as the review shows them. A change
+/// without a difference has no command.
+///
+/// # Errors
+///
+/// Returns an error if a change is not possible for the place, or if MongoDB has no form for a
+/// value.
+pub fn write_changes(place: &Place, changes: &[DocumentChange]) -> Result<Vec<String>, Error> {
+    check(place, changes)?;
+    let texts = changes.iter().map(|change| Ok(step(place, change)?.text));
+    let texts = texts.collect::<Result<Vec<_>, Error>>()?;
+    Ok(texts.into_iter().flatten().collect())
+}
+
 /// Checks whether the changes are possible for a place.
 pub(super) fn check(place: &Place, changes: &[DocumentChange]) -> Result<(), Error> {
     let only_inserts = changes
@@ -443,6 +457,41 @@ mod tests {
         assert!(check(&place(PlaceKind::View), &insert).is_err());
         let text = DocumentChange::Insert(Data::text("x"));
         assert!(step(&orders(), &text).is_err());
+    }
+
+    #[test]
+    fn every_kind_of_change_has_a_command() {
+        let changes = [
+            DocumentChange::Insert(Data::parse("{a: 'x', _id: 1}").unwrap()),
+            DocumentChange::Replace {
+                before: document(r#"{"_id": 1, "a": "x"}"#),
+                after: Data::parse("{_id: 1, a: 'y'}").unwrap(),
+            },
+            // A change without a difference has no command.
+            DocumentChange::Replace {
+                before: document(r#"{"_id": 1, "a": "y"}"#),
+                after: Data::parse("{_id: 1, a: 'y'}").unwrap(),
+            },
+            DocumentChange::Delete(document(r#"{"_id": 1, "a": "y"}"#)),
+        ];
+        assert_eq!(
+            write_changes(&orders(), &changes).unwrap(),
+            [
+                r#"db.orders.insertOne({"_id": 1, "a": "x"})"#,
+                concat!(
+                    r#"db.orders.updateOne({"_id": {"$eq": 1}, "$expr": {"$and": ["#,
+                    r#"{"$eq": ["$a", {"$literal": "x"}]}]}}, "#,
+                    r#"{"$set": {"a": "y"}}, {"collation": {"locale": "simple"}})"#,
+                ),
+                concat!(
+                    r#"db.orders.deleteOne({"_id": {"$eq": 1}, "$expr": {"$eq": ["#,
+                    r#"{"$cmp": ["$$ROOT", {"$literal": {"_id": 1, "a": "y"}}]}, 0]}}, "#,
+                    r#"{"collation": {"locale": "simple"}})"#,
+                ),
+            ]
+        );
+        let view = Place::new(PlaceKind::View, ["shop", "totals"]);
+        assert!(write_changes(&view, &changes[..1]).is_err());
     }
 
     #[test]

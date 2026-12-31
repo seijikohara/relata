@@ -17,8 +17,6 @@ mod graph;
 mod keys;
 #[path = "stores/shop.rs"]
 mod shop;
-#[path = "stores/words.rs"]
-mod words;
 
 use std::{
     fmt,

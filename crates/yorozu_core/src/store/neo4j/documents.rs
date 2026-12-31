@@ -5,7 +5,7 @@ use std::time::Instant;
 use super::{
     ChangePlan, ChangeReport, DocumentChange, DocumentPage, DocumentQuery, Documents, Mark,
     Neo4jStore, Permit, Place, PlaceKind,
-    changes::{document, plan},
+    changes::{document, write_changes},
     message::Statement,
     places,
     script::check,
@@ -137,7 +137,10 @@ impl Documents for Neo4jStore {
     }
 
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
-        plan(place, changes)
+        Ok(ChangePlan {
+            commands: write_changes(place, changes)?,
+            is_atomic: true,
+        })
     }
 
     fn apply(

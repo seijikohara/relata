@@ -25,6 +25,8 @@ use crate::{Control, Error, ServerInfo};
 use api::Api;
 use suggest::Names;
 
+pub use changes::write_changes;
+
 /// Connects to a server.
 pub(super) fn open(context: Context, control: &Control) -> Result<Box<dyn Backend>, Error> {
     let (api, info) = Api::open(context, control)?;

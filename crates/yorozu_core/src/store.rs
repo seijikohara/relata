@@ -4,10 +4,10 @@ mod console;
 mod documents;
 mod executor;
 mod keys;
-mod mongo;
-mod neo4j;
+pub mod mongo;
+pub mod neo4j;
 mod place;
-mod redis;
+pub mod redis;
 
 use std::{fmt, sync::Arc};
 

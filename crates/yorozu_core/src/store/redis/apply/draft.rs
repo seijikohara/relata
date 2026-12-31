@@ -6,7 +6,7 @@ use redis::Value;
 
 use super::{
     super::{
-        changes::{Words, commands, words},
+        changes::{Words, commands, marker, words},
         check::{check_entries, check_json, end, number},
         commands::CommandTable,
         read::{document, number_of},
@@ -248,7 +248,7 @@ impl<'a> Draft<'a> {
             }
         };
         self.states.insert(name.clone(), state);
-        self.prepared.commands.extend(commands(change));
+        self.prepared.commands.extend(commands(change, marker()));
         self.prepared.commands.extend(more);
         self.prepared.undo.extend(undo);
         Ok(())

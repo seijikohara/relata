@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use yorozu_core::{
     Backend, ChangePlan, ChangeReport, Console, Control, Data, Document, DocumentChange,
     DocumentPage, DocumentQuery, Documents, Error, Mark, Permit, Place, PlaceEntry, PlaceKind,
-    ServerInfo, Structure, SyntaxProblem,
+    ServerInfo, Structure, SyntaxProblem, store::mongo::write_changes,
 };
 
 use super::{
@@ -263,11 +263,8 @@ impl Documents for Sample<Collections> {
     }
 
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
-        changes::check(place, changes)?;
-        let steps = changes.iter().map(|change| changes::step(place, change));
-        let steps = steps.collect::<Result<Vec<_>, _>>()?;
         Ok(ChangePlan {
-            commands: steps.into_iter().filter_map(|step| step.text).collect(),
+            commands: write_changes(place, changes)?,
             // Only a group of servers has transactions.
             is_atomic: false,
         })
@@ -280,7 +277,8 @@ impl Documents for Sample<Collections> {
         _: Permit,
         control: &Control,
     ) -> Result<ChangeReport<DocumentChange>, Error> {
-        changes::check(place, changes)?;
+        // The real app also checks all changes before the first one.
+        write_changes(place, changes)?;
         self.request(Request::Apply, control, |data| {
             changes::apply(data, place, changes)
         })

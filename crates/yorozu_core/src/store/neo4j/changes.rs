@@ -3,7 +3,7 @@
 use serde_json::Map;
 
 use super::{
-    ChangePlan, Document, DocumentChange, Place,
+    Document, DocumentChange, Place,
     message::Statement,
     value::{cypher_number_type, literal, write},
     words::quote,
@@ -20,14 +20,16 @@ const MISSING_NODES: &str = "A node of the new relationship does not exist. Read
 const FIXED: &str = "Neo4j cannot change the type or the nodes of a relationship. Delete the \
                      relationship, and create another one.";
 
-/// Writes the statements for the review.
-pub(super) fn plan(place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
+/// Writes the Cypher statements for changes, as the review shows them. A change without a
+/// difference has no statement.
+///
+/// # Errors
+///
+/// Returns an error if a change is not possible, or if Neo4j has no form for a value.
+pub fn write_changes(place: &Place, changes: &[DocumentChange]) -> Result<Vec<String>, Error> {
     let drafts = drafts(place, changes)?;
-    let commands = drafts.iter().flatten().map(|draft| draft.change.text());
-    Ok(ChangePlan {
-        commands: commands.collect::<Result<_, Error>>()?,
-        is_atomic: true,
-    })
+    let texts = drafts.iter().flatten().map(|draft| draft.change.text());
+    texts.collect()
 }
 
 /// Prepares the changes. A change without a difference has no draft.

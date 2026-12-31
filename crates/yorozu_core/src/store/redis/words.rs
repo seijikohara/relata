@@ -51,6 +51,17 @@ pub(super) fn split(line: &str) -> Result<Vec<Word>, SyntaxProblem> {
     Ok(words)
 }
 
+/// Reads the words of a line without their positions. The rules for the quotation marks are the
+/// ones of `redis-cli`.
+///
+/// # Errors
+///
+/// Returns the position of a quotation mark without an end, or without a space after it.
+pub fn split_words(line: &str) -> Result<Vec<Vec<u8>>, SyntaxProblem> {
+    let words = split(line)?.into_iter();
+    Ok(words.map(|word| word.bytes).collect())
+}
+
 /// Reads the text in quotation marks, and returns the position after them.
 fn quoted(line: &str, start: usize, word: &mut Vec<u8>) -> Result<usize, SyntaxProblem> {
     let bytes = line.as_bytes();
@@ -103,8 +114,9 @@ fn hexadecimal(digits: &[u8]) -> Option<u8> {
     u8::try_from(code).ok()
 }
 
-/// Writes a word. The text has quotation marks only if it needs them.
-pub(super) fn quote(bytes: &[u8]) -> String {
+/// Writes a word of a command as `redis-cli` reads it. The text has quotation marks only if it
+/// needs them.
+pub fn quote(bytes: &[u8]) -> String {
     let needs_marks = |character: char| {
         character.is_whitespace() || character.is_control() || "\"'\\#".contains(character)
     };
@@ -115,7 +127,7 @@ pub(super) fn quote(bytes: &[u8]) -> String {
 }
 
 /// Writes bytes as the text between double quotation marks.
-pub(super) fn escape(bytes: &[u8]) -> String {
+pub fn escape(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len());
     // Writing into a text cannot fail.
     let code = |text: &mut String, byte: u8| {
@@ -156,8 +168,7 @@ mod tests {
     use super::*;
 
     fn values(line: &str) -> Vec<Vec<u8>> {
-        let words = split(line).unwrap();
-        words.into_iter().map(|word| word.bytes).collect()
+        split_words(line).unwrap()
     }
 
     #[test]

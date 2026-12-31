@@ -119,11 +119,8 @@ impl Documents for Mongo {
     }
 
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
-        changes::check(place, changes)?;
-        let steps = changes.iter().map(|change| changes::step(place, change));
-        let steps = steps.collect::<Result<Vec<_>, _>>()?;
         Ok(ChangePlan {
-            commands: steps.into_iter().filter_map(|step| step.text).collect(),
+            commands: changes::write_changes(place, changes)?,
             is_atomic: self.is_atomic(place),
         })
     }

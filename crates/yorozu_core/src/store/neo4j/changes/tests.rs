@@ -43,13 +43,13 @@ fn replace(before: Data, after: Data) -> DocumentChange {
 }
 
 fn text(change: DocumentChange) -> String {
-    let plan = plan(&place(), &[change]).unwrap();
-    assert!(plan.is_atomic);
-    plan.commands.join("; ")
+    let texts = write_changes(&place(), &[change]).unwrap();
+    texts.join("; ")
 }
 
 fn problem(change: DocumentChange) -> String {
-    plan(&place(), &[change]).unwrap_err().to_string()
+    let error = write_changes(&place(), &[change]).unwrap_err();
+    error.to_string()
 }
 
 #[test]
@@ -86,13 +86,7 @@ fn a_replacement_contains_only_the_differences() {
         text(replace(before.clone(), after)),
         "MATCH (n) WHERE elementId(n) = '4:a:1' AND n.`kept` = 1 AND n.`kept` IS :: INTEGER NOT NULL REMOVE n.`kept` RETURN n"
     );
-    assert_eq!(
-        plan(&place(), &[replace(before.clone(), before)])
-            .unwrap()
-            .commands
-            .len(),
-        0
-    );
+    assert_eq!(text(replace(before.clone(), before)), "");
 }
 
 #[test]
@@ -154,7 +148,7 @@ fn a_new_part_of_the_graph_has_its_values() {
     );
     let place = Place::new(PlaceKind::RelationshipType, ["neo4j", "BOUGHT"]);
     let change = DocumentChange::Insert(Data::Object(Fields::new()));
-    let error = plan(&place, &[change]).unwrap_err();
+    let error = write_changes(&place, &[change]).unwrap_err();
     assert!(error.to_string().contains("two nodes"), "{error}");
     assert!(problem(DocumentChange::Insert(relationship("", []))).contains("two nodes"));
 }
@@ -180,6 +174,17 @@ fn a_deletion_checks_the_whole_content() {
         text(DocumentChange::Delete(document(bought))),
         "MATCH ()-[r]->() WHERE elementId(r) = '5:a:2' AND size(keys(r)) = 0 \
          DELETE r RETURN 1 AS done"
+    );
+}
+
+#[test]
+fn a_relationship_changes_its_properties() {
+    let before = relationship("4:a:9", [("a", Data::integer(1)), ("b", Data::text("x"))]);
+    let after = relationship("4:a:9", [("a", Data::integer(2))]);
+    assert_eq!(
+        text(replace(before, after)),
+        "MATCH ()-[r]->() WHERE elementId(r) = '5:a:2' AND r.`a` = 1 \
+         AND r.`a` IS :: INTEGER NOT NULL AND r.`b` = 'x' SET r.`a` = 2 REMOVE r.`b` RETURN r"
     );
 }
 

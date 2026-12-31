@@ -119,7 +119,7 @@ mod script;
 mod session;
 mod sql_server;
 mod sqlite;
-mod store;
+pub mod store;
 mod structure;
 mod suggest;
 mod tls;
@@ -152,6 +152,7 @@ pub use script::{Refusal, ScriptStatement, plan_script};
 pub use session::{
     Access, Change, Cursor, DEFAULT_LIMIT, Event, Notice, Outcome, Session, Statement,
 };
+#[doc(inline)]
 pub use store::{
     Backend, ChangePlan, ChangeReport, Command, Console, DataStore, Document, DocumentChange,
     DocumentPage, DocumentQuery, Documents, KeyChange, KeyContent, KeyEntry, KeyItems, KeyKind,

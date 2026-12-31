@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use super::{ChangePlan, KeyChange, check::normal, words::join};
+use super::{KeyChange, check::normal, words::join};
 use crate::{Data, KeyItems, StreamEntry};
 
 /// The words of a command.
@@ -16,20 +16,21 @@ pub(super) type Words = Vec<Vec<u8>>;
 /// The identifier of an entry that the server chooses.
 const NEXT_ENTRY: &str = "*";
 
-/// Writes the commands for the review. The console accepts them as one command.
-pub(super) fn plan(changes: &[KeyChange]) -> ChangePlan {
+/// Writes the commands for changes, as the review shows them. The commands are one transaction,
+/// and the console accepts them as one command.
+///
+/// Redis cannot remove a position of a list. `marker` replaces an element before its removal, so
+/// no list can contain the text already.
+pub fn write_changes(changes: &[KeyChange], marker: &str) -> Vec<String> {
     let mut texts = Vec::new();
     if !changes.is_empty() {
-        let commands = changes.iter().flat_map(commands);
+        let commands = changes.iter().flat_map(|change| commands(change, marker));
         let commands = commands.map(|words| join(words.iter().map(Vec::as_slice)));
         texts.push("MULTI".to_owned());
         texts.extend(commands);
         texts.push("EXEC".to_owned());
     }
-    ChangePlan {
-        commands: texts,
-        is_atomic: true,
-    }
+    texts
 }
 
 /// Creates a command from texts and bytes.
@@ -40,8 +41,8 @@ macro_rules! words {
 }
 pub(super) use words;
 
-/// Returns the commands of a change.
-pub(super) fn commands(change: &KeyChange) -> Vec<Words> {
+/// Returns the commands of a change. See [`write_changes`] for the marker.
+pub(super) fn commands(change: &KeyChange, marker: &str) -> Vec<Words> {
     match change {
         KeyChange::Create {
             name,
@@ -69,8 +70,8 @@ pub(super) fn commands(change: &KeyChange) -> Vec<Words> {
                 Some(after) => vec![words!["LSET", name.0, index, after]],
                 // The server has no command to remove a position.
                 None => vec![
-                    words!["LSET", name.0, index, marker()],
-                    words!["LREM", name.0, "1", marker()],
+                    words!["LSET", name.0, index, marker],
+                    words!["LREM", name.0, "1", marker],
                 ],
             }
         }
@@ -176,7 +177,7 @@ fn expire(name: &[u8], time: Duration) -> Words {
 }
 
 /// Returns a text that no list contains. It replaces an element before its removal.
-fn marker() -> &'static str {
+pub(super) fn marker() -> &'static str {
     static MARKER: OnceLock<String> = OnceLock::new();
     MARKER.get_or_init(|| {
         let random = || RandomState::new().build_hasher().finish();
@@ -194,11 +195,10 @@ mod tests {
     }
 
     fn texts(change: KeyChange) -> Vec<String> {
-        let mut plan = plan(&[change]);
-        assert!(plan.is_atomic);
-        assert_eq!(plan.commands.remove(0), "MULTI");
-        assert_eq!(plan.commands.pop().unwrap(), "EXEC");
-        plan.commands
+        let mut texts = write_changes(&[change], "marker");
+        assert_eq!(texts.remove(0), "MULTI");
+        assert_eq!(texts.pop().unwrap(), "EXEC");
+        texts
     }
 
     #[test]
@@ -209,7 +209,7 @@ mod tests {
             after: b"\xff\n".into(),
         };
         assert_eq!(texts(change), [r#"SET "a key" "\xff\n" KEEPTTL"#]);
-        assert_eq!(plan(&[]).commands, [""; 0]);
+        assert_eq!(write_changes(&[], "marker"), [""; 0]);
     }
 
     #[test]
@@ -261,9 +261,111 @@ mod tests {
             after,
         };
         assert_eq!(texts(change(Some(b"y".into()))), [r#"LSET "a key" 3 y"#]);
-        let commands = texts(change(None));
-        let marker = commands[0].strip_prefix(r#"LSET "a key" 3 "#).unwrap();
-        assert_eq!(commands[1], format!(r#"LREM "a key" 1 {marker}"#));
+        assert_eq!(
+            texts(change(None)),
+            [r#"LSET "a key" 3 marker"#, r#"LREM "a key" 1 marker"#]
+        );
+        // Every start of the app has another marker, and one start has only one.
+        assert!(marker().starts_with("yorozu:removed:"));
+        assert_eq!(marker(), marker());
+    }
+
+    #[test]
+    fn every_change_of_an_element_has_a_command() {
+        let (x, y) = (|| b"x".to_vec(), || b"y z".to_vec());
+        let field = |before, after| KeyChange::SetField {
+            name: name(),
+            field: b"f".into(),
+            before,
+            after,
+        };
+        let push = |is_first| KeyChange::Push {
+            name: name(),
+            item: y(),
+            is_first,
+        };
+        let member = |is_member| KeyChange::SetMember {
+            name: name(),
+            member: x(),
+            is_member,
+        };
+        let score = |before: Option<&str>, after: Option<&str>| KeyChange::SetScore {
+            name: name(),
+            member: x(),
+            before: before.map(str::to_owned),
+            after: after.map(str::to_owned),
+        };
+        for (change, expected) in [
+            (field(None, Some(y())), r#"HSET "a key" f "y z""#),
+            (field(Some(x()), Some(y())), r#"HSET "a key" f "y z""#),
+            (field(Some(x()), None), r#"HDEL "a key" f"#),
+            (push(true), r#"LPUSH "a key" "y z""#),
+            (push(false), r#"RPUSH "a key" "y z""#),
+            (member(true), r#"SADD "a key" x"#),
+            (member(false), r#"SREM "a key" x"#),
+            (score(Some("1"), Some("2.50")), r#"ZADD "a key" 2.5 x"#),
+            (score(None, Some("2")), r#"ZADD "a key" 2 x"#),
+            (score(Some("1"), None), r#"ZREM "a key" x"#),
+            (
+                KeyChange::AddEntry {
+                    name: name(),
+                    fields: vec![(b"f".into(), y())],
+                },
+                r#"XADD "a key" * f "y z""#,
+            ),
+            (
+                KeyChange::RemoveEntry {
+                    name: name(),
+                    id: "5-1".to_owned(),
+                },
+                r#"XDEL "a key" 5-1"#,
+            ),
+        ] {
+            assert_eq!(texts(change), [expected]);
+        }
+        // A value that never existed needs no command.
+        assert_eq!(texts(field(None, None)), [""; 0]);
+        assert_eq!(texts(score(None, None)), [""; 0]);
+    }
+
+    #[test]
+    fn every_change_of_a_key_has_a_command() {
+        let expiry = |expires_in| KeyChange::SetExpiry {
+            name: name(),
+            expires_in,
+        };
+        let restore = |expires_at| KeyChange::Restore {
+            name: name(),
+            dump: b"\x00a".into(),
+            expires_at,
+        };
+        for (change, expected) in [
+            (
+                KeyChange::SetJson {
+                    name: name(),
+                    before: Data::Null,
+                    after: Data::parse("[1, {a: true}]").unwrap(),
+                },
+                r#"JSON.SET "a key" $ "[1, {\"a\": true}]""#,
+            ),
+            (
+                expiry(Some(Duration::from_millis(1_500))),
+                r#"PEXPIRE "a key" 1500"#,
+            ),
+            (expiry(None), r#"PERSIST "a key""#),
+            (
+                KeyChange::Rename {
+                    name: name(),
+                    to: KeyName::new("b"),
+                },
+                r#"RENAMENX "a key" b"#,
+            ),
+            (KeyChange::Delete { name: name() }, r#"UNLINK "a key""#),
+            (restore(Some(5)), r#"RESTORE "a key" 5 "\x00a" ABSTTL"#),
+            (restore(None), r#"RESTORE "a key" 0 "\x00a" ABSTTL"#),
+        ] {
+            assert_eq!(texts(change), [expected]);
+        }
     }
 
     #[test]
