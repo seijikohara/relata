@@ -25,9 +25,12 @@ fn on_server(server: &DocumentServer, id: &Data) -> Option<Data> {
     documents.find(|document| id_of(document) == id)
 }
 
+/// Something that the user does in the window.
+type UserStep<'a> = &'a dyn Fn(&mut Window, &mut App);
+
 impl Desk<'_> {
     /// Starts to read the documents again, and performs steps before the answer.
-    fn during_the_reading(&mut self, steps: &[&dyn Fn(&mut Window, &mut App)]) {
+    fn during_the_reading(&mut self, steps: &[UserStep<'_>]) {
         self.begin(|window, cx| window.press("cmd-r", cx));
         for step in steps {
             self.begin(|window, cx| step(window, cx));
