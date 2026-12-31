@@ -6,8 +6,12 @@ use yorozu_core::{Data, PlaceKind};
 
 /// The field with the identifier of a document in MongoDB and in a search engine.
 pub const ID: &str = "_id";
+/// The field with the index of a document in a search engine.
+pub const INDEX: &str = "_index";
+/// The field with the value that selects the shard of a document in a search engine.
+pub const ROUTING: &str = "_routing";
 /// The fields with the address of a document in a search engine, in the order of the connection.
-pub const ADDRESS: [&str; 3] = ["_index", ID, "_routing"];
+pub const ADDRESS: [&str; 3] = [INDEX, ID, ROUTING];
 /// The number of fields with a column of their own. A row with more cells is slow, and nobody
 /// can read it.
 pub const COLUMN_LIMIT: usize = 200;

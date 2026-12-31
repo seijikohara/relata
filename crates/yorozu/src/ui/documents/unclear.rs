@@ -7,9 +7,11 @@ use yorozu_core::{Data, Document, StoreKind, field};
 
 use super::{
     DocumentsTab,
-    columns::{ADDRESS, ID},
+    columns::{ADDRESS, ID, INDEX, ROUTING},
     edits::Origin,
+    grid::Body,
     pending::{Change, Key},
+    reading::Stored,
 };
 use crate::{
     format,
@@ -39,6 +41,13 @@ fn find(kind: StoreKind, change: &Change, present: Option<&Document>) -> Finding
     let comparable = |value: &Data| comparable(kind, value);
     let content = comparable(&present.value);
     let finding = match change {
+        // The address of a document has parts that the change does not always tell.
+        Change::Added { value, .. } if kind == StoreKind::Search => {
+            match content_of(value) == content_of(&present.value) {
+                true => Finding::Present,
+                false => Finding::Unknown,
+            }
+        }
         Change::Added { value, .. } if comparable(value) == content => Finding::Present,
         Change::Added { .. } => Finding::Unknown,
         Change::Updated { before, after } => {
@@ -146,6 +155,38 @@ fn write_fields(fields: &mut [(String, Data)]) {
     }
 }
 
+/// Returns the fields of a document of a search engine without its address.
+fn content_of(value: &Data) -> Vec<&(String, Data)> {
+    let fields = value.fields().into_iter().flatten();
+    fields
+        .filter(|(name, _)| !ADDRESS.contains(&name.as_str()))
+        .collect()
+}
+
+/// Returns the document that a search engine stored for a new one. The new document does not
+/// always tell its index, because an alias or a data stream can choose the index. Several indexes
+/// can contain the same `_id`, so the content decides. The function returns `None` if the content
+/// also permits several documents.
+fn find_added<'a>(value: &Data, documents: &'a [Stored]) -> Option<&'a Stored> {
+    let part = |data: &Data, name: &str| {
+        let part = data.get(name).filter(|part| **part != Data::Null);
+        part.and_then(Data::as_text).map(str::to_owned)
+    };
+    let [index, id, routing] = ADDRESS.map(|name| part(value, name));
+    let mut found = documents.iter().filter(|stored| {
+        let document = &stored.document.value;
+        let other = part(document, INDEX);
+        // A document of an index does not contain the name of the index.
+        let has_index = index.is_none() || other.is_none() || other == index;
+        has_index
+            && id.is_some()
+            && part(document, ID) == id
+            && part(document, ROUTING) == routing
+            && content_of(document) == content_of(value)
+    });
+    found.next().filter(|_| found.next().is_none())
+}
+
 /// Returns the row that a change has after the server performed it.
 fn stored_key(change: &Change) -> Option<Key> {
     match change {
@@ -174,22 +215,32 @@ impl DocumentsTab {
         if self.writing.is_some() || self.content.is_outdated || !self.pending.is_unclear() {
             return;
         }
-        let documents = self.content.documents.iter();
-        let documents: HashMap<Key, Arc<Document>> = documents
-            .map(|stored| (stored.key.clone(), stored.document.clone()))
-            .collect();
         let kind = self.store.kind();
-        let present =
-            |change: &Change| stored_key(change).and_then(|key| documents.get(&key).cloned());
-        let found = self
-            .pending
-            .resolve(|change| find(kind, change, present(change).as_deref()));
+        let documents = &self.content.documents;
+        let rows: HashMap<&Key, &Stored> = documents
+            .iter()
+            .map(|stored| (&stored.key, stored))
+            .collect();
+        let present = |change: &Change| match change {
+            Change::Added { value, .. } if kind == StoreKind::Search => {
+                find_added(value, documents)
+            }
+            _ => stored_key(change).and_then(|key| rows.get(&key).copied()),
+        };
+        let found = self.pending.resolve(|change| {
+            let document = present(change).map(|stored| &*stored.document);
+            find(kind, change, document)
+        });
         if found.is_empty() {
             return;
         }
-        for change in &found {
-            if let (Some(key), Some(document)) = (stored_key(change), present(change)) {
-                self.follow_change(change, &key, &document, cx);
+        let rows: Vec<Option<Stored>> = found
+            .iter()
+            .map(|change| present(change).cloned())
+            .collect();
+        for (change, stored) in found.iter().zip(rows) {
+            if let Some(stored) = stored {
+                self.follow_change(change, &stored.key, &stored.document, cx);
             }
         }
         let (title, text) = describe(found.len(), self.pending.changes().len());
@@ -205,19 +256,24 @@ impl DocumentsTab {
         document: &Arc<Document>,
         cx: &mut Context<Self>,
     ) {
-        let (Change::Added { value, .. } | Change::Updated { after: value, .. }) = change else {
-            return;
-        };
         let kind = self.store.kind();
-        let before = if comparable(kind, value) == comparable(kind, &document.value) {
-            document.clone()
-        } else {
+        let before = match change {
+            // The document has the same content, and possibly more parts of the address.
+            Change::Added { .. } => document.clone(),
+            Change::Updated { after, .. }
+                if comparable(kind, after) == comparable(kind, &document.value) =>
+            {
+                document.clone()
+            }
             // Another user changed other fields.
-            Arc::new(Document {
-                value: (**value).clone(),
+            Change::Updated { after, .. } => Arc::new(Document {
+                value: (**after).clone(),
                 ..(**document).clone()
-            })
+            }),
+            Change::Deleted { .. } => return,
         };
+        // An edit must not remove the parts of the address that the server added.
+        let has_address = kind == StoreKind::Search && matches!(change, Change::Added { .. });
         let earlier = change.key();
         let field = self.field.as_mut().map(|field| &mut field.origin);
         let origins: [Option<&mut Origin>; 2] = [field, self.panel.origin_mut()];
@@ -225,6 +281,9 @@ impl DocumentsTab {
             if origin.key == earlier {
                 origin.key = key.clone();
                 origin.before = Some(before.clone());
+                if has_address {
+                    origin.value = Body::Stored(before.clone());
+                }
             }
         }
         self.grid
@@ -234,6 +293,8 @@ impl DocumentsTab {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::OnceCell;
+
     use super::*;
 
     /// Compares a change with a document of MongoDB.
@@ -300,6 +361,47 @@ mod tests {
         let of = |text: &str| super::find(StoreKind::Search, &new, Some(&document(text)));
         assert_eq!(of("{_id: 7, a: 1}"), Finding::Present);
         assert_eq!(of("{_id: 7, a: 1.0}"), Finding::Unknown);
+    }
+
+    #[test]
+    fn a_search_engine_adds_parts_of_the_address() {
+        let stored = |text: &str| {
+            let document = Arc::new(document(text));
+            Stored {
+                key: Key::of(&document),
+                document,
+                refusal: OnceCell::new(),
+            }
+        };
+        let documents = [
+            r#"{_index: "one", _id: "7", a: 1}"#,
+            r#"{_index: "two", _id: "7", a: 1}"#,
+            r#"{_index: "one", _id: "8", a: 1}"#,
+            r#"{_index: "two", _id: "8", a: 2}"#,
+            r#"{_index: "two", _id: "8", _routing: "r", a: 3}"#,
+        ]
+        .map(stored);
+        let of = |text: &str| {
+            let found = find_added(&data(text), &documents)?;
+            documents
+                .iter()
+                .position(|stored| std::ptr::eq(stored, found))
+        };
+        assert_eq!(of(r#"{_id: "8", a: 1}"#), Some(2));
+        assert_eq!(of(r#"{a: 2, _id: "8", _routing: null}"#), Some(3));
+        assert_eq!(of(r#"{_id: "8", _routing: "r", a: 3}"#), Some(4));
+        assert_eq!(of(r#"{_index: "two", _id: "7", a: 1}"#), Some(1));
+        // Two documents fit, or none does.
+        for text in [
+            r#"{_id: "7", a: 1}"#,
+            r#"{_id: "8", a: 3}"#,
+            r#"{_id: "8", _routing: "q", a: 3}"#,
+            r#"{_index: "three", _id: "7", a: 1}"#,
+            r#"{_id: "7", a: 5}"#,
+            "{a: 1}",
+        ] {
+            assert_eq!(of(text), None, "{text}");
+        }
     }
 
     #[test]
