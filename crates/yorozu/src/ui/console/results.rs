@@ -176,8 +176,9 @@ impl ConsoleTab {
 
     fn render_footer(&self, answer: &Answer, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        // A text can have many megabytes, so only a click copies it.
         let text = match &answer.content {
-            Content::Value(value) => value.as_text().map(str::to_owned),
+            Content::Value(value) if value.as_text().is_some() => Some(value.clone()),
             _ => None,
         };
         let is_plan = matches!(answer.content, Content::Plan(_));
@@ -215,7 +216,10 @@ impl ConsoleTab {
             .children(text.map(|text| {
                 icon_button("copy-result", IconName::Copy, "Copy the text")
                     .xsmall()
-                    .on_click(move |_, window, cx| copy(text.clone(), "text", window, cx))
+                    .on_click(move |_, window, cx| {
+                        let text = text.as_text().unwrap_or_default().to_owned();
+                        copy(text, "text", window, cx);
+                    })
             }))
             .child(
                 icon_button("export-result", IconName::Download, "Export the result…")

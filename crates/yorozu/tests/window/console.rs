@@ -562,3 +562,18 @@ fn a_file_has_more_fields_than_the_table(cx: &mut TestAppContext) {
     assert_eq!(header.split(',').count(), 251);
     assert!(header.ends_with("f249"), "{header}");
 }
+
+#[gpui_kit::test]
+fn a_long_text_is_copied_with_its_end(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open_sessions();
+    // The screen shows only the beginning of such a text.
+    let text = format!("{}end", "x".repeat(200_000));
+    desk.open_console(SESSIONS, format!("SET long {text}").leak());
+    desk.press("cmd-enter");
+    desk.open_console(SESSIONS, "GET long");
+    desk.press("cmd-enter");
+    desk.click("copy-result");
+    let copied = desk.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(text));
+}
