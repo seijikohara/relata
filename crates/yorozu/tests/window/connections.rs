@@ -1,7 +1,8 @@
 //! The settings of the connections, and the work that ends with a connection.
 
 use gpui_kit::{ClipboardItem, component::WindowExt as _, point, px};
-use yorozu::model::{ConnectionId, State};
+use yorozu::model::{ConnectionId, PasswordSource, SavedConnection, State};
+use yorozu_core::Tls;
 
 use super::*;
 
@@ -191,4 +192,102 @@ fn the_field_for_a_url_does_not_keep_the_password(cx: &mut TestAppContext) {
     assert_eq!(saved.name, "shop on db.example.com");
     let password = desk.secrets.read(&saved.id).unwrap();
     assert_eq!(password.as_deref(), Some("cat"));
+}
+
+impl Desk<'_> {
+    /// Pastes a URL into the settings of a new connection.
+    fn paste_url(&mut self, url: &str) {
+        self.press("cmd-n");
+        self.act(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned())));
+        self.press("cmd-v");
+    }
+
+    fn last_connection(&mut self) -> SavedConnection {
+        self.cx.update(|cx| {
+            let connections = self.shell.read(cx).connections().read(cx);
+            connections.entries().last().unwrap().saved.clone()
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn a_server_without_a_sign_in_needs_no_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    for (url, expected) in [
+        ("redis://localhost:6379", PasswordSource::None),
+        ("mongodb://localhost:27017", PasswordSource::None),
+        ("redis://leo@localhost", PasswordSource::Keychain),
+        ("redis://:cat@localhost", PasswordSource::Keychain),
+    ] {
+        desk.paste_url(url);
+        desk.press("enter");
+        assert!(!desk.has_dialog(), "{url}");
+        assert_eq!(desk.last_connection().password, expected, "{url}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_second_url_can_need_a_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.paste_url("redis://localhost");
+    desk.act(|_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("redis://leo@cache".to_owned()));
+    });
+    desk.press("cmd-v");
+    desk.press("enter");
+    assert_eq!(desk.last_connection().password, PasswordSource::Keychain);
+}
+
+#[gpui_kit::test]
+fn an_empty_password_without_a_user_is_not_saved(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.paste_url("redis://:cat@localhost");
+    // The source is still the Keychain.
+    desk.focus_password();
+    desk.press("cmd-a");
+    desk.press("backspace");
+    desk.click("perform");
+    assert_eq!(desk.last_connection().password, PasswordSource::None);
+}
+
+#[gpui_kit::test]
+fn a_secret_option_of_a_url_is_not_saved(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let count = |desk: &mut Desk<'_>| {
+        desk.cx.update(|cx| {
+            let connections = desk.shell.read(cx).connections().read(cx);
+            connections.entries().len()
+        })
+    };
+    let before = count(&mut desk);
+    for option in [
+        "authMechanismProperties=AWS_SESSION_TOKEN:hunter2",
+        "proxyPassword=hunter2",
+        "tlsCertificateKeyFilePassword=hunter2",
+        "unknownOption=hunter2",
+    ] {
+        desk.paste_url(&format!("mongodb://localhost/shop?{option}"));
+        desk.press("enter");
+        assert!(desk.has_dialog(), "{option}");
+        assert_eq!(count(&mut desk), before, "{option}");
+        desk.press("escape");
+    }
+    desk.paste_url("mongodb://localhost/shop?replicaSet=rs0");
+    desk.press("enter");
+    assert_eq!(count(&mut desk), before + 1);
+    let file = desk.folder.path().join("settings/connections.json");
+    assert!(!std::fs::read_to_string(file).unwrap().contains("hunter2"));
+}
+
+#[gpui_kit::test]
+fn the_certificate_file_of_a_url_fills_its_field(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.paste_url("mongodb://localhost/shop?tls=true&tlsCAFile=/certificates/shop.pem");
+    desk.press("enter");
+    let saved = desk.last_connection();
+    let ca_file = Some("/certificates/shop.pem".into());
+    assert_eq!(
+        saved.profile.server().unwrap().tls,
+        Tls::Verified { ca_file }
+    );
 }

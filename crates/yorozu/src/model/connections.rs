@@ -710,7 +710,7 @@ fn read_password(
             Ok(Some(password)) => Ok(Password::text(password)),
             Ok(None) => Err(
                 "The Keychain has no password for this connection. Edit the connection, and \
-                 enter the password again."
+                 enter the password again. If the server needs no password, select “No password”."
                     .into(),
             ),
             Err(error) => Err(format!(

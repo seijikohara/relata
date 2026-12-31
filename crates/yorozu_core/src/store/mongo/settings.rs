@@ -4,7 +4,8 @@ use std::{io::Write as _, path::Path, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use mongodb::options::{
-    AuthMechanism, ClientOptions, Credential, Socks5Proxy, Tls as DriverTls, TlsOptions,
+    AuthMechanism, ClientOptions, ConnectionString, Credential, Socks5Proxy, Tls as DriverTls,
+    TlsOptions,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 use tempfile::NamedTempFile;
@@ -17,6 +18,8 @@ const APP_NAME: &str = "Yorozu";
 /// A sign-in in the URL. The driver ignores `authSource` in a URL without a user name.
 /// The real name and the password follow later, so no error can contain them.
 const PLACEHOLDER: &str = "user:password@";
+/// Any server, because the check of the options needs a complete URL.
+const CHECKED_HOST: &str = "db.example.com";
 /// The part of the time limit for the search of a server, in percent. The driver then
 /// explains the problem before the limit of the sign-in ends.
 const SELECTION_PERCENT: u32 = 90;
@@ -38,6 +41,38 @@ pub(super) struct Settings {
     pub options: ClientOptions,
     /// The trusted certificate authorities. The driver reads the file for each connection.
     pub authorities: Option<NamedTempFile>,
+}
+
+impl Cluster {
+    /// Checks the options before the app saves them, without a connection. The method
+    /// rejects unknown options, options with a field of their own, and options that can
+    /// contain a secret.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotPossible`]. The text never contains the value of an option.
+    pub fn check_options(&self) -> Result<(), Error> {
+        check_options(&self.options)?;
+        let mut cluster = self.clone();
+        // The host has its own check.
+        cluster.server.host = CHECKED_HOST.to_owned();
+        let Err(error) = ConnectionString::parse(url(&cluster)?) else {
+            return Ok(());
+        };
+        let error = failure::from_driver(&error).error;
+        let text = error.to_string();
+        let mut values = self.options.split('&').filter_map(|option| {
+            let (_, value) = option.split_once('=')?;
+            Some(value).filter(|value| !value.is_empty())
+        });
+        // A few errors of the driver repeat the value.
+        if values.any(|value| value.contains('%') || text.contains(value)) {
+            return Err(Error::NotPossible(
+                "The options contain an unknown option or a value that is not valid.".to_owned(),
+            ));
+        }
+        Err(error)
+    }
 }
 
 /// Creates the settings. `proxy` is the local port of the SSH tunnel.
@@ -312,6 +347,31 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(error, Error::NotPossible(_)), "{text}: {error:?}");
             assert!(!error.to_string().contains("hunter2"), "{error}");
+        }
+        for text in [
+            "authMechanismProperties=AWS_SESSION_TOKEN:hunter2",
+            "tls=hunter2",
+            "unknown=hunter2",
+            "hunter2",
+            "readPreference=hunter2",
+            "readPreference=h%75nter2",
+            "authMechanism=hunter2",
+            "maxPoolSize=hunter2",
+        ] {
+            for is_seed_list in [false, true] {
+                let mut cluster = cluster("", Tls::Off, text);
+                cluster.is_seed_list = is_seed_list;
+                let error = cluster.check_options().unwrap_err();
+                assert!(matches!(error, Error::NotPossible(_)), "{text}: {error:?}");
+                assert!(!error.to_string().contains("hunter2"), "{error}");
+            }
+        }
+        for text in ["", "replicaSet=rs0&authSource=a%26b", "retryReads=false&"] {
+            assert_eq!(
+                cluster("", Tls::Off, text).check_options(),
+                Ok(()),
+                "{text}"
+            );
         }
         let error = options(&cluster("app", Tls::Off, "maxPool=1"), None).await;
         assert!(error.unwrap_err().to_string().contains("maxpoolsize"));

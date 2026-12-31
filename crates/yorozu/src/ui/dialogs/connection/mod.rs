@@ -108,6 +108,9 @@ struct Form {
     dialog: Option<DialogId>,
     /// Whether the Keychain stores the password now.
     is_saving: bool,
+    /// Whether the user adds a connection. A copy of a connection is not new, because
+    /// the original tells whether the server needs a password.
+    is_new: bool,
     /// The connection before the change.
     saved: SavedConnection,
     kind: DatabaseKind,
@@ -223,6 +226,7 @@ impl Form {
         cx: &mut Context<Self>,
     ) -> Self {
         let is_known = connections.read(cx).entry(&saved.id).is_some();
+        let is_new = is_new(&saved, is_known);
         let password_hint = password_hint(&saved, is_known);
         let mut subscriptions = Vec::new();
         let mut field = |value: String, placeholder: &'static str, window: &mut Window| {
@@ -314,6 +318,7 @@ impl Form {
             work_of,
             dialog: None,
             is_saving: false,
+            is_new,
             saved,
             url,
             url_length: 0,
@@ -403,19 +408,40 @@ impl Form {
         set(&self.host, address.host);
         let port = address.port.map(|port| port.to_string());
         set(&self.port, port.unwrap_or_default());
+        let has_user = !address.user.is_empty();
         set(&self.user, address.user);
         set(&self.database, address.database.unwrap_or_default());
         set(&self.options, address.options);
         if let Some(password) = address.password {
             set(&self.password, password);
             self.source = Source::Keychain;
+        } else if self.is_new && matches!(self.kind, DatabaseKind::Store(_)) {
+            // The other sources are a choice of the user.
+            self.source = match self.source {
+                Source::Keychain if !has_user => Source::None,
+                Source::None if has_user => Source::Keychain,
+                source => source,
+            };
         }
         match address.tls {
             Some(Tls::Off) => self.encryption = Encryption::Off,
             Some(Tls::Unverified) => self.encryption = Encryption::Unverified,
-            Some(Tls::Verified { .. }) => self.encryption = Encryption::Verified,
+            Some(Tls::Verified { ca_file }) => {
+                self.encryption = Encryption::Verified;
+                let ca_file = ca_file.map(|file| file.to_string_lossy().into_owned());
+                set(&self.ca_file, ca_file.unwrap_or_default());
+            }
             None => {}
         }
+    }
+
+    /// Returns whether a new server without SQL has no user name and no password. The
+    /// Keychain would store nothing, and every sign-in would fail.
+    fn has_no_sign_in(&self, cx: &App) -> bool {
+        self.is_new
+            && matches!(self.kind, DatabaseKind::Store(_))
+            && self.user.read(cx).value().trim().is_empty()
+            && self.entered_password(cx).is_none()
     }
 
     /// Creates the connection from the fields. The error is empty if a required
@@ -461,11 +487,18 @@ impl Form {
                 DatabaseKind::Sql(Engine::MySql) => Target::MySql(server),
                 DatabaseKind::Sql(Engine::PostgreSql) => Target::PostgreSql(server),
                 DatabaseKind::Sql(Engine::SqlServer | Engine::Sqlite) => Target::SqlServer(server),
-                DatabaseKind::Store(StoreKind::MongoDb) => Target::MongoDb(Cluster {
-                    server,
-                    is_seed_list: self.is_seed_list,
-                    options: text(&self.options),
-                }),
+                DatabaseKind::Store(StoreKind::MongoDb) => {
+                    let cluster = Cluster {
+                        server,
+                        is_seed_list: self.is_seed_list,
+                        options: text(&self.options),
+                    };
+                    // The file with the connections must not contain a secret.
+                    cluster
+                        .check_options()
+                        .map_err(|error| SharedString::from(error.to_string()))?;
+                    Target::MongoDb(cluster)
+                }
                 DatabaseKind::Store(StoreKind::Redis) => Target::Redis(server),
                 DatabaseKind::Store(StoreKind::Neo4j) => Target::Neo4j(server),
             }
@@ -488,6 +521,7 @@ impl Form {
         let password = match self.source {
             _ if self.is_file() => PasswordSource::None,
             Source::None => PasswordSource::None,
+            Source::Keychain if self.has_no_sign_in(cx) => PasswordSource::None,
             Source::Keychain => PasswordSource::Keychain,
             Source::Ask => PasswordSource::Ask,
             Source::Command => {
@@ -727,6 +761,11 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+/// Returns whether the user adds a connection. A copy has the name of its original.
+fn is_new(saved: &SavedConnection, is_known: bool) -> bool {
+    !is_known && saved.name.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -748,5 +787,16 @@ mod tests {
             hint("Shop copy", PasswordSource::Keychain, false),
             "The copy does not contain the password"
         );
+    }
+
+    #[test]
+    fn a_copy_is_not_a_new_connection() {
+        let is_new = |name: &str, is_known| {
+            let profile = Profile::new(Target::Sqlite(PathBuf::from("/shop.db")));
+            super::is_new(&SavedConnection::new(name.to_owned(), 0, profile), is_known)
+        };
+        assert!(is_new("", false));
+        assert!(!is_new("Shop copy", false));
+        assert!(!is_new("Shop", true));
     }
 }
