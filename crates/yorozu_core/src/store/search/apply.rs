@@ -1,6 +1,6 @@
 //! Sends the changes one after the other.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use super::{
     ChangeReport, Document, DocumentChange, Permit, Place, PlaceKind, SearchStore,
@@ -11,6 +11,9 @@ use super::{
     work::Work,
 };
 use crate::{Access, Control, Data, Error};
+
+/// The time that the refresh of the indexes has after the user cancels the changes.
+const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl SearchStore {
     /// Performs the changes, and stops at the first failure.
@@ -29,10 +32,11 @@ impl SearchStore {
                 undo: Vec::new(),
             });
         }
-        self.api.run(control, Access::Write, async |work| {
+        // The indexes with a change. The list stays after a cancellation of the work.
+        let mut indexes = Vec::new();
+        let result = self.api.run(control, Access::Write, async |work| {
             let targets = check_content(work, place, changes, &drafts).await?;
             let mut undos = Vec::new();
-            let mut indexes = Vec::new();
             let mut applied = 0;
             let mut failure = None;
             for (change, draft) in changes.iter().zip(&drafts) {
@@ -62,12 +66,6 @@ impl SearchStore {
             {
                 return Err(error);
             }
-            for index in &indexes {
-                // A search finds the changes at the latest after the interval of the index.
-                if let Err(error) = work.write(&Write::refresh(index, permit)).await {
-                    log::debug!("The next search can miss the changes of {index}: {error}");
-                }
-            }
             // A list with a gap could create a state that did not exist.
             let undo = undos.into_iter().rev().collect::<Option<Vec<_>>>();
             Ok(ChangeReport {
@@ -75,7 +73,25 @@ impl SearchStore {
                 failure,
                 undo: undo.filter(|_| targets.is_restorable).unwrap_or_default(),
             })
-        })
+        });
+        self.refresh(&indexes, permit, control);
+        result
+    }
+
+    /// Makes the changes of the indexes visible for a search, also after a cancellation. The
+    /// window reads the documents again and has to find the changes.
+    fn refresh(&self, indexes: &[String], permit: Permit, control: &Control) {
+        if indexes.is_empty() {
+            return;
+        }
+        self.api.conclude(control, REFRESH_TIMEOUT, async |work| {
+            for index in indexes {
+                // A search finds the changes at the latest after the interval of the index.
+                if let Err(error) = work.write(&Write::refresh(index, permit)).await {
+                    log::debug!("The next search can miss the changes of {index}: {error}");
+                }
+            }
+        });
     }
 }
 

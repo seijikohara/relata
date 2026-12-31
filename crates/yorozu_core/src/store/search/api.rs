@@ -137,6 +137,38 @@ impl Api {
         Err(reason)
     }
 
+    /// Runs the last part of a change in the thread of the caller. A cancellation does not stop
+    /// the work, but gives it a limit. The end of the store stops the work at once.
+    pub fn conclude(&self, control: &Control, limit: Duration, work: impl AsyncFnOnce(&Work<'_>)) {
+        let _running = self.running.read().unwrap_or_else(PoisonError::into_inner);
+        let token = self.context.connector.shutdown.child_token();
+        let handle = Work {
+            token: token.clone(),
+            ..self.background()
+        };
+        let result = self.context.executor.run(&Control::default(), async {
+            // The token also stops the password command, because the command blocks the thread.
+            let watch = tokio::spawn({
+                let (control, token) = (control.clone(), token.clone());
+                async move {
+                    control.canceled().await;
+                    sleep(limit).await;
+                    token.cancel();
+                }
+            });
+            let result = select! {
+                biased;
+                () = token.cancelled() => Err(Error::Canceled),
+                () = work(&handle) => Ok(()),
+            };
+            watch.abort();
+            result
+        });
+        if let Err(error) = result {
+            log::debug!("The last part of a change did not end: {error}");
+        }
+    }
+
     /// Waits for the last request of a change. The server ends a long one, such as
     /// `_update_by_query`.
     fn finish_change<T>(
