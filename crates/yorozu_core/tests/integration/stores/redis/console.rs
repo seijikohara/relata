@@ -31,8 +31,24 @@ for_both!(
     a_replica_of_a_cluster_shows_its_keys,
 );
 
-/// Runs a text in another thread, and cancels it.
-pub fn cancel(store: &DataStore, text: &str) -> (Result<Vec<Reply>, Error>, Duration) {
+/// Waits until a command of another connection waits, or until a script runs.
+pub fn wait_until_busy(observer: &DataStore) {
+    let start = Instant::now();
+    loop {
+        match try_run(observer, "INFO clients").as_deref() {
+            Ok([Reply::Value(info)]) if info.to_text().contains("blocked_clients:1") => return,
+            // The server answers in this way while a script runs.
+            Err(Error::Server(error)) if error.code == "BUSY" => return,
+            _ => {}
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "nothing runs");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Runs a text in another thread, and cancels it as soon as the server performs it.
+pub fn cancel(server: &TestServer, store: &DataStore, text: &str) -> Result<Vec<Reply>, Error> {
+    let observer = server.open();
     let control = Control::default();
     let command = store.console().plan(text, 0..text.len()).remove(0);
     thread::scope(|scope| {
@@ -48,11 +64,10 @@ pub fn cancel(store: &DataStore, text: &str) -> (Result<Vec<Reply>, Error>, Dura
             );
             result.map(|_| replies)
         });
-        thread::sleep(Duration::from_millis(500));
+        wait_until_busy(&observer);
         assert!(!running.is_finished(), "{text}");
-        let start = Instant::now();
         control.cancel();
-        (running.join().unwrap(), start.elapsed())
+        running.join().unwrap()
     })
 }
 
@@ -294,19 +309,19 @@ fn a_cancellation_ends_a_waiting_command(product: Product) {
     let server = TestServer::start(product, &[]);
     let store = server.open();
     for text in ["BLPOP queue 0", "XREAD BLOCK 0 STREAMS stream $"] {
-        let (result, time) = cancel(&store, text);
-        assert_eq!(result, Err(Error::Canceled));
-        assert!(time < Duration::from_secs(2), "{time:?}");
+        // The commands have no end of their own.
+        assert_eq!(cancel(&server, &store, text), Err(Error::Canceled));
         // No waiting command takes the new element.
         run(&store, "RPUSH queue x");
         assert_eq!(value(&store, "LLEN queue"), Data::integer(1));
         run(&store, "DEL queue");
     }
+    let other = server.open();
     // Other reads continue during the wait, and the end of the store ends the wait.
     run(&store, "SET a 1");
     let result = thread::scope(|scope| {
         let waiting = scope.spawn(|| try_run(&store, "BLPOP queue 0"));
-        thread::sleep(Duration::from_millis(300));
+        wait_until_busy(&other);
         let entry = content(&store, &KeyName::new("a")).unwrap().entry;
         assert_eq!(entry.kind, KeyKind::Text);
         assert!(!waiting.is_finished());
@@ -314,7 +329,6 @@ fn a_cancellation_ends_a_waiting_command(product: Product) {
         waiting.join().unwrap()
     });
     assert_eq!(result, Err(Error::Closed));
-    let other = server.open();
     run(&other, "RPUSH queue x");
     assert_eq!(value(&other, "LLEN queue"), Data::integer(1));
 }
@@ -330,9 +344,8 @@ fn a_cancellation_ends_a_script(product: Product) {
         "EVAL_RO \"while true do end\" 0",
         "FCALL endless 0",
     ] {
-        let (result, time) = cancel(&store, text);
+        let result = cancel(&server, &store, text);
         assert_eq!(result, Err(Error::Canceled), "{text}");
-        assert!(time < Duration::from_secs(3), "{time:?}");
         assert_eq!(value(&store, "PING"), Data::text("PONG"));
     }
 }
@@ -344,7 +357,7 @@ fn a_script_with_a_change_does_not_stop(product: Product) {
     let text = "EVAL \"redis.call('SET', 'a', 1) \
                 local t = redis.call('TIME') \
                 while redis.call('TIME')[1] - t[1] < 3 do end\" 0";
-    let (result, _) = cancel(&store, text);
+    let result = cancel(&server, &store, text);
     let Err(Error::CancelFailed(reason)) = result else {
         panic!("{result:?} is no failure");
     };

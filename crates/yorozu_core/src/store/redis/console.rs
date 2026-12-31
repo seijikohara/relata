@@ -10,7 +10,7 @@ use redis::{Cmd, Value};
 
 use super::{
     Console, Permit, Place, RedisStore,
-    cancel::{End, Kind, Running, stop},
+    cancel::{End, Kind, Running, Task, stop},
     commands::Rating,
     reply::{ERROR, data, error_text, items, replies, table},
     script::{Script, selected},
@@ -117,11 +117,15 @@ impl RedisStore {
                     .map(|name| Kind::of(&name.bytes))
                     .find(|kind| *kind != Kind::Waiting)
                     .unwrap_or(Kind::Waiting);
-                let is_reading = self.rate(script).access == Access::Read;
-                match stop(&self.hub, wire, kind, script.is_transaction(), running)? {
-                    // A change that ended before the cancellation is done.
-                    End::Answered(answers) if !is_reading => Ok(answers),
-                    _ => Err(reason),
+                let task = Task {
+                    kind,
+                    is_reading: self.rate(script).access == Access::Read,
+                    is_transaction: script.is_transaction(),
+                };
+                match stop(&self.hub, wire, task, running)? {
+                    // The command ended before the cancellation.
+                    End::Answered(answers) => Ok(answers),
+                    End::Stopped => Err(reason),
                 }
             }
             result => result,

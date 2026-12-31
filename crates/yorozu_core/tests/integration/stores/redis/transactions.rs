@@ -1,9 +1,6 @@
 //! Transactions that the server rejects, interrupts, or performs only in part.
 
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use std::{thread, time::Duration};
 
 use yorozu_core::{
     ChangeReport, Control, Data, DataStore, Error, KeyChange, KeyItems, KeyName, Password, Reply,
@@ -13,7 +10,7 @@ use yorozu_core::{
 use super::{
     Product, TestServer,
     changes::{bytes, name, push, set_score, set_text},
-    console::{SCRIPT_LIMIT, cancel},
+    console::{SCRIPT_LIMIT, cancel, wait_until_busy},
     elements, for_both, place, run, try_apply, try_open, try_run, value,
 };
 
@@ -128,34 +125,34 @@ fn a_canceled_script_keeps_the_other_changes(product: Product) {
     let server = TestServer::start(product, SCRIPT_LIMIT);
     let store = server.open();
     let text = "MULTI\nSET a 1\nEVAL \"while true do end\" 0\nSET b 1\nEXEC";
-    let (result, time) = cancel(&store, text);
-    let replies = result.unwrap();
+    let replies = cancel(&server, &store, text).unwrap();
     let [Reply::Rows { rows, .. }] = replies.as_slice() else {
         panic!("{replies:?} is no table");
     };
     assert_eq!(rows[0][1], Data::text("OK"));
     assert_eq!(rows[1][1].type_name(), "Error");
     assert_eq!(rows[2][1], Data::text("OK"));
-    assert!(time < Duration::from_secs(3), "{time:?}");
     assert_eq!(value(&store, "EXISTS a b"), Data::integer(2));
 }
 
-/// Applies a change in another thread, and cancels it.
+/// Applies a change in another thread, and cancels it after `wait`. Then runs `after`.
 fn cancel_change(
     store: &DataStore,
     change: KeyChange,
-) -> (Result<ChangeReport<KeyChange>, Error>, Duration) {
+    wait: impl FnOnce(),
+    after: impl FnOnce(),
+) -> Result<ChangeReport<KeyChange>, Error> {
     let control = Control::default();
     thread::scope(|scope| {
         let running = scope.spawn(|| {
             let keys = store.keys().unwrap();
             keys.apply(&place(0), &[change], store.permit().unwrap(), &control)
         });
-        thread::sleep(Duration::from_millis(500));
+        wait();
         assert!(!running.is_finished());
-        let start = Instant::now();
         control.cancel();
-        (running.join().unwrap(), start.elapsed())
+        after();
+        running.join().unwrap()
     })
 }
 
@@ -164,29 +161,33 @@ fn a_cancellation_waits_for_the_changes(product: Product) {
     let (store, other) = (server.open(), server.open());
     run(&store, "SET text one");
     // The other user stops only the changes, so the transaction is already on its way.
-    run(&other, "CLIENT PAUSE 2000 WRITE");
-    let (result, time) = cancel_change(&store, set_text("text", "one", "two"));
+    run(&other, "CLIENT PAUSE 30000 WRITE");
+    let result = cancel_change(
+        &store,
+        set_text("text", "one", "two"),
+        || wait_until_busy(&other),
+        || {
+            run(&other, "CLIENT UNPAUSE");
+        },
+    );
     assert_eq!(result.unwrap().applied, 1);
-    assert!(time > Duration::from_millis(500), "{time:?}");
     assert_eq!(elements(&store, "text"), KeyItems::Text(bytes("two")));
 
     // The other user stops all commands, so the transaction does not start.
-    run(&other, "CLIENT PAUSE 2000 ALL");
-    let (result, time) = cancel_change(&store, set_text("text", "two", "three"));
+    run(&other, "CLIENT PAUSE 3000 ALL");
+    let wait = || thread::sleep(Duration::from_millis(200));
+    let result = cancel_change(&store, set_text("text", "two", "three"), wait, || {});
     assert_eq!(result.unwrap_err(), Error::Canceled);
-    assert!(time < Duration::from_secs(1), "{time:?}");
-    assert_eq!(
-        elements(&server.open(), "text"),
-        KeyItems::Text(bytes("two"))
-    );
+    let text = elements(&server.open(), "text");
+    assert_eq!(text, KeyItems::Text(bytes("two")));
 }
 
 fn a_lost_change_does_not_run_again(product: Product) {
     let server = TestServer::start(product, &[]);
     let (store, other) = (server.open(), server.open());
     let result = thread::scope(|scope| {
-        let waiting = scope.spawn(|| try_run(&store, "BLPOP queue 5"));
-        thread::sleep(Duration::from_millis(500));
+        let waiting = scope.spawn(|| try_run(&store, "BLPOP queue 30"));
+        wait_until_busy(&other);
         run(&other, "CLIENT KILL TYPE normal");
         waiting.join().unwrap()
     });
