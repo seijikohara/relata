@@ -1,0 +1,85 @@
+//! Short commands for an empty console.
+
+use yorozu_core::StoreKind;
+
+/// A command that only reads.
+pub(super) struct Example {
+    /// What the command does.
+    pub title: &'static str,
+    pub text: String,
+}
+
+/// Returns the examples in the language of a database. `collection` is a collection of the
+/// database, if the app knows one.
+pub(super) fn examples(kind: StoreKind, collection: Option<&str>) -> [Example; 3] {
+    let example = |title, text: &str| Example {
+        title,
+        text: text.to_owned(),
+    };
+    match kind {
+        StoreKind::MongoDb => {
+            let collection = collection.map_or_else(|| "db.orders".to_owned(), reference);
+            [
+                Example {
+                    title: "Read the documents of a collection",
+                    text: format!("{collection}.find({{}})"),
+                },
+                Example {
+                    title: "Count the documents",
+                    text: format!("{collection}.countDocuments({{}})"),
+                },
+                Example {
+                    title: "Count the documents with a pipeline",
+                    text: format!("{collection}.aggregate([{{ $count: \"documents\" }}])"),
+                },
+            ]
+        }
+        StoreKind::Neo4j => [
+            example("Read some nodes", "MATCH (n) RETURN n LIMIT 25"),
+            example(
+                "Show how the nodes are connected",
+                "MATCH p = (a)-[r]->(b) RETURN p LIMIT 25",
+            ),
+            example("Count the nodes", "MATCH (n) RETURN count(n) AS nodes"),
+        ],
+        StoreKind::Redis => [
+            example("Count the keys", "DBSIZE"),
+            example("Find keys", "SCAN 0 MATCH * COUNT 20"),
+            example("Describe the server", "INFO server"),
+        ],
+    }
+}
+
+/// Writes a collection in the language of the shell. A name with other characters needs a
+/// function.
+fn reference(collection: &str) -> String {
+    let is_plain = |character: char| character.is_ascii_alphanumeric() || character == '_';
+    let starts_with_letter = collection.starts_with(|first: char| first.is_ascii_alphabetic());
+    if starts_with_letter && collection.chars().all(is_plain) {
+        format!("db.{collection}")
+    } else {
+        let name = yorozu_core::Data::text(collection).to_text();
+        format!("db.getCollection({name})")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_strange_name_of_a_collection_needs_a_function() {
+        assert_eq!(reference("orders"), "db.orders");
+        assert_eq!(reference("a-b"), "db.getCollection(\"a-b\")");
+        assert_eq!(reference("1\"x"), "db.getCollection(\"1\\\"x\")");
+    }
+
+    #[test]
+    fn every_language_has_different_examples() {
+        for kind in [StoreKind::MongoDb, StoreKind::Neo4j, StoreKind::Redis] {
+            let examples = examples(kind, Some("orders"));
+            assert!(examples.iter().all(|example| !example.text.is_empty()));
+            assert_ne!(examples[0].text, examples[1].text);
+        }
+    }
+}

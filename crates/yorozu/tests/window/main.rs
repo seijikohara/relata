@@ -6,6 +6,7 @@ mod demo;
 mod changes;
 mod compare;
 mod connections;
+mod console;
 mod data_editor;
 mod data_tree;
 mod fields;

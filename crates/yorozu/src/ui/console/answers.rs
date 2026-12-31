@@ -1,0 +1,459 @@
+//! What a database answered to the commands of a console.
+
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
+use yorozu_core::{Column, Data, Kind, Reply, Row, Value};
+
+use super::ConsoleTab;
+use crate::{
+    format,
+    ui::{
+        data_tree::DataTree,
+        exchange::read_only_menu,
+        grid::{Grid, GridColumn, GridRow},
+        sql::log::excerpt,
+    },
+};
+
+/// The largest number of columns for documents with different fields. More columns make
+/// the table slow, and nobody can read them.
+const MAX_COLUMNS: usize = 200;
+/// The name of the column for documents without fields.
+const VALUE_COLUMN: &str = "value";
+
+/// How the console shows a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// The parts of the values, with a line for each part.
+    Tree,
+    /// A row for each document or row.
+    Table,
+    /// One text with its line breaks.
+    Text,
+}
+
+impl View {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Tree => "Tree",
+            Self::Table => "Table",
+            Self::Text => "Text",
+        }
+    }
+}
+
+/// The values of a result.
+#[derive(Clone, Debug)]
+pub(super) enum Content {
+    /// An array with the documents.
+    Documents(Arc<Data>),
+    Rows {
+        columns: Arc<[String]>,
+        rows: Arc<Vec<Vec<Data>>>,
+    },
+    Value(Arc<Data>),
+    /// The plan of a command that did not run.
+    Plan(Arc<Data>),
+}
+
+/// The result of a command. A command can have more than one result.
+pub(super) struct Answer {
+    /// The beginning of the command.
+    pub command: SharedString,
+    pub content: Content,
+    pub elapsed: Duration,
+    /// The limit, if the database has more documents or rows.
+    pub limit: Option<usize>,
+    /// The views that fit the values. The first one is the best.
+    pub views: Vec<View>,
+    pub view: View,
+    pub tree: Option<Entity<DataTree>>,
+    pub grid: Option<Entity<Grid>>,
+}
+
+/// A result without its elements on the screen.
+#[derive(Debug)]
+struct Part {
+    values: Values,
+    is_truncated: bool,
+}
+
+#[derive(Debug)]
+enum Values {
+    Documents(Vec<Data>),
+    Rows(Arc<[String]>, Vec<Vec<Data>>),
+    Value(Data),
+}
+
+/// The replies to a command.
+#[derive(Debug, Default)]
+pub(super) struct Collected {
+    parts: Vec<Part>,
+    pub messages: Vec<String>,
+}
+
+impl Collected {
+    /// Adds a reply. The database sends a large result in several replies.
+    pub fn add(&mut self, reply: Reply) {
+        let last = self.parts.last_mut().filter(|part| !part.is_truncated);
+        let values = match reply {
+            Reply::Documents(more) => {
+                if let Some(Part {
+                    values: Values::Documents(documents),
+                    ..
+                }) = last
+                {
+                    documents.extend(more);
+                    return;
+                }
+                Values::Documents(more)
+            }
+            Reply::Rows {
+                columns,
+                rows: more,
+            } => {
+                if let Some(Part {
+                    values: Values::Rows(names, rows),
+                    ..
+                }) = last
+                    && *names == columns
+                {
+                    rows.extend(more);
+                    return;
+                }
+                Values::Rows(columns, more)
+            }
+            Reply::Value(value) => Values::Value(value),
+            Reply::Message(message) => return self.messages.push(message),
+            Reply::Truncated => {
+                if let Some(part) = last {
+                    part.is_truncated = true;
+                }
+                return;
+            }
+        };
+        self.parts.push(Part {
+            values,
+            is_truncated: false,
+        });
+    }
+
+    /// Returns the number of documents and rows for the history.
+    pub fn row_count(&self) -> Option<u64> {
+        let counts = self.parts.iter().map(|part| match &part.values {
+            Values::Documents(documents) => documents.len(),
+            Values::Rows(_, rows) => rows.len(),
+            Values::Value(_) => 1,
+        });
+        (!self.parts.is_empty()).then(|| counts.sum::<usize>() as u64)
+    }
+
+    /// Returns the results of a command with a limit.
+    pub fn into_contents(self, limit: usize) -> impl Iterator<Item = (Content, Option<usize>)> {
+        self.parts.into_iter().map(move |part| {
+            let content = match part.values {
+                Values::Documents(documents) => {
+                    Content::Documents(Arc::new(Data::Array(documents)))
+                }
+                Values::Rows(columns, rows) => Content::Rows {
+                    columns,
+                    rows: Arc::new(rows),
+                },
+                Values::Value(value) => Content::Value(Arc::new(value)),
+            };
+            (content, part.is_truncated.then_some(limit))
+        })
+    }
+}
+
+impl Content {
+    /// Returns the documents.
+    pub fn documents(&self) -> Option<&[Data]> {
+        match self {
+            Self::Documents(documents) => match documents.as_ref() {
+                Data::Array(documents) => Some(documents),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Returns the number of documents, rows, or values.
+    pub fn count(&self) -> usize {
+        match self {
+            Self::Documents(documents) => documents.count().unwrap_or_default(),
+            Self::Rows { rows, .. } => rows.len(),
+            Self::Value(_) | Self::Plan(_) => 1,
+        }
+    }
+
+    /// Describes the count, such as `3 documents`.
+    pub fn count_text(&self) -> Option<String> {
+        match self {
+            Self::Documents(_) => Some(format::count(self.count(), "document")),
+            Self::Rows { .. } => Some(format::count(self.count(), "row")),
+            Self::Value(_) => None,
+            Self::Plan(_) => Some("Plan".to_owned()),
+        }
+    }
+
+    /// Returns the value for the tree.
+    fn tree(&self) -> Option<(&'static str, Arc<Data>)> {
+        match self {
+            Self::Documents(documents) => Some(("Documents", documents.clone())),
+            Self::Rows { rows, .. } => match rows.as_slice() {
+                [row] if row.len() == 1 => Some(("Value", Arc::new(row[0].clone()))),
+                _ => None,
+            },
+            Self::Value(value) => Some(("Value", value.clone())),
+            Self::Plan(plan) => Some(("Plan", plan.clone())),
+        }
+    }
+
+    /// Returns the columns and the rows of the table.
+    pub fn table(&self) -> Option<(Vec<Column>, Vec<Row>)> {
+        match self {
+            Self::Documents(_) => Some(table_of_documents(self.documents()?)),
+            Self::Rows { columns, rows } => {
+                let of_column = |index: usize| rows.iter().map(move |row| row.get(index));
+                let columns = columns
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| column(name, of_column(index)))
+                    .collect();
+                let rows = rows.iter();
+                let rows = rows.map(|row| row.iter().map(Data::cell).collect());
+                Some((columns, rows.collect()))
+            }
+            Self::Value(_) | Self::Plan(_) => None,
+        }
+    }
+
+    fn views(&self) -> Vec<View> {
+        let is_text = |value: &Data| matches!(value, Data::Text(_));
+        match self {
+            Self::Documents(_) => vec![View::Tree, View::Table],
+            Self::Rows { .. } if self.tree().is_some() => vec![View::Tree, View::Table],
+            Self::Rows { .. } => vec![View::Table],
+            Self::Value(value) if is_text(value) => vec![View::Text],
+            Self::Value(_) | Self::Plan(_) => vec![View::Tree],
+        }
+    }
+}
+
+/// Creates a table with a column for each field on the first level.
+fn table_of_documents(documents: &[Data]) -> (Vec<Column>, Vec<Row>) {
+    let mut names: Vec<&str> = Vec::new();
+    let mut positions: HashMap<&str, usize> = HashMap::new();
+    let mut add = |name| {
+        if names.len() < MAX_COLUMNS && !positions.contains_key(name) {
+            positions.insert(name, names.len());
+            names.push(name);
+        }
+    };
+    for document in documents {
+        match document.fields() {
+            Some(fields) => fields.iter().for_each(|(name, _)| add(name.as_str())),
+            None => add(VALUE_COLUMN),
+        }
+    }
+    let mut cells: Vec<Vec<Option<&Data>>> = Vec::with_capacity(documents.len());
+    for document in documents {
+        let mut row = vec![None; names.len()];
+        let mut set = |name: &str, value| {
+            // The first value counts if a document has the name twice.
+            if let Some(position) = positions.get(name) {
+                row[*position].get_or_insert(value);
+            }
+        };
+        match document.fields() {
+            Some(fields) => fields.iter().for_each(|(name, value)| set(name, value)),
+            None => set(VALUE_COLUMN, document),
+        }
+        cells.push(row);
+    }
+    let columns = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| column(name, cells.iter().map(|row| row[index])))
+        .collect();
+    let rows = cells.into_iter().map(|row| {
+        let row = row.into_iter();
+        row.map(|value| value.map_or(Value::Null, Data::cell))
+            .collect()
+    });
+    (columns, rows.collect())
+}
+
+/// Describes a column by its values. The database gives no type for a column.
+fn column<'a>(name: &str, values: impl Iterator<Item = Option<&'a Data>>) -> Column {
+    let mut type_name: Option<&str> = None;
+    for value in values.flatten().filter(|value| **value != Data::Null) {
+        match type_name {
+            None => type_name = Some(value.type_name()),
+            Some(known) if known == value.type_name() => {}
+            Some(_) => {
+                type_name = Some("Mixed");
+                break;
+            }
+        }
+    }
+    let kind = match type_name {
+        Some("Number") => Kind::Double,
+        Some("Boolean") => Kind::Bool,
+        Some("Object" | "Array") => Kind::Json,
+        _ => Kind::Text,
+    };
+    Column {
+        name: name.to_owned(),
+        type_name: type_name.unwrap_or_default().to_owned(),
+        kind,
+    }
+}
+
+impl Answer {
+    pub fn new(
+        command: &str,
+        content: Content,
+        limit: Option<usize>,
+        elapsed: Duration,
+        window: &mut Window,
+        cx: &mut Context<ConsoleTab>,
+    ) -> Self {
+        let views = content.views();
+        let mut answer = Self {
+            command: excerpt(command).into(),
+            elapsed,
+            limit,
+            view: views[0],
+            views,
+            tree: None,
+            grid: None,
+            content,
+        };
+        answer.show(answer.view, window, cx);
+        answer
+    }
+
+    /// Selects a view, and creates its elements for the first time.
+    pub fn show(&mut self, view: View, window: &mut Window, cx: &mut Context<ConsoleTab>) {
+        if !self.views.contains(&view) {
+            return;
+        }
+        self.view = view;
+        match view {
+            View::Tree if self.tree.is_none() => {
+                self.tree = self
+                    .content
+                    .tree()
+                    .map(|(name, value)| cx.new(|cx| DataTree::new(name, value, cx)));
+            }
+            View::Table if self.grid.is_none() => {
+                self.grid = self.content.table().map(|(columns, rows)| {
+                    let columns = columns.iter().map(GridColumn::of_result).collect();
+                    let rows = rows.into_iter().map(GridRow::new).collect();
+                    cx.new(|cx| {
+                        let mut grid = Grid::new("Result", window, cx);
+                        grid.set_content(columns, rows, false, cx);
+                        grid.set_menu(read_only_menu(cx.weak_entity()), cx);
+                        grid
+                    })
+                });
+            }
+            View::Tree | View::Table | View::Text => {}
+        }
+    }
+
+    /// Explains that the result is not complete.
+    pub fn note(&self) -> Option<String> {
+        let limit = format::digits(self.limit?);
+        let noun = match self.content {
+            Content::Documents(_) => "documents",
+            _ => "rows",
+        };
+        Some(format!(
+            "Yorozu shows the first {limit} {noun}. Raise the limit to read more."
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn documents(text: &str) -> Vec<Data> {
+        match Data::parse(text) {
+            Ok(Data::Array(documents)) => documents,
+            other => panic!("{other:?} is not an array"),
+        }
+    }
+
+    #[test]
+    fn replies_of_one_result_belong_together() {
+        let columns: Arc<[String]> = ["a".to_owned()].into();
+        let rows = |number: i64| Reply::Rows {
+            columns: columns.clone(),
+            rows: vec![vec![Data::integer(number)]],
+        };
+        let mut collected = Collected::default();
+        collected.add(Reply::Documents(documents("[{a: 1}]")));
+        collected.add(Reply::Documents(documents("[{a: 2}]")));
+        collected.add(rows(1));
+        collected.add(rows(2));
+        collected.add(Reply::Truncated);
+        collected.add(rows(3));
+        collected.add(Reply::Message("Done".to_owned()));
+        assert_eq!(collected.row_count(), Some(5));
+        assert_eq!(collected.messages, ["Done"]);
+        let contents: Vec<_> = collected
+            .into_contents(2)
+            .map(|(content, limit)| (content.count(), limit))
+            .collect();
+        assert_eq!(contents, [(2, None), (2, Some(2)), (1, None)]);
+        assert_eq!(Collected::default().row_count(), None);
+    }
+
+    #[test]
+    fn documents_with_different_fields_share_a_table() {
+        let documents = documents("[{a: 1, b: \"x\"}, {c: [1], a: 2.5}, 7]");
+        let (columns, rows) = table_of_documents(&documents);
+        let columns: Vec<_> = columns
+            .iter()
+            .map(|column| (column.name.as_str(), column.kind))
+            .collect();
+        let expected = [
+            ("a", Kind::Double),
+            ("b", Kind::Text),
+            ("c", Kind::Json),
+            ("value", Kind::Double),
+        ];
+        assert_eq!(columns, expected);
+        assert_eq!(rows[1][1], Value::Null);
+        assert_eq!(rows[1][2], Value::Json("[1]".to_owned()));
+        assert_eq!(rows[2][3], Value::Integer(7));
+    }
+
+    #[test]
+    fn a_table_has_a_limited_number_of_columns() {
+        let fields = (0..MAX_COLUMNS + 5).map(|index| (format!("f{index}"), Data::Null));
+        let (columns, rows) = table_of_documents(&[Data::Object(fields.collect())]);
+        assert_eq!((columns.len(), rows[0].len()), (MAX_COLUMNS, MAX_COLUMNS));
+    }
+
+    #[test]
+    fn the_values_select_the_views() {
+        let one = |value: Data| Content::Rows {
+            columns: ["n".to_owned()].into(),
+            rows: Arc::new(vec![vec![value]]),
+        };
+        assert_eq!(one(Data::integer(1)).views(), [View::Tree, View::Table]);
+        let text = Content::Value(Arc::new(Data::text("a\nb")));
+        assert_eq!(text.views(), [View::Text]);
+        let empty = Content::Rows {
+            columns: ["n".to_owned()].into(),
+            rows: Arc::default(),
+        };
+        assert_eq!(empty.views(), [View::Table]);
+    }
+}
