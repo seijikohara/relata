@@ -50,6 +50,7 @@ const SHOWN_CHANGES: usize = 300;
 const SHOWN_CHARACTERS: usize = 20_000;
 /// The height above and below the visible part where the list draws changes in advance.
 const LIST_OVERDRAW: f32 = 460.;
+const NO_UNDO: &str = "Yorozu cannot undo them, because it cannot restore the earlier content.";
 
 /// The kind of the changes, and the place that they concern.
 pub trait Subject: Clone + Send + Sync + 'static {
@@ -603,36 +604,26 @@ impl<S: Subject> Review<S> {
         }
         let count = format::count(applied, "change");
         let warning = self.warning.take();
+        let needs_attention = warning.is_some();
+        let message = warning.unwrap_or_default();
         if self.direction == Direction::Undo {
             let title = format!("Reverted {count}");
-            match warning {
-                Some(warning) => notices::warn(title, warning, None, window, cx),
-                None => notices::inform(title, "", window, cx),
-            }
+            notices::report_changes(title, message, needs_attention, None, window, cx);
             return;
         }
         let title = format!("Applied {count}");
-        if let Some(undo) = self.undo_request() {
-            let report = self.report.clone();
-            let open = move |window: &mut Window, cx: &mut App| {
-                show(undo.clone(), Direction::Undo, report.clone(), window, cx);
-            };
-            match warning {
-                Some(warning) => {
-                    notices::warn(title, warning, Some(("Undo…", Rc::new(open))), window, cx);
-                }
-                None => notices::offer(title, "Undo…", open, window, cx),
-            }
-        } else {
-            let reason = "Yorozu cannot undo them, because it cannot restore the earlier content.";
-            match warning {
-                Some(warning) => {
-                    let message = format!("{warning}\n{reason}");
-                    notices::warn(title, message, None, window, cx);
-                }
-                None => notices::inform(title, reason, window, cx),
-            }
-        }
+        let Some(undo) = self.undo_request() else {
+            let message = format!("{message}\n{NO_UNDO}");
+            let message = message.trim_start().to_owned();
+            notices::report_changes(title, message, needs_attention, None, window, cx);
+            return;
+        };
+        let report = self.report.clone();
+        let open = move |window: &mut Window, cx: &mut App| {
+            show(undo.clone(), Direction::Undo, report.clone(), window, cx);
+        };
+        let open = Some(Rc::new(open) as _);
+        notices::report_changes(title, message, needs_attention, open, window, cx);
     }
 
     /// Returns the changes that restore the earlier content.

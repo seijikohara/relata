@@ -1,7 +1,5 @@
 //! The selection and the open field while the server answers with other columns.
 
-use gpui_kit::component::WindowExt as _;
-
 use super::*;
 
 const PRODUCTS: &str = "products";
@@ -35,23 +33,10 @@ fn without(document: &Data, name: &str) -> Data {
 }
 
 impl Desk<'_> {
-    /// Reads the documents again, and types into the selected cell before the answer.
-    fn read_and_type(&mut self, text: &str) {
-        self.begin(|window, cx| window.press("cmd-r", cx));
-        self.begin(|window, cx| window.press("enter", cx));
-        self.begin(|window, cx| window.press("cmd-a", cx));
-        self.begin(|window, cx| window.input(text, cx));
-        self.finish();
-    }
-
     /// Returns the row and the title of the column of the selected cell.
     fn selected_name(&mut self) -> Option<(usize, String)> {
         let (row, column) = self.of_grid(Grid::selected_cell)?;
         Some((row, self.document_titles()[column].clone()))
-    }
-
-    fn messages(&mut self) -> usize {
-        self.act(|window, cx| window.notifications(cx).len())
     }
 }
 
@@ -61,13 +46,13 @@ fn an_open_field_follows_its_column(cx: &mut TestAppContext) {
     let (server, first) = open(&mut desk);
     desk.select_document(0, NOTE);
     server.replace(&collection(PRODUCTS), with_last_field_first(&first));
-    desk.read_and_type("heavy");
+    desk.type_during_the_reading("heavy");
     assert_eq!(desk.document_titles()[1], NOTE);
     assert_eq!(desk.selected_name(), Some((0, NOTE.to_owned())));
     assert_eq!(desk.of_grid(Grid::field_text).unwrap(), "heavy");
     assert_eq!(desk.of_grid(Grid::field_cell), Some((0, 1)));
     assert_eq!(desk.pending_documents(), None);
-    assert_eq!(desk.messages(), 0);
+    assert_eq!(desk.notice_count(), 0);
 
     // The user continues in the same field.
     desk.write(" load");
@@ -84,7 +69,7 @@ fn a_field_without_its_column_offers_the_text(cx: &mut TestAppContext) {
     let (server, first) = open(&mut desk);
     desk.select_document(0, NOTE);
     server.replace(&collection(PRODUCTS), without(&first, NOTE));
-    desk.read_and_type("heavy");
+    desk.type_during_the_reading("heavy");
     assert!(!desk.document_titles().contains(&NOTE.to_owned()));
     assert!(desk.of_grid(Grid::field_text).is_none());
     assert_eq!(desk.pending_documents(), None);
@@ -101,10 +86,10 @@ fn a_field_without_its_column_and_without_a_change_closes(cx: &mut TestAppContex
     let (server, first) = open(&mut desk);
     desk.select_document(0, NOTE);
     server.replace(&collection(PRODUCTS), without(&first, NOTE));
-    desk.read_and_type("fragile");
+    desk.type_during_the_reading("fragile");
     assert!(desk.of_grid(Grid::field_text).is_none());
     assert_eq!(desk.pending_documents(), None);
-    assert_eq!(desk.messages(), 0);
+    assert_eq!(desk.notice_count(), 0);
 }
 
 #[gpui_kit::test]

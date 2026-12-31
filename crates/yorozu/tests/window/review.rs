@@ -549,6 +549,10 @@ fn changes_that_yorozu_cannot_undo_have_no_offer(cx: &mut TestAppContext) {
     let server = desk.open_sessions();
     let items = ["1", "2", "3"].map(|item| item.into()).to_vec();
     server.put("l", KeyItems::List(items));
+    server.put("a", KeyItems::Text(b"1".into()));
+    desk.review(SESSIONS, keys(), vec![set_text("a", "1", "2")]);
+    desk.click("apply-changes");
+    assert!(desk.shows("continue"));
     let removal = KeyChange::SetItem {
         name: KeyName::new("l"),
         index: 1,
@@ -558,6 +562,7 @@ fn changes_that_yorozu_cannot_undo_have_no_offer(cx: &mut TestAppContext) {
     let events = desk.review(SESSIONS, keys(), vec![removal]);
     desk.click("apply-changes");
     assert_eq!(results(&events), [ReviewEvent::Applied(1)]);
+    // The earlier offer does not stay either.
     assert!(!desk.shows("continue"));
 }
 
