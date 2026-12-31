@@ -2,11 +2,14 @@
 
 mod commands;
 pub mod compare;
+pub mod console;
 pub mod dialogs;
+pub mod documents;
 pub mod elements;
 pub mod exchange;
 pub mod grid;
 mod history;
+pub mod keys;
 pub(crate) mod notices;
 pub mod palette;
 pub mod shell;

@@ -4,7 +4,13 @@ use super::*;
 
 impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_file = self.engine == Engine::Sqlite;
+        let is_file = self.is_file();
+        let has_sql = matches!(self.kind, DatabaseKind::Sql(_));
+        let protection = if has_sql {
+            "Reject statements that change data"
+        } else {
+            "Reject commands that change data"
+        };
         v_flex()
             .gap_2p5()
             .child(row(
@@ -13,24 +19,26 @@ impl Render for Form {
                     .small()
                     .prefix(Icon::new(IconName::Link).small()),
             ))
-            .child(row("Database", self.render_engines(cx)))
+            .child(row("Database", self.render_kinds(cx)))
             .child(row("Name", self.render_name(cx)))
             .child(if is_file {
                 self.render_file(cx)
             } else {
                 self.render_server(cx)
             })
-            .child(row(
-                "Startup SQL",
-                Textarea::new(&self.startup).text_size(BODY),
-            ))
+            .when(has_sql, |this| {
+                this.child(row(
+                    "Startup SQL",
+                    Textarea::new(&self.startup).text_size(BODY),
+                ))
+            })
             .child(row(
                 "Protection",
                 v_flex()
                     .gap_0p5()
                     .child(
                         Checkbox::new("protected")
-                            .label("Reject statements that change data")
+                            .label(protection)
                             .text_size(BODY)
                             .checked(self.is_protected)
                             .on_change(cx.listener(|this, checked: &bool, _, cx| {
@@ -45,18 +53,20 @@ impl Render for Form {
 }
 
 impl Form {
-    fn render_engines(&self, cx: &mut Context<Self>) -> AnyElement {
-        let selected = ENGINES.iter().position(|engine| *engine == self.engine);
-        TabBar::new("engine")
-            .segmented()
-            .small()
-            .selected_index(selected.unwrap_or_default())
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                this.engine = ENGINES[*index];
-                this.forget_results(cx);
-            }))
-            .children(ENGINES.map(|engine| Tab::new().label(engine.name())))
-            .into_any_element()
+    fn render_kinds(&self, cx: &mut Context<Self>) -> AnyElement {
+        let rows = KINDS.into_iter().enumerate().map(|(number, kinds)| {
+            let selected = kinds.iter().position(|kind| *kind == self.kind);
+            TabBar::new(("kinds", number))
+                .segmented()
+                .small()
+                .when_some(selected, TabBar::selected_index)
+                .on_click(cx.listener(move |this, index: &usize, _, cx| {
+                    this.kind = kinds[*index];
+                    this.forget_results(cx);
+                }))
+                .children(kinds.iter().map(|kind| Tab::new().label(kind.name())))
+        });
+        v_flex().gap_1().children(rows).into_any_element()
     }
 
     fn render_name(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -108,28 +118,55 @@ impl Form {
 
     fn render_server(&self, cx: &mut Context<Self>) -> Div {
         let wide = |input: &Entity<InputState>| div().flex_1().child(Input::new(input).small());
-        let port = match self.engine.default_port() {
+        let port = match self.default_port() {
             Some(port) => format!("Port, {port} if empty"),
             None => "Port".to_owned(),
+        };
+        let is_cluster = self.kind == DatabaseKind::Store(StoreKind::MongoDb);
+        // The DNS contains the ports of the servers.
+        let has_port = !is_cluster || !self.is_seed_list;
+        let database = if self.kind == DatabaseKind::Store(StoreKind::Redis) {
+            "Database number"
+        } else {
+            "Database name"
         };
         v_flex()
             .gap_2p5()
             .child(row(
                 "Host",
-                h_flex().gap_2().child(wide(&self.host)).child(
-                    div()
-                        .id("port")
-                        .flex_none()
-                        .w(px(96.))
-                        .tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(port.clone())
-                                .build(window, cx)
-                        })
-                        .child(Input::new(&self.port).small()),
-                ),
+                v_flex()
+                    .gap_1p5()
+                    .child(h_flex().gap_2().child(wide(&self.host)).when(has_port, |this| {
+                        this.child(
+                            div()
+                                .id("port")
+                                .flex_none()
+                                .w(px(96.))
+                                .tooltip(move |window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(port.clone())
+                                        .build(window, cx)
+                                })
+                                .child(Input::new(&self.port).small()),
+                        )
+                    }))
+                    .when(is_cluster, |this| {
+                        this.child(
+                            Checkbox::new("seed-list")
+                                .label("Read the servers of the cluster from the DNS")
+                                .text_size(BODY)
+                                .checked(self.is_seed_list)
+                                .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.is_seed_list = *checked;
+                                    this.forget_results(cx);
+                                })),
+                        )
+                    }),
             ))
             .child(row("User", wide(&self.user)))
-            .child(row("Database name", wide(&self.database)))
+            .child(row(database, wide(&self.database)))
+            .when(is_cluster, |this| {
+                this.child(row("Options", wide(&self.options)))
+            })
             .child(row("Password", self.render_password(cx)))
             .child(row("Encryption", self.render_encryption(cx)))
             .child(row(

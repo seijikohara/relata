@@ -129,7 +129,7 @@ fn protection_button(entry: &Entry, cx: &App) -> Option<AnyElement> {
             "Allow changes for some minutes",
         )
     } else {
-        let time = entry.open().and_then(|open| open.remaining_time(cx));
+        let time = entry.remaining_time(cx);
         let minutes = time.unwrap_or_default().as_secs().div_ceil(60);
         (
             IconName::LockOpen,

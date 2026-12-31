@@ -306,15 +306,15 @@ impl SqlTab {
         time: i64,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self
+        let entry = self
             .id
             .as_ref()
-            .and_then(|id| self.connections.read(cx).entry(id))
-        else {
+            .and_then(|id| self.connections.read(cx).entry(id));
+        let (Some(entry), Some(engine)) = (entry, self.engine(cx)) else {
             return;
         };
         let run = Run {
-            sql: mask_secrets(entry.saved.engine().dialect(), sql).into(),
+            sql: mask_secrets(engine.dialect(), sql).into(),
             connection: entry.saved.id.clone(),
             connection_name: entry.saved.name.clone(),
             time,

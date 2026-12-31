@@ -57,6 +57,7 @@ impl SqlTab {
         let choices: Vec<_> = connections
             .entries()
             .iter()
+            .filter(|entry| entry.saved.engine().is_some())
             .map(|entry| (entry.saved.id.clone(), entry.saved.name.clone()))
             .collect();
         let (this, current) = (cx.weak_entity(), self.id.clone());

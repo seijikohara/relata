@@ -188,6 +188,7 @@ impl SqlTab {
     pub fn draft(&self, cx: &App) -> Draft {
         Draft {
             connection: self.id.clone(),
+            place: None,
             sql: self.editor.read(cx).value(),
         }
     }
@@ -208,7 +209,7 @@ impl SqlTab {
 
     fn engine(&self, cx: &App) -> Option<Engine> {
         let connections = self.connections.read(cx);
-        Some(connections.entry(self.id.as_deref()?)?.saved.engine())
+        connections.entry(self.id.as_deref()?)?.saved.engine()
     }
 
     /// Returns whether the user can select another connection. Another

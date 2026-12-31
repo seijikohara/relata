@@ -22,25 +22,40 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use yorozu_core::{Connection, Control, Engine, Password, Profile, Server, Target, Tls, Tunnel};
+use yorozu_core::{
+    Cluster, Control, DatabaseKind, Engine, Password, Profile, Server, StoreKind, Target, Tls,
+    Tunnel,
+};
 
 use super::{Dialog, ask_to_discard, hint};
 use crate::{
     assets::IconName,
     format,
-    model::{Address, ConnectionId, Connections, PasswordSource, SavedConnection, parse_address},
+    model::{
+        Address, ConnectionId, Connections, Opened, PasswordSource, SavedConnection, parse_address,
+    },
     theme::{BODY, CONNECTION_COLOR_COUNT, CONNECTION_COLOR_NAMES, connection_color},
 };
 
 const WIDTH: f32 = 660.;
 const LABEL_WIDTH: f32 = 112.;
-const ENGINES: [Engine; 4] = [
-    Engine::PostgreSql,
-    Engine::MySql,
-    Engine::SqlServer,
-    Engine::Sqlite,
+/// The databases, in the order of the buttons. Each line has the buttons of one row.
+const KINDS: [&[DatabaseKind]; 2] = [
+    &[
+        DatabaseKind::Sql(Engine::PostgreSql),
+        DatabaseKind::Sql(Engine::MySql),
+        DatabaseKind::Sql(Engine::SqlServer),
+        DatabaseKind::Sql(Engine::Sqlite),
+    ],
+    &[
+        DatabaseKind::Store(StoreKind::MongoDb),
+        DatabaseKind::Store(StoreKind::Redis),
+        DatabaseKind::Store(StoreKind::Neo4j),
+    ],
 ];
 const LOCAL_HOST: &str = "127.0.0.1";
+/// The port of Neo4j for encrypted requests. The default port accepts no encryption.
+const NEO4J_TLS_PORT: u16 = 7473;
 
 /// The place of the password, without its value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,11 +109,13 @@ struct Form {
     is_saving: bool,
     /// The connection before the change.
     saved: SavedConnection,
-    engine: Engine,
+    kind: DatabaseKind,
     color: u8,
     source: Source,
     encryption: Encryption,
     is_protected: bool,
+    /// Whether the DNS contains the servers of a MongoDB cluster.
+    is_seed_list: bool,
     url: Entity<InputState>,
     /// The number of characters in the URL before the last change.
     url_length: usize,
@@ -108,6 +125,8 @@ struct Form {
     port: Entity<InputState>,
     user: Entity<InputState>,
     database: Entity<InputState>,
+    /// More settings of a MongoDB cluster.
+    options: Entity<InputState>,
     password: Entity<InputState>,
     command: Entity<InputState>,
     ca_file: Entity<InputState>,
@@ -231,6 +250,10 @@ impl Form {
             Target::Sqlite(file) => file.to_string_lossy().into_owned(),
             _ => String::new(),
         };
+        let (is_seed_list, options) = match &saved.profile.target {
+            Target::MongoDb(cluster) => (cluster.is_seed_list, cluster.options.clone()),
+            _ => Default::default(),
+        };
         let tunnel = server.and_then(|server| server.tunnel.clone());
         let url = field(String::new(), "postgres://user@host:5432/database", window);
         let name = field(saved.name.to_string(), "Name in the sidebar", window);
@@ -247,6 +270,7 @@ impl Form {
             "The server selects one",
             window,
         );
+        let options = field(options, "replicaSet=rs0&authSource=admin", window);
         let password = field(String::new(), password_hint, window);
         let command = field(
             command,
@@ -269,7 +293,7 @@ impl Form {
                 .placeholder("SET TIME ZONE 'UTC'")
         });
         Self {
-            engine: saved.engine(),
+            kind: saved.kind(),
             color: saved.color,
             source: match saved.password {
                 PasswordSource::None => Source::None,
@@ -283,6 +307,7 @@ impl Form {
                 Some(Tls::Verified { .. }) | None => Encryption::Verified,
             },
             is_protected: saved.profile.is_protected,
+            is_seed_list,
             connections,
             work_of,
             dialog: None,
@@ -296,6 +321,7 @@ impl Form {
             port,
             user,
             database,
+            options,
             password,
             command,
             ca_file,
@@ -364,7 +390,8 @@ impl Form {
 
     /// Copies the parts of a URL to the fields.
     fn fill(&mut self, address: Address, window: &mut Window, cx: &mut Context<Self>) {
-        self.engine = address.engine;
+        self.kind = address.kind;
+        self.is_seed_list = address.is_seed_list;
         let mut set = |input: &Entity<InputState>, value: String| {
             input.update(cx, |input, cx| input.set_value(value, window, cx));
         };
@@ -376,6 +403,7 @@ impl Form {
         set(&self.port, port.unwrap_or_default());
         set(&self.user, address.user);
         set(&self.database, address.database.unwrap_or_default());
+        set(&self.options, address.options);
         if let Some(password) = address.password {
             set(&self.password, password);
             self.source = Source::Keychain;
@@ -393,7 +421,7 @@ impl Form {
     fn read(&self, cx: &App) -> Result<SavedConnection, SharedString> {
         let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
         let optional = |input| Some(text(input)).filter(|text| !text.is_empty());
-        let target = if self.engine == Engine::Sqlite {
+        let target = if self.is_file() {
             let file = optional(&self.file).ok_or_else(SharedString::default)?;
             Target::Sqlite(expand_home(&file))
         } else {
@@ -403,10 +431,15 @@ impl Form {
                     Some(port) => port
                         .parse()
                         .map_err(|_| "The port must be a number from 1 to 65535.")?,
-                    None => self.engine.default_port().unwrap_or_default(),
+                    None => self.default_port().unwrap_or_default(),
                 },
-                user: optional(&self.user).ok_or_else(SharedString::default)?,
-                database: optional(&self.database),
+                user: match (optional(&self.user), self.kind) {
+                    (Some(user), _) => user,
+                    // A server without SQL can accept a connection without a sign-in.
+                    (None, DatabaseKind::Store(_)) => String::new(),
+                    (None, DatabaseKind::Sql(_)) => return Err(SharedString::default()),
+                },
+                database: self.read_database(optional(&self.database))?,
                 tls: match self.encryption {
                     Encryption::Off => Tls::Off,
                     Encryption::Unverified => Tls::Unverified,
@@ -422,25 +455,36 @@ impl Form {
                         .collect(),
                 }),
             };
-            match self.engine {
-                Engine::MySql => Target::MySql(server),
-                Engine::PostgreSql => Target::PostgreSql(server),
-                Engine::SqlServer | Engine::Sqlite => Target::SqlServer(server),
+            match self.kind {
+                DatabaseKind::Sql(Engine::MySql) => Target::MySql(server),
+                DatabaseKind::Sql(Engine::PostgreSql) => Target::PostgreSql(server),
+                DatabaseKind::Sql(Engine::SqlServer | Engine::Sqlite) => Target::SqlServer(server),
+                DatabaseKind::Store(StoreKind::MongoDb) => Target::MongoDb(Cluster {
+                    server,
+                    is_seed_list: self.is_seed_list,
+                    options: text(&self.options),
+                }),
+                DatabaseKind::Store(StoreKind::Redis) => Target::Redis(server),
+                DatabaseKind::Store(StoreKind::Neo4j) => Target::Neo4j(server),
             }
         };
         let startup = self.startup.read(cx).value();
-        let dialect = self.engine.dialect();
         let profile = Profile {
             target,
-            startup: yorozu_sql::split_statements(dialect, &startup)
-                .iter()
-                .map(|statement| startup[statement.range.clone()].to_owned())
-                .collect(),
+            startup: match self.kind {
+                DatabaseKind::Sql(engine) => {
+                    yorozu_sql::split_statements(engine.dialect(), &startup)
+                        .iter()
+                        .map(|statement| startup[statement.range.clone()].to_owned())
+                        .collect()
+                }
+                DatabaseKind::Store(_) => Vec::new(),
+            },
             is_protected: self.is_protected,
             connect_timeout: self.saved.profile.connect_timeout,
         };
         let password = match self.source {
-            _ if self.engine == Engine::Sqlite => PasswordSource::None,
+            _ if self.is_file() => PasswordSource::None,
             Source::None => PasswordSource::None,
             Source::Keychain => PasswordSource::Keychain,
             Source::Ask => PasswordSource::Ask,
@@ -459,6 +503,31 @@ impl Form {
             .unwrap_or_else(|| default_name(&saved))
             .into();
         Ok(saved)
+    }
+
+    fn is_file(&self) -> bool {
+        self.kind == DatabaseKind::Sql(Engine::Sqlite)
+    }
+
+    /// Returns the port for an empty field.
+    fn default_port(&self) -> Option<u16> {
+        match self.kind {
+            DatabaseKind::Store(StoreKind::Neo4j) if self.encryption != Encryption::Off => {
+                Some(NEO4J_TLS_PORT)
+            }
+            kind => kind.default_port(),
+        }
+    }
+
+    /// Checks the first database. The databases of Redis have a number and no name.
+    fn read_database(&self, name: Option<String>) -> Result<Option<String>, SharedString> {
+        let has_numbers = self.kind == DatabaseKind::Store(StoreKind::Redis);
+        match name {
+            Some(name) if has_numbers && name.parse::<u32>().is_err() => {
+                Err("The database of a Redis server is a number, such as 0.".into())
+            }
+            name => Ok(name),
+        }
     }
 
     /// Returns the password in the field.
@@ -491,7 +560,7 @@ impl Form {
                     (PasswordSource::Ask | PasswordSource::None, _) => Password::none(),
                 };
                 let start = Instant::now();
-                let connection = Connection::open(saved.profile, password, &control)
+                let connection = Opened::open(saved.profile, password, &control)
                     .map_err(|error| error.to_string())?;
                 let elapsed = start.elapsed();
                 let info = connection.info();
@@ -634,18 +703,17 @@ fn password_hint(saved: &SavedConnection, is_known: bool) -> &'static str {
 
 /// Returns a name for a connection without one.
 fn default_name(saved: &SavedConnection) -> String {
-    match &saved.profile.target {
-        Target::Sqlite(file) => file
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
-        Target::MySql(server) | Target::PostgreSql(server) | Target::SqlServer(server) => {
-            match &server.database {
-                Some(database) => format!("{database} on {}", server.host),
-                None => server.host.clone(),
-            }
-        }
+    if let Target::Sqlite(file) = &saved.profile.target {
+        let name = file.file_stem().unwrap_or_default();
+        return name.to_string_lossy().into_owned();
+    }
+    let Some(server) = saved.profile.server() else {
+        return String::new();
+    };
+    match (&saved.profile.target, &server.database) {
+        (Target::Redis(_), Some(number)) => format!("Database {number} on {}", server.host),
+        (_, Some(database)) => format!("{database} on {}", server.host),
+        (_, None) => server.host.clone(),
     }
 }
 

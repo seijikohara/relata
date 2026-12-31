@@ -12,13 +12,18 @@ use gpui_kit::{
     div,
 };
 
+use yorozu_core::Place;
+
 use super::Shell;
 use crate::{
-    actions::{CloseTab, NewSql, WINDOW_CONTEXT, dispatch},
+    actions::{CloseTab, NewEditor, WINDOW_CONTEXT, dispatch},
     assets::IconName,
     model::ConnectionId,
     theme::{BODY, connection_color},
-    ui::{compare::CompareTab, elements::Placeholder, sql::SqlTab, table::TableTab},
+    ui::{
+        compare::CompareTab, console::ConsoleTab, documents::DocumentsTab, elements::Placeholder,
+        keys::KeysTab, sidebar::place_icon, sql::SqlTab, table::TableTab,
+    },
 };
 
 /// A tab of the window.
@@ -34,6 +39,9 @@ pub enum Content {
     Table(Entity<TableTab>),
     Sql(Entity<SqlTab>),
     Compare(Entity<CompareTab>),
+    Documents(Entity<DocumentsTab>),
+    Keys(Entity<KeysTab>),
+    Console(Entity<ConsoleTab>),
 }
 
 impl Content {
@@ -43,6 +51,9 @@ impl Content {
             Self::Table(tab) => Some(tab.read(cx).connection().clone()),
             Self::Sql(tab) => tab.read(cx).connection().cloned(),
             Self::Compare(tab) => tab.read(cx).connection().cloned(),
+            Self::Documents(tab) => Some(tab.read(cx).connection().clone()),
+            Self::Keys(tab) => Some(tab.read(cx).connection().clone()),
+            Self::Console(tab) => tab.read(cx).connection().cloned(),
         }
     }
 
@@ -51,6 +62,9 @@ impl Content {
             Self::Table(tab) => tab.clone().into_any_element(),
             Self::Sql(tab) => tab.clone().into_any_element(),
             Self::Compare(tab) => tab.clone().into_any_element(),
+            Self::Documents(tab) => tab.clone().into_any_element(),
+            Self::Keys(tab) => tab.clone().into_any_element(),
+            Self::Console(tab) => tab.clone().into_any_element(),
         }
     }
 
@@ -59,14 +73,20 @@ impl Content {
             Self::Table(tab) => tab.read(cx).table().name.clone().into(),
             Self::Sql(tab) => tab.read(cx).title(),
             Self::Compare(_) => "Comparison".into(),
+            Self::Documents(tab) => tab.read(cx).place().name().to_owned().into(),
+            Self::Keys(tab) => tab.read(cx).place().name().to_owned().into(),
+            Self::Console(tab) => tab.read(cx).title(),
         }
     }
 
-    fn icon(&self) -> IconName {
+    fn icon(&self, cx: &App) -> IconName {
         match self {
             Self::Table(_) => IconName::Table2,
             Self::Sql(_) => IconName::FileCode,
             Self::Compare(_) => IconName::GitCompareArrows,
+            Self::Documents(tab) => place_icon(tab.read(cx).place().kind),
+            Self::Keys(tab) => place_icon(tab.read(cx).place().kind),
+            Self::Console(_) => IconName::SquareTerminal,
         }
     }
 
@@ -75,6 +95,9 @@ impl Content {
             Self::Table(tab) => tab.focus_handle(cx),
             Self::Sql(tab) => tab.focus_handle(cx),
             Self::Compare(tab) => tab.focus_handle(cx),
+            Self::Documents(tab) => tab.focus_handle(cx),
+            Self::Keys(tab) => tab.focus_handle(cx),
+            Self::Console(tab) => tab.focus_handle(cx),
         };
         handle.focus(window, cx);
     }
@@ -83,8 +106,10 @@ impl Content {
     pub(super) fn refresh(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Table(tab) => tab.update(cx, |tab, cx| tab.refresh(window, cx)),
-            Self::Sql(_) => {}
+            Self::Sql(_) | Self::Console(_) => {}
             Self::Compare(tab) => tab.update(cx, |tab, cx| tab.run(window, cx)),
+            Self::Documents(tab) => tab.update(cx, |tab, cx| tab.refresh(window, cx)),
+            Self::Keys(tab) => tab.update(cx, |tab, cx| tab.refresh(window, cx)),
         }
     }
 
@@ -94,6 +119,9 @@ impl Content {
             Self::Table(tab) => tab.update(cx, |tab, cx| tab.export(window, cx)),
             Self::Sql(tab) => tab.update(cx, |tab, cx| tab.export(window, cx)),
             Self::Compare(tab) => tab.update(cx, |tab, cx| tab.export(window, cx)),
+            Self::Documents(tab) => tab.update(cx, |tab, cx| tab.export(window, cx)),
+            Self::Keys(tab) => tab.update(cx, |tab, cx| tab.export(window, cx)),
+            Self::Console(tab) => tab.update(cx, |tab, cx| tab.export(window, cx)),
         }
     }
 
@@ -101,8 +129,67 @@ impl Content {
     pub(super) fn find(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Table(tab) => tab.update(cx, |tab, cx| tab.find(window, cx)),
+            Self::Documents(tab) => tab.update(cx, |tab, cx| tab.find(window, cx)),
+            Self::Keys(tab) => tab.update(cx, |tab, cx| tab.find(window, cx)),
             // The editor has a search of its own.
-            Self::Sql(_) | Self::Compare(_) => {}
+            Self::Sql(_) | Self::Compare(_) | Self::Console(_) => {}
+        }
+    }
+
+    /// Returns whether the tab has changes that the user can review.
+    pub(super) fn has_changes(&self, cx: &App) -> bool {
+        match self {
+            Self::Table(_) | Self::Documents(_) | Self::Keys(_) => {
+                self.unfinished_work(cx).is_some()
+            }
+            // The unfinished work of an editor is a transaction.
+            Self::Sql(_) | Self::Compare(_) | Self::Console(_) => false,
+        }
+    }
+
+    /// Shows the changes that the database does not have yet.
+    pub(super) fn review(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Table(tab) => tab.update(cx, |tab, cx| tab.review(window, cx)),
+            Self::Documents(tab) => tab.update(cx, |tab, cx| tab.review(window, cx)),
+            Self::Keys(tab) => tab.update(cx, |tab, cx| tab.review(window, cx)),
+            Self::Sql(_) | Self::Compare(_) | Self::Console(_) => {}
+        }
+    }
+
+    /// Discards the changes that the database does not have yet.
+    pub(super) fn discard_changes(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Table(tab) => tab.update(cx, |tab, cx| tab.discard_pending(window, cx)),
+            Self::Documents(tab) => tab.update(cx, |tab, cx| tab.discard_pending(window, cx)),
+            Self::Keys(tab) => tab.update(cx, |tab, cx| tab.discard_pending(window, cx)),
+            Self::Sql(_) | Self::Compare(_) | Self::Console(_) => {}
+        }
+    }
+
+    /// Returns whether the content comes from one place of a connection. The tab closes with
+    /// the connection.
+    fn belongs_to(&self, id: &ConnectionId, cx: &App) -> bool {
+        match self {
+            Self::Table(tab) => tab.read(cx).connection() == id,
+            Self::Documents(tab) => tab.read(cx).connection() == id,
+            Self::Keys(tab) => tab.read(cx).connection() == id,
+            Self::Sql(_) | Self::Compare(_) | Self::Console(_) => false,
+        }
+    }
+
+    /// Returns the part of a database without SQL that the tab shows.
+    pub(super) fn place<'a>(&self, cx: &'a App) -> Option<(&'a ConnectionId, &'a Place)> {
+        match self {
+            Self::Documents(tab) => {
+                let tab = tab.read(cx);
+                Some((tab.connection(), tab.place()))
+            }
+            Self::Keys(tab) => {
+                let tab = tab.read(cx);
+                Some((tab.connection(), tab.place()))
+            }
+            Self::Table(_) | Self::Sql(_) | Self::Compare(_) | Self::Console(_) => None,
         }
     }
 
@@ -112,6 +199,9 @@ impl Content {
             Self::Table(tab) => tab.read(cx).unfinished_work(),
             Self::Sql(tab) => tab.read(cx).unfinished_work().map(str::to_owned),
             Self::Compare(_) => None,
+            Self::Documents(tab) => tab.read(cx).unfinished_work(),
+            Self::Keys(tab) => tab.read(cx).unfinished_work(),
+            Self::Console(tab) => tab.read(cx).unfinished_work(),
         }
     }
 }
@@ -126,7 +216,7 @@ impl Shell {
     pub fn table(&self) -> Option<&Entity<TableTab>> {
         match &self.tab()?.content {
             Content::Table(tab) => Some(tab),
-            Content::Sql(_) | Content::Compare(_) => None,
+            _ => None,
         }
     }
 
@@ -134,7 +224,7 @@ impl Shell {
     pub fn sql(&self) -> Option<&Entity<SqlTab>> {
         match &self.tab()?.content {
             Content::Sql(tab) => Some(tab),
-            Content::Table(_) | Content::Compare(_) => None,
+            _ => None,
         }
     }
 
@@ -142,7 +232,31 @@ impl Shell {
     pub fn comparison(&self) -> Option<&Entity<CompareTab>> {
         match &self.tab()?.content {
             Content::Compare(tab) => Some(tab),
-            Content::Table(_) | Content::Sql(_) => None,
+            _ => None,
+        }
+    }
+
+    /// Returns the documents of the selected tab.
+    pub fn documents(&self) -> Option<&Entity<DocumentsTab>> {
+        match &self.tab()?.content {
+            Content::Documents(tab) => Some(tab),
+            _ => None,
+        }
+    }
+
+    /// Returns the keys of the selected tab.
+    pub fn keys(&self) -> Option<&Entity<KeysTab>> {
+        match &self.tab()?.content {
+            Content::Keys(tab) => Some(tab),
+            _ => None,
+        }
+    }
+
+    /// Returns the console of the selected tab.
+    pub fn console(&self) -> Option<&Entity<ConsoleTab>> {
+        match &self.tab()?.content {
+            Content::Console(tab) => Some(tab),
+            _ => None,
         }
     }
 
@@ -173,8 +287,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// Marks the table of the selected tab in the sidebar.
+    /// Marks the table or the place of the selected tab in the sidebar.
     pub(super) fn show_place(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, place)) = self.tab().and_then(|tab| tab.content.place(cx)) {
+            let (id, place) = (id.clone(), place.clone());
+            self.sidebar
+                .update(cx, |sidebar, cx| sidebar.select_place(&id, &place, cx));
+            return;
+        }
         let Some(tab) = self.table().map(|tab| tab.read(cx)) else {
             return;
         };
@@ -209,8 +329,8 @@ impl Shell {
         self.show_after_removal(selected, window, cx);
     }
 
-    /// Closes the tables of a connection.
-    pub(super) fn remove_tables(
+    /// Closes the tabs with the content of a connection.
+    pub(super) fn remove_content(
         &mut self,
         id: &ConnectionId,
         window: &mut Window,
@@ -218,10 +338,7 @@ impl Shell {
     ) {
         let selected = self.tab().map(|tab| tab.id);
         let count = self.tabs.len();
-        self.tabs.retain(|tab| match &tab.content {
-            Content::Table(tab) => tab.read(cx).connection() != id,
-            Content::Sql(_) | Content::Compare(_) => true,
-        });
+        self.tabs.retain(|tab| !tab.content.belongs_to(id, cx));
         if self.tabs.len() == count {
             return;
         }
@@ -261,13 +378,13 @@ impl Shell {
                 .children(tabs)
                 .suffix(
                     h_flex().h_full().px_1p5().child(
-                        Button::new("new-sql")
+                        Button::new("new-editor")
                             .ghost()
                             .xsmall()
                             .icon(IconName::Plus)
-                            .accessibility_label("New SQL editor")
-                            .tooltip_with_action("New SQL editor", &NewSql, Some(WINDOW_CONTEXT))
-                            .on_click(dispatch(NewSql)),
+                            .accessibility_label("New editor")
+                            .tooltip_with_action("New editor", &NewEditor, Some(WINDOW_CONTEXT))
+                            .on_click(dispatch(NewEditor)),
                     ),
                 )
                 .into_any_element(),
@@ -291,7 +408,7 @@ impl Shell {
                     .gap_1p5()
                     .children(color.map(|color| div().size_2().rounded_full().bg(color)))
                     .child(
-                        Icon::new(tab.content.icon())
+                        Icon::new(tab.content.icon(cx))
                             .xsmall()
                             .text_color(cx.theme().muted_foreground),
                     ),
@@ -327,10 +444,10 @@ impl Shell {
     }
 
     pub(super) fn render_no_tab(&self, cx: &App) -> impl IntoElement + use<> {
-        Placeholder::new(IconName::Table2, "Select a table on the left")
+        Placeholder::new(IconName::Table2, "Select a name on the left")
             .explanation(
-                "Connect to a database, and click a table to see its rows. Press ⌘K to search all \
-                 tables, and ⌘T to write SQL.",
+                "Connect to a database, and click a name to see its content. Press ⌘K to search \
+                 all names, and ⌘T to write a statement.",
             )
             .render(cx)
     }

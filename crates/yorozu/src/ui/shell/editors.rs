@@ -1,9 +1,9 @@
-//! The SQL editors of the window.
+//! The SQL editors and the consoles of the window.
 
 use std::time::Duration;
 
 use gpui_kit::{App, AppContext as _, Context, SharedString, Window};
-use yorozu_core::{Control, Object, Routine};
+use yorozu_core::{Control, DatabaseKind, Object, Place, Routine};
 
 use super::{Content, Shell};
 use crate::{
@@ -12,6 +12,7 @@ use crate::{
         drafts::{self, Draft},
     },
     ui::{
+        console::{ConsoleEvent, ConsoleTab},
         notices,
         sql::{SqlEvent, SqlTab},
     },
@@ -36,9 +37,26 @@ impl Shell {
         let entries = self.connections.read(cx).entries();
         let entry = entries
             .iter()
-            .find(|entry| entry.open().is_some())
+            .find(|entry| entry.is_open())
             .or_else(|| entries.first())?;
         Some(entry.saved.id.clone())
+    }
+
+    /// Opens an empty SQL editor, or an empty console for a database without SQL. `place` is
+    /// the database for the commands of the console.
+    pub fn open_editor(
+        &mut self,
+        connection: Option<ConnectionId>,
+        place: Option<Place>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = Draft {
+            connection,
+            place,
+            sql: SharedString::default(),
+        };
+        self.add_editor(draft, window, cx);
     }
 
     /// Opens an editor with a text. An empty editor in the selected tab takes
@@ -52,13 +70,30 @@ impl Shell {
     ) {
         let draft = Draft {
             connection,
+            place: None,
             sql: sql.into(),
         };
-        match self.sql().cloned() {
-            Some(tab) if tab.read(cx).is_empty(cx) && !draft.sql.is_empty() => {
+        let is_console = self.needs_console(&draft, cx);
+        match (self.sql().cloned(), self.console().cloned()) {
+            _ if draft.sql.is_empty() => self.add_editor(draft, window, cx),
+            (Some(tab), _) if !is_console && tab.read(cx).is_empty(cx) => {
+                tab.update(cx, |tab, cx| tab.show(draft, window, cx));
+            }
+            (_, Some(tab)) if is_console && tab.read(cx).is_empty(cx) => {
                 tab.update(cx, |tab, cx| tab.show(draft, window, cx));
             }
             _ => self.add_editor(draft, window, cx),
+        }
+    }
+
+    /// Returns whether a text belongs to a console, and not to an SQL editor.
+    fn needs_console(&self, draft: &Draft, cx: &App) -> bool {
+        let connections = self.connections.read(cx);
+        let entry = draft.connection.as_ref().and_then(|id| connections.entry(id));
+        match entry {
+            Some(entry) => matches!(entry.saved.kind(), DatabaseKind::Store(_)),
+            // The user can have deleted the connection.
+            None => draft.place.is_some(),
         }
     }
 
@@ -66,13 +101,24 @@ impl Shell {
         self.next_editor += 1;
         let (connections, history) = (self.connections.clone(), self.history.clone());
         let number = self.next_editor;
-        let tab = cx.new(|cx| SqlTab::new(connections, history, number, draft, window, cx));
-        cx.subscribe_in(&tab, window, |this, _, event, window, cx| match event {
-            SqlEvent::Changed => this.save_editors_later(cx),
-            SqlEvent::Connect(id) => this.connect(id, window, cx),
-        })
-        .detach();
-        self.add_tab(Content::Sql(tab), window, cx);
+        let content = if self.needs_console(&draft, cx) {
+            let tab = cx.new(|cx| ConsoleTab::new(connections, history, number, draft, window, cx));
+            cx.subscribe_in(&tab, window, |this, _, event, window, cx| match event {
+                ConsoleEvent::Changed => this.save_editors_later(cx),
+                ConsoleEvent::Connect(id) => this.connect(id, window, cx),
+            })
+            .detach();
+            Content::Console(tab)
+        } else {
+            let tab = cx.new(|cx| SqlTab::new(connections, history, number, draft, window, cx));
+            cx.subscribe_in(&tab, window, |this, _, event, window, cx| match event {
+                SqlEvent::Changed => this.save_editors_later(cx),
+                SqlEvent::Connect(id) => this.connect(id, window, cx),
+            })
+            .detach();
+            Content::Sql(tab)
+        };
+        self.add_tab(content, window, cx);
         self.save_editors_later(cx);
     }
 
@@ -125,7 +171,8 @@ impl Shell {
             .iter()
             .filter_map(|tab| match &tab.content {
                 Content::Sql(tab) => Some(tab.read(cx).draft(cx)),
-                Content::Table(_) | Content::Compare(_) => None,
+                Content::Console(tab) => Some(tab.read(cx).draft(cx)),
+                _ => None,
             })
             .filter(|draft| !draft.sql.trim().is_empty())
             .collect();

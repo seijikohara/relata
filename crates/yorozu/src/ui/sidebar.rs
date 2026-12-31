@@ -1,4 +1,4 @@
-//! The tree with the connections, their schemas, tables, and functions.
+//! The tree with the connections, and the names in their databases.
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -20,7 +20,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, uniform_list,
 };
-use yorozu_core::{Engine, Relation, RelationKind, Routine, RoutineKind, TableName};
+use yorozu_core::{
+    DatabaseKind, Engine, Opens, Place, PlaceEntry, PlaceKind, Relation, RelationKind, Routine,
+    RoutineKind, StoreKind, TableName,
+};
 
 use super::elements::{caption, icon_button, quiet_icon};
 use crate::{
@@ -30,7 +33,7 @@ use crate::{
     },
     assets::IconName,
     format,
-    model::{ConnectionId, Connections, Entry, Open, SchemaEntry, State},
+    model::{ConnectionId, Connections, Entry, Open, OpenStore, SchemaEntry, State},
     theme::{BODY, CAPTION, connection_color, protected_color},
 };
 
@@ -46,8 +49,10 @@ pub enum SidebarEvent {
     Edit(ConnectionId),
     Duplicate(ConnectionId),
     Delete(ConnectionId),
-    OpenSql(ConnectionId),
+    /// Opens an editor, for the database if the connection has several of them.
+    OpenEditor(ConnectionId, Option<Place>),
     OpenTable(ConnectionId, TableName),
+    OpenPlace(ConnectionId, Place),
     CopyName(String),
     /// Opens an SQL editor with the statement that creates the function.
     OpenRoutine(ConnectionId, Routine),
@@ -75,6 +80,14 @@ enum Row {
         routine: Arc<Routine>,
         depth: usize,
     },
+    /// A part of a database without SQL.
+    Place {
+        connection: ConnectionId,
+        entry: PlaceEntry,
+        depth: usize,
+        is_open: bool,
+        is_reading: bool,
+    },
 }
 
 pub struct Sidebar {
@@ -83,8 +96,8 @@ pub struct Sidebar {
     focus: FocusHandle,
     /// The connections that the user closed in the tree.
     closed: HashSet<ConnectionId>,
-    /// The schemas whose state differs from the default. The default is open for
-    /// the first schema of a connection.
+    /// The schemas and the databases whose state differs from the default. The default is
+    /// open for the first one of a connection.
     toggled: HashSet<String>,
     rows: Vec<Row>,
     selected: Option<String>,
@@ -107,7 +120,17 @@ impl Row {
             | Self::Message(connection, _)
             | Self::Schema { connection, .. }
             | Self::Relation { connection, .. }
-            | Self::Routine { connection, .. } => connection,
+            | Self::Routine { connection, .. }
+            | Self::Place { connection, .. } => connection,
+        }
+    }
+
+    /// Returns whether the user can show and hide the content of the row.
+    fn is_group(&self) -> bool {
+        match self {
+            Self::Connection(_) | Self::Schema { .. } => true,
+            Self::Place { entry, .. } => entry.place.kind.opens() == Opens::Places,
+            Self::Message(..) | Self::Relation { .. } | Self::Routine { .. } => false,
         }
     }
 
@@ -116,13 +139,14 @@ impl Row {
         let connection = self.connection();
         match self {
             Self::Connection(_) => connection.to_string(),
-            Self::Message(..) => format!("{connection}/!"),
+            Self::Message(_, text) => format!("{connection}/!{text}"),
             Self::Schema { name, .. } => schema_key(connection, name),
             Self::Relation { relation, .. } => format!("{connection}/{}", relation.name),
             Self::Routine { routine, .. } => format!(
                 "{connection}/{}.{}({})",
                 routine.schema, routine.name, routine.arguments
             ),
+            Self::Place { entry, .. } => place_key(connection, &entry.place),
         }
     }
 
@@ -132,7 +156,7 @@ impl Row {
             Self::Connection(id) => match connections.entry(id) {
                 Some(entry) => {
                     let state = match entry.state {
-                        State::Open(_) => "connected",
+                        State::Open(_) | State::Store(_) => "connected",
                         State::Connecting(_) => "connecting",
                         State::Closed => "not connected",
                     };
@@ -162,6 +186,10 @@ impl Row {
                 };
                 format!("{kind} {}", routine.name).into()
             }
+            Self::Place { entry, .. } => {
+                let place = &entry.place;
+                format!("{} {}", place.kind.name(), place.name()).into()
+            }
         }
     }
 }
@@ -170,13 +198,42 @@ fn schema_key(connection: &str, schema: &str) -> String {
     format!("{connection}//{schema}")
 }
 
+fn place_key(connection: &str, place: &Place) -> String {
+    format!("{connection}//{:?}{:?}", place.kind, place.path)
+}
+
 /// Returns the short name of a kind of database.
-pub fn engine_mark(engine: Engine) -> &'static str {
-    match engine {
-        Engine::MySql => "My",
-        Engine::PostgreSql => "Pg",
-        Engine::Sqlite => "Lite",
-        Engine::SqlServer => "MS",
+fn kind_mark(kind: DatabaseKind) -> &'static str {
+    match kind {
+        DatabaseKind::Sql(Engine::MySql) => "My",
+        DatabaseKind::Sql(Engine::PostgreSql) => "Pg",
+        DatabaseKind::Sql(Engine::Sqlite) => "Lite",
+        DatabaseKind::Sql(Engine::SqlServer) => "MS",
+        DatabaseKind::Store(StoreKind::MongoDb) => "Mo",
+        DatabaseKind::Store(StoreKind::Redis) => "Re",
+        DatabaseKind::Store(StoreKind::Neo4j) => "Neo",
+    }
+}
+
+/// Returns the icon of a part of a database without SQL.
+pub fn place_icon(kind: PlaceKind) -> IconName {
+    match kind {
+        PlaceKind::Database => IconName::Database,
+        PlaceKind::Collection => IconName::Braces,
+        PlaceKind::TimeSeries => IconName::ChartLine,
+        PlaceKind::View => IconName::Eye,
+        PlaceKind::KeySpace => IconName::KeyRound,
+        PlaceKind::Label => IconName::CircleDot,
+        PlaceKind::RelationshipType => IconName::MoveRight,
+    }
+}
+
+/// Explains a tree without names below a connection.
+fn empty_text(kind: StoreKind) -> &'static str {
+    match kind {
+        StoreKind::MongoDb => "No collections yet. Create one in a console.",
+        StoreKind::Redis => "The server has no database.",
+        StoreKind::Neo4j => "No nodes yet. Create one in a console.",
     }
 }
 
@@ -186,7 +243,7 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter tables"));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter the names"));
         let subscriptions = [
             cx.observe(&connections, |this, _, cx| this.update_rows(cx)),
             cx.subscribe_in(&filter, window, |this, _, event, window, cx| match event {
@@ -225,6 +282,12 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// Selects a part of a database without SQL, without opening it.
+    pub fn select_place(&mut self, connection: &str, place: &Place, cx: &mut Context<Self>) {
+        self.selected = Some(place_key(connection, place));
+        cx.notify();
+    }
+
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         let query = self.filter.read(cx).value().trim().to_lowercase();
         let connections = self.connections.read(cx);
@@ -238,15 +301,24 @@ impl Sidebar {
 
     fn rows_of(&self, entry: &Entry, query: &str) -> Vec<Row> {
         let id = &entry.saved.id;
-        let head = Row::Connection(id.clone());
-        let matches_name = entry.saved.name.to_lowercase().contains(query);
-        let Some(open) = entry.open() else {
-            return if matches_name { vec![head] } else { Vec::new() };
+        let is_closed = query.is_empty() && self.closed.contains(id);
+        let content = match &entry.state {
+            _ if is_closed => Vec::new(),
+            State::Open(open) => self.schema_rows(entry, open, query),
+            State::Store(open) => self.place_rows(id, open, query),
+            State::Closed | State::Connecting(_) => Vec::new(),
         };
-        let mut rows = vec![head];
-        if query.is_empty() && self.closed.contains(id) {
-            return rows;
+        let matches_name = entry.saved.name.to_lowercase().contains(query);
+        if content.is_empty() && !matches_name {
+            return Vec::new();
         }
+        [vec![Row::Connection(id.clone())], content].concat()
+    }
+
+    /// Returns the schemas and the tables of a database with SQL.
+    fn schema_rows(&self, entry: &Entry, open: &Open, query: &str) -> Vec<Row> {
+        let id = &entry.saved.id;
+        let mut rows = Vec::new();
         if let Some(problem) = &open.problem {
             rows.push(Row::Message(id.clone(), problem.clone()));
         }
@@ -271,7 +343,7 @@ impl Sidebar {
             let name = schema.schema.name.as_str();
             let has_header = !is_flat || schema.schema.is_system;
             // A system schema of a file has no use for the user.
-            if schema.schema.is_system && entry.saved.engine() == Engine::Sqlite {
+            if schema.schema.is_system && entry.saved.engine() == Some(Engine::Sqlite) {
                 continue;
             }
             let is_open = if query.is_empty() {
@@ -297,11 +369,83 @@ impl Sidebar {
             }
             rows.extend(content);
         }
-        if rows.len() == 1 && !query.is_empty() && !matches_name {
-            return Vec::new();
-        }
-        if rows.len() == 1 && query.is_empty() && open.problem.is_none() {
+        if rows.is_empty() && query.is_empty() {
             rows.push(Row::Message(id.clone(), self.empty_text(open)));
+        }
+        rows
+    }
+
+    /// Returns the databases and the collections of a database without SQL.
+    fn place_rows(&self, id: &ConnectionId, open: &OpenStore, query: &str) -> Vec<Row> {
+        let has = |entry: &&PlaceEntry| {
+            query.is_empty() || entry.place.name().to_lowercase().contains(query)
+        };
+        let content = |entry: &PlaceEntry, depth: usize| Row::Place {
+            connection: id.clone(),
+            entry: entry.clone(),
+            depth,
+            is_open: false,
+            is_reading: false,
+        };
+        let mut rows = Vec::new();
+        let mut is_reading = false;
+        let mut read = |parent: Option<&Place>, rows: &mut Vec<Row>| {
+            let list = open.places(parent);
+            let entries = list.and_then(|list| list.entries.clone());
+            is_reading |= entries.is_none() && list.is_none_or(|list| list.is_reading);
+            if let Some(problem) = list.and_then(|list| list.problem.clone()) {
+                rows.push(Row::Message(id.clone(), problem));
+            }
+            entries
+        };
+        let outermost = read(None, &mut rows).unwrap_or_default();
+        // A level with only one database gives no information.
+        let is_flat = outermost.iter().filter(|entry| !entry.is_system).count() == 1;
+        let first = open.default_place();
+        let is_group = |entry: &PlaceEntry| entry.place.kind.opens() == Opens::Places;
+        let mut entries: Vec<&PlaceEntry> = outermost.iter().collect();
+        entries.sort_by_key(|entry| {
+            let is_first = !is_group(entry) || Some(&entry.place) == first;
+            (entry.is_system, !is_first)
+        });
+        for entry in entries {
+            if !is_group(entry) {
+                rows.extend(Some(entry).filter(has).map(|entry| content(entry, 1)));
+                continue;
+            }
+            let has_header = !is_flat || entry.is_system;
+            let is_toggled = self.toggled.contains(&place_key(id, &entry.place));
+            let is_open = !query.is_empty()
+                || !has_header
+                || (Some(&entry.place) == first) != is_toggled;
+            let mut inner = Vec::new();
+            if is_open {
+                let depth = if has_header { 2 } else { 1 };
+                let places = read(Some(&entry.place), &mut inner).unwrap_or_default();
+                inner.extend(places.iter().filter(has).map(|entry| content(entry, depth)));
+            }
+            if !query.is_empty() && inner.is_empty() {
+                continue;
+            }
+            if has_header {
+                let list = open.places(Some(&entry.place));
+                rows.push(Row::Place {
+                    connection: id.clone(),
+                    entry: entry.clone(),
+                    depth: 1,
+                    is_open,
+                    is_reading: list.is_some_and(|list| list.is_reading && list.entries.is_none()),
+                });
+            }
+            rows.extend(inner);
+        }
+        if rows.is_empty() && query.is_empty() {
+            let text = if is_reading {
+                "Reading the names…"
+            } else {
+                empty_text(open.store.kind())
+            };
+            rows.push(Row::Message(id.clone(), text.into()));
         }
         rows
     }
@@ -334,7 +478,7 @@ impl Sidebar {
     }
 
     fn select_first_match(&mut self, cx: &mut Context<Self>) {
-        let is_name = |row: &Row| matches!(row, Row::Relation { .. } | Row::Routine { .. });
+        let is_name = |row: &Row| !row.is_group() && !matches!(row, Row::Message(..));
         if let Some(position) = self.rows.iter().position(is_name) {
             self.select(position, cx);
         }
@@ -361,11 +505,14 @@ impl Sidebar {
                 let connections = self.connections.read(cx);
                 match connections.entry(&id).map(|entry| &entry.state) {
                     Some(State::Closed) => cx.emit(SidebarEvent::Connect(id)),
-                    Some(State::Open(_)) => self.toggle(position, cx),
+                    Some(State::Open(_) | State::Store(_)) => self.toggle(position, cx),
                     Some(State::Connecting(_)) | None => {}
                 }
             }
-            Row::Schema { .. } => self.toggle(position, cx),
+            row if row.is_group() => self.toggle(position, cx),
+            Row::Place {
+                connection, entry, ..
+            } => cx.emit(SidebarEvent::OpenPlace(connection, entry.place)),
             Row::Relation {
                 connection,
                 relation,
@@ -376,7 +523,7 @@ impl Sidebar {
                 routine,
                 ..
             } => cx.emit(SidebarEvent::OpenRoutine(connection, (*routine).clone())),
-            Row::Message(..) => {}
+            Row::Schema { .. } | Row::Message(..) => {}
         }
     }
 
@@ -399,6 +546,21 @@ impl Sidebar {
                     connections.read_schema(&connection, &name, cx);
                 });
             }
+            Some(Row::Place {
+                connection, entry, ..
+            }) => {
+                let key = place_key(&connection, &entry.place);
+                if !self.toggled.remove(&key) {
+                    self.toggled.insert(key);
+                }
+                self.connections.update(cx, |connections, cx| {
+                    let open = connections.store(&connection);
+                    let list = open.and_then(|open| open.places(Some(&entry.place)));
+                    if list.is_none_or(|list| list.entries.is_none()) {
+                        connections.read_places(&connection, Some(entry.place), cx);
+                    }
+                });
+            }
             _ => return,
         }
         self.update_rows(cx);
@@ -411,14 +573,14 @@ impl Sidebar {
         };
         let is_open = match &self.rows[position] {
             Row::Connection(id) => {
-                self.connections.read(cx).open(id).is_some() && !self.closed.contains(id)
+                let entry = self.connections.read(cx).entry(id);
+                entry.is_some_and(Entry::is_open) && !self.closed.contains(id)
             }
             Row::Schema { is_open, .. } => *is_open,
+            Row::Place { is_open, .. } if self.rows[position].is_group() => *is_open,
             _ if !opens => {
                 // The key selects the row that contains the table.
-                let parent = self.rows[..position]
-                    .iter()
-                    .rposition(|row| matches!(row, Row::Connection(_) | Row::Schema { .. }));
+                let parent = self.rows[..position].iter().rposition(Row::is_group);
                 if let Some(parent) = parent {
                     self.select(parent, cx);
                 }
@@ -441,6 +603,23 @@ impl Sidebar {
                 .pl(px(6. + INDENT * depth as f32))
                 .text_size(BODY)
         };
+        let group = |line: gpui_kit::Div, name: SharedString, is_open: bool, is_reading: bool| {
+            line.child(chevron(is_open, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(name),
+                )
+                .when(is_reading, |this| this.child(Spinner::new().xsmall()))
+        };
+        let number = |number: u64| {
+            caption(format::rough(number), cx)
+                .flex_none()
+                .font_family(cx.theme().mono_font_family.clone())
+        };
         let content = match row {
             Row::Connection(id) => match self.connections.read(cx).entry(id) {
                 Some(entry) => self.render_connection(entry, line(0), cx),
@@ -452,17 +631,24 @@ impl Sidebar {
                 is_open,
                 is_reading,
                 ..
-            } => line(1)
-                .child(chevron(*is_open, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(name.clone()),
-                )
-                .when(*is_reading, |this| this.child(Spinner::new().xsmall())),
+            } => group(line(1), name.clone(), *is_open, *is_reading),
+            Row::Place {
+                entry,
+                depth,
+                is_open,
+                is_reading,
+                ..
+            } => {
+                let name = SharedString::from(entry.place.name().to_owned());
+                if row.is_group() {
+                    group(line(*depth), name, *is_open, *is_reading)
+                } else {
+                    line(*depth)
+                        .child(quiet_icon(place_icon(entry.place.kind), cx))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .children(entry.count.map(number))
+                }
+            }
             Row::Relation {
                 relation, depth, ..
             } => line(*depth)
@@ -480,11 +666,7 @@ impl Sidebar {
                         .truncate()
                         .child(SharedString::from(relation.name.name.clone())),
                 )
-                .children(relation.estimated_rows.map(|rows| {
-                    caption(format::rough(rows), cx)
-                        .flex_none()
-                        .font_family(cx.theme().mono_font_family.clone())
-                })),
+                .children(relation.estimated_rows.map(number)),
             Row::Routine { routine, depth, .. } => line(*depth)
                 .child(quiet_icon(IconName::SquareFunction, cx))
                 .child(
@@ -522,7 +704,7 @@ impl Sidebar {
     fn render_connection(&self, entry: &Entry, line: gpui_kit::Div, cx: &App) -> gpui_kit::Div {
         let theme = cx.theme();
         let color = connection_color(entry.saved.color, cx);
-        let is_open = entry.open().is_some();
+        let is_open = entry.is_open();
         line.child(chevron(
             is_open && !self.closed.contains(&entry.saved.id),
             cx,
@@ -538,7 +720,7 @@ impl Sidebar {
                 .text_size(CAPTION)
                 .font_semibold()
                 .text_center()
-                .child(engine_mark(entry.saved.engine())),
+                .child(kind_mark(entry.saved.kind())),
         )
         .child(
             div()
@@ -558,7 +740,7 @@ impl Sidebar {
             this.child(Icon::new(icon).xsmall().text_color(protected_color(cx)))
         })
         .children(match entry.state {
-            State::Open(_) => Some(
+            State::Open(_) | State::Store(_) => Some(
                 div()
                     .flex_none()
                     .size(px(7.))
@@ -626,10 +808,14 @@ fn row_menu(menu: PopupMenu, sidebar: &Entity<Sidebar>, row: &Row, cx: &App) -> 
     let id = row.connection().clone();
     match row {
         Row::Connection(_) => {
-            let connections = sidebar.read(cx).connections.read(cx);
-            let is_closed = connections
-                .entry(&id)
-                .is_some_and(|entry| matches!(entry.state, State::Closed));
+            let entry = sidebar.read(cx).connections.read(cx).entry(&id);
+            let is_closed = entry.is_some_and(|entry| matches!(entry.state, State::Closed));
+            let has_sql = entry.is_some_and(|entry| entry.saved.engine().is_some());
+            let (icon, editor) = if has_sql {
+                (IconName::FileCode, "New SQL editor")
+            } else {
+                (IconName::SquareTerminal, "New console")
+            };
             let connect = if is_closed {
                 item(IconName::Plug, "Connect", SidebarEvent::Connect(id.clone()))
             } else {
@@ -641,9 +827,9 @@ fn row_menu(menu: PopupMenu, sidebar: &Entity<Sidebar>, row: &Row, cx: &App) -> 
             };
             menu.item(connect)
                 .item(item(
-                    IconName::FileCode,
-                    "New SQL editor",
-                    SidebarEvent::OpenSql(id.clone()),
+                    icon,
+                    editor,
+                    SidebarEvent::OpenEditor(id.clone(), None),
                 ))
                 .separator()
                 .item(item(
@@ -686,6 +872,27 @@ fn row_menu(menu: PopupMenu, sidebar: &Entity<Sidebar>, row: &Row, cx: &App) -> 
             "Copy name",
             SidebarEvent::CopyName(name.to_string()),
         )),
+        Row::Place { entry, .. } => {
+            let place = &entry.place;
+            let first = if row.is_group() {
+                item(
+                    IconName::SquareTerminal,
+                    "New console",
+                    SidebarEvent::OpenEditor(id, Some(place.clone())),
+                )
+            } else {
+                item(
+                    place_icon(place.kind),
+                    "Open",
+                    SidebarEvent::OpenPlace(id, place.clone()),
+                )
+            };
+            menu.item(first).item(item(
+                IconName::Copy,
+                "Copy name",
+                SidebarEvent::CopyName(place.name().to_owned()),
+            ))
+        }
         Row::Message(..) => menu,
     }
 }
@@ -758,7 +965,7 @@ impl Render for Sidebar {
                     .when(!has_rows, |this| {
                         let is_filtered = !self.filter.read(cx).value().is_empty();
                         let text = if is_filtered {
-                            "No table has this name"
+                            "Nothing has this name"
                         } else {
                             "No connections yet"
                         };

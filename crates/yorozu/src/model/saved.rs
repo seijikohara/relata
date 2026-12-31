@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui_kit::SharedString;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use yorozu_core::{Engine, Profile, Target};
+use yorozu_core::{DatabaseKind, Engine, Profile, Target};
 
 /// Identifies a connection in the files and in the Keychain. The name can
 /// change, but the identifier does not.
@@ -59,17 +59,34 @@ impl SavedConnection {
     }
 
     /// Returns the kind of the database.
-    pub fn engine(&self) -> Engine {
-        self.profile.engine()
+    pub fn kind(&self) -> DatabaseKind {
+        self.profile.kind()
+    }
+
+    /// Returns the kind of a database with SQL, or `None` for another database.
+    pub fn engine(&self) -> Option<Engine> {
+        match self.kind() {
+            DatabaseKind::Sql(engine) => Some(engine),
+            DatabaseKind::Store(_) => None,
+        }
     }
 
     /// Returns the address for the screen.
     pub fn address(&self) -> String {
-        match &self.profile.target {
-            Target::Sqlite(file) => crate::format::path(file),
-            Target::MySql(server) | Target::PostgreSql(server) | Target::SqlServer(server) => {
-                format!("{}@{}:{}", server.user, server.host, server.port)
-            }
+        if let Target::Sqlite(file) = &self.profile.target {
+            return crate::format::path(file);
+        }
+        let Some(server) = self.profile.server() else {
+            return String::new();
+        };
+        let host = match &self.profile.target {
+            // The DNS supplies the ports.
+            Target::MongoDb(cluster) if cluster.is_seed_list => server.host.clone(),
+            _ => format!("{}:{}", server.host, server.port),
+        };
+        match server.user.as_str() {
+            "" => host,
+            user => format!("{user}@{host}"),
         }
     }
 }
