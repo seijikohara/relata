@@ -9,7 +9,7 @@ use super::{
             Action, Comparison, Item, ItemValue, NodePattern, Pattern, Statement, StepPattern,
         },
     },
-    Graph, content, fits, node_document, step_document, undefined,
+    Graph, content, fits, node_document, ordered, step_document, undefined,
 };
 
 /// The result of a statement.
@@ -40,12 +40,18 @@ pub fn execute(graph: &mut Graph, statement: &Statement) -> Result<Outcome, Erro
     match statement {
         Statement::Create(node) => {
             graph.next += 1;
-            graph.nodes.push(Node {
+            let node = Node {
                 id: content::node_id(graph.next),
                 labels: node.label.iter().cloned().collect(),
-                properties: node.properties.clone(),
-            });
-            Ok(Outcome::Message("Created 1 node.".to_owned()))
+                properties: ordered(node.properties.clone()),
+            };
+            let message = summary(&[
+                ("Created", &[(1, "node", "nodes")]),
+                ("Set", &[(node.properties.len(), "property", "properties")]),
+                ("Added", &[(node.labels.len(), "label", "labels")]),
+            ]);
+            graph.nodes.push(node);
+            Ok(Outcome::Message(message))
         }
         Statement::Match {
             pattern,
@@ -97,15 +103,34 @@ fn delete(graph: &mut Graph, ids: &[String], is_detached: bool) -> Result<Outcom
     }
     let before = (graph.nodes.len(), graph.relationships.len());
     ids.iter().for_each(|id| graph.remove(id));
-    let count = |count: usize, name: &str| match count {
-        1 => format!("1 {name}"),
-        count => format!("{count} {name}s"),
-    };
-    Ok(Outcome::Message(format!(
-        "Deleted {} and {}.",
-        count(before.0 - graph.nodes.len(), "node"),
-        count(before.1 - graph.relationships.len(), "relationship")
-    )))
+    let nodes = before.0 - graph.nodes.len();
+    let steps = before.1 - graph.relationships.len();
+    let counts = [
+        (nodes, "node", "nodes"),
+        (steps, "relationship", "relationships"),
+    ];
+    Ok(Outcome::Message(summary(&[("Deleted", &counts)])))
+}
+
+/// A number with its noun for one and for more.
+type Count = (usize, &'static str, &'static str);
+
+/// Describes what a statement changed, as the app does.
+fn summary(groups: &[(&str, &[Count])]) -> String {
+    let sentences = groups.iter().filter_map(|(verb, counts)| {
+        let counts = counts.iter().filter(|(count, ..)| *count > 0);
+        let counts = counts.map(|(count, one, many)| match count {
+            1 => format!("1 {one}"),
+            count => format!("{count} {many}"),
+        });
+        let counts: Vec<String> = counts.collect();
+        (!counts.is_empty()).then(|| format!("{verb} {}.", counts.join(" and ")))
+    });
+    let sentences: Vec<String> = sentences.collect();
+    if sentences.is_empty() {
+        return "The statement changed nothing.".to_owned();
+    }
+    sentences.join(" ")
 }
 
 impl<'a> Part<'a> {

@@ -234,6 +234,9 @@ fn a_view_and_a_time_series_refuse_changes() {
     };
     assert!(problem(&view, &insert).contains("read-only"));
     assert!(Documents::plan(&server, &series, std::slice::from_ref(&insert)).is_ok());
+    // Nobody can delete the new measurement, so the change has no way back.
+    let report = apply(&server, &series, std::slice::from_ref(&insert)).unwrap();
+    assert_eq!((report.applied, report.undo), (1, Vec::new()));
     let all = query("", &[], 1);
     let page = server.page(&series, &all, None, &Control::default());
     let document = page.unwrap().documents.remove(0);

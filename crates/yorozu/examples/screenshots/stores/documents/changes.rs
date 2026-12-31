@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use yorozu_core::{ChangeReport, Data, Document, DocumentChange, Error, Place, field};
+use yorozu_core::{ChangeReport, Data, Document, DocumentChange, Error, Place, PlaceKind, field};
 
 use super::{super::shop::NOW, Collections, ID, content, id_of};
 
@@ -79,6 +79,10 @@ pub fn apply(
     }
     let applied = undo.len();
     undo.reverse();
+    // Nobody can delete a single document of a time series.
+    if place.kind == PlaceKind::TimeSeries {
+        undo.clear();
+    }
     Ok(ChangeReport {
         applied,
         failure,

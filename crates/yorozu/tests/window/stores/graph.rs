@@ -173,11 +173,11 @@ fn a_relationship_keeps_its_ends() {
             new.start, new.end
         )]
     );
-    apply(&server, &bought(), &[insert]).unwrap();
+    apply(&server, &bought(), std::slice::from_ref(&insert)).unwrap();
     let before = read(&server, &bought(), "r.quantity = 99").remove(0);
     let other = Relationship {
         end: new.start.clone(),
-        ..new
+        ..new.clone()
     };
     let change = DocumentChange::Replace {
         before,
@@ -187,6 +187,105 @@ fn a_relationship_keeps_its_ends() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("cannot change"), "{error}");
+
+    // The nodes can disappear before the review ends.
+    server.delete(&new.start);
+    let error = apply(&server, &bought(), &[insert]).unwrap_err();
+    let expected = "A node of the new relationship does not exist. Read the nodes again.";
+    assert_eq!(error, Error::NotPossible(expected.to_owned()));
+}
+
+#[test]
+fn a_node_has_its_properties_in_the_order_of_their_names() {
+    let server = GraphServer::new();
+    let place = label("Customer");
+    let names = |properties: &[(String, Data)]| {
+        let names = properties.iter().map(|(name, _)| name.clone());
+        names.collect::<Vec<_>>()
+    };
+    let customer = node(&mina(&server));
+    assert_eq!(
+        names(&customer.properties),
+        ["city", "email", "name", "since"]
+    );
+    let since = &customer.properties[3].1;
+    assert_eq!(since.type_name(), "Date");
+
+    // A value without labels belongs to the label of the place. A property with the value null
+    // does not exist.
+    let new = Data::parse("{name: 'Kai Lund', none: null, city: 'Kobe'}").unwrap();
+    apply(&server, &place, &[DocumentChange::Insert(new)]).unwrap();
+    let new = node(&read(&server, &place, "n.name = 'Kai Lund'").remove(0));
+    assert_eq!(names(&new.properties), ["city", "name"]);
+    assert_eq!(new.labels, ["Customer"]);
+}
+
+#[test]
+fn a_conflict_of_the_graph_has_no_identifier() {
+    let server = GraphServer::new();
+    let place = label("Customer");
+    let customer = mina(&server);
+    let with_labels = |labels: &[&str]| {
+        let mut node = node(&customer);
+        node.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+        DocumentChange::Replace {
+            before: customer.clone(),
+            after: Data::Node(Box::new(node)),
+        }
+    };
+    // A change without a difference needs no undo.
+    let report = apply(&server, &place, &[with_labels(&["Customer"])]).unwrap();
+    assert_eq!((report.applied, report.undo), (1, Vec::new()));
+
+    let change = with_labels(&["Customer", "Vip"]);
+    let report = apply(&server, &place, std::slice::from_ref(&change)).unwrap();
+    // The label exists now, and the user did not see it.
+    let error = apply(&server, &place, &[change]).unwrap_err();
+    assert_eq!(error, Error::Conflict("the node".to_owned()));
+    // The undo keeps the change of another user.
+    server.change(&node(&customer).id, "city", Data::text("Nara"));
+    let [DocumentChange::Replace { before, .. }] = report.undo.as_slice() else {
+        panic!("{:?}", report.undo);
+    };
+    assert_eq!(node(before).labels, ["Customer", "Vip"]);
+    apply(&server, &place, &report.undo).unwrap();
+    let customer = node(&mina(&server));
+    assert_eq!(customer.labels, ["Customer"]);
+    assert_eq!(customer.properties[0].1, Data::text("Nara"));
+
+    let purchase = read(&server, &bought(), "").remove(0);
+    server.change(
+        purchase.id.as_text().unwrap(),
+        "quantity",
+        Data::integer(77),
+    );
+    let error = apply(&server, &bought(), &[DocumentChange::Delete(purchase)]).unwrap_err();
+    assert_eq!(error, Error::Conflict("the relationship".to_owned()));
+}
+
+#[test]
+fn a_deleted_node_returns_only_without_its_other_changes() {
+    let server = GraphServer::new();
+    let place = label("Customer");
+    let new = Data::parse("{name: 'Kai Lund'}").unwrap();
+    apply(&server, &place, &[DocumentChange::Insert(new)]).unwrap();
+    let find = || read(&server, &place, "n.name = 'Kai Lund'").remove(0);
+    let report = apply(&server, &place, &[DocumentChange::Delete(find())]).unwrap();
+    assert_eq!(report.undo.len(), 1);
+    apply(&server, &place, &report.undo).unwrap();
+
+    // The restored node has another identifier, so the earlier change has no way back.
+    let before = find();
+    let change = move_to(&before, "Osaka");
+    let DocumentChange::Replace { after, .. } = &change else {
+        panic!("{change:?}");
+    };
+    let after = Document {
+        value: after.clone(),
+        ..before
+    };
+    let report = apply(&server, &place, &[change, DocumentChange::Delete(after)]).unwrap();
+    assert_eq!((report.applied, report.undo), (2, Vec::new()));
 }
 
 #[test]
