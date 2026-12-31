@@ -24,8 +24,13 @@ const ACTIONS: [&str; 7] = [
     "_refresh",
     "_upgrade",
 ];
-/// The words of the requests with `GET` that create a token or send a message.
-const HIDDEN_ACTIONS: [[&str; 2]; 2] = [["_security", "enroll"], ["_notifications", "test"]];
+/// The words of the requests with `GET` that create a token, send a message, or load an index
+/// into the memory of the server.
+const HIDDEN_ACTIONS: [[&str; 2]; 3] = [
+    ["_security", "enroll"],
+    ["_notifications", "test"],
+    ["_knn", "warmup"],
+];
 const SQL: &str = "_sql";
 /// The paths that run a statement with SQL.
 const SQL_PATHS: [&str; 2] = ["/_sql", "/_plugins/_sql"];

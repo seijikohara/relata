@@ -139,6 +139,8 @@ fn a_request_with_get_can_change_something() {
         "GET /_security/enroll/kibana",
         "GET /_security/enroll/node",
         "GET /_plugins/_notifications/feature/test/abc",
+        "GET /_plugins/_knn/warmup/orders",
+        "GET /_plugins/%5Fknn/warmup/a,b",
         "GET /_plugins/_sql?sql=DELETE%20FROM%20orders",
         "GET /_opendistro/_sql?sql=DELETE%20FROM%20orders",
         "GET /_sql",
