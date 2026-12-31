@@ -112,18 +112,17 @@ pub(super) fn location(body: &[u8]) -> Option<(usize, usize)> {
     found
 }
 
-/// Reads the position in the fields of a cause, or in a text such as `[1:12] [bool] failed`.
+/// Reads the position in the fields of a cause, or at the start of a text such as
+/// `[1:12] [bool] failed`. Another number between brackets can be a value of the user.
 fn location_of(cause: &Data) -> Option<(usize, usize)> {
     let number = |name| usize::try_from(cause.get(name)?.as_integer()?).ok();
     if let (Some(line), Some(column)) = (number("line"), number("col")) {
         return Some((line, column));
     }
     let reason = json::text_at(cause, &["reason"])?;
-    reason.split('[').skip(1).find_map(|part| {
-        let (position, _) = part.split_once(']')?;
-        let (line, column) = position.split_once(':')?;
-        Some((line.parse().ok()?, column.parse().ok()?))
-    })
+    let (position, _) = reason.trim_start().strip_prefix('[')?.split_once(']')?;
+    let (line, column) = position.split_once(':')?;
+    Some((line.parse().ok()?, column.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -220,6 +219,14 @@ mod tests {
             "type": "parsing_exception", "reason": "unknown query [foo]", "line": 2, "col": 19},
             "status": 400}"#;
         assert_eq!(location(body.as_bytes()), Some((2, 19)));
+        // A value in the text is no position.
+        let body = r#"{"error": {"type": "mapper_parsing_exception",
+            "reason": "failed to parse date field [10:30]", "caused_by": {
+            "type": "x_content_parse_exception", "reason": " [2:7] unknown field [3:4]"}}}"#;
+        assert_eq!(location(body.as_bytes()), Some((2, 7)));
+        let body = r#"{"error": {"type": "mapper_parsing_exception",
+            "reason": "failed to parse date field [10:30]"}}"#;
+        assert_eq!(location(body.as_bytes()), None);
         for body in [CONFLICT, "<html>", "{}", r#"{"error": "[a:b]"}"#] {
             assert_eq!(location(body.as_bytes()), None, "{body}");
         }
