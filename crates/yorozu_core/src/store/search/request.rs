@@ -2,8 +2,8 @@
 
 use hyper::Method;
 
-use super::{Permit, json, product::Release};
-use crate::{Data, Error};
+use super::{Permit, access, json, product::Release};
+use crate::{Access, Data, Error};
 
 /// The time that the server keeps the state of an index for the next page.
 const KEEP_ALIVE: &str = "5m";
@@ -18,18 +18,62 @@ pub(super) struct Message {
     pub path: String,
     /// JSON.
     pub body: Option<String>,
+    /// Whether each line of the body is JSON of its own, as for `_bulk`.
+    pub is_lines: bool,
 }
 
 /// A request that changes no document, no index, and no setting.
 ///
 /// The server has no mode that only reads, so this type is the protection. Only the
-/// functions of this file create a value, and each one describes a fixed request.
+/// functions of this file create a value. Each one describes a fixed request, or examines
+/// the request of the user.
 #[derive(Clone, Debug)]
 pub(super) struct Read(Message);
 
 /// A request that can change something.
 #[derive(Clone, Debug)]
 pub(super) struct Write(Message);
+
+/// A request of the user, after the check of the protection. Nothing changes the message
+/// afterwards.
+#[derive(Clone, Debug)]
+pub(super) enum Checked {
+    Read(Read),
+    Write(Write),
+}
+
+impl Checked {
+    /// Refuses a message that is not certain to read if the connection is protected.
+    pub fn new(message: Message, permit: Option<Permit>) -> Result<Self, Error> {
+        match (access::rate(&message), permit) {
+            (Access::Read, _) => Ok(Self::Read(Read(message))),
+            (Access::Write, Some(permit)) => Ok(Self::Write(Write::new(message, permit))),
+            (Access::Write, None) => Err(access::refusal(&message)),
+        }
+    }
+
+    pub fn access(&self) -> Access {
+        match self {
+            Self::Read(_) => Access::Read,
+            Self::Write(_) => Access::Write,
+        }
+    }
+
+    /// Returns whether the request can start again after the loss of the connection.
+    pub fn is_repeatable(&self) -> bool {
+        match self {
+            Self::Read(request) => access::is_repeatable(request.message()),
+            Self::Write(_) => false,
+        }
+    }
+
+    pub fn message(&self) -> &Message {
+        match self {
+            Self::Read(request) => request.message(),
+            Self::Write(request) => request.message(),
+        }
+    }
+}
 
 impl Write {
     pub fn new(message: Message, _: Permit) -> Self {
@@ -53,6 +97,7 @@ impl Message {
             method,
             path: path.into(),
             body: None,
+            is_lines: false,
         }
     }
 

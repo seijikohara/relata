@@ -1,0 +1,343 @@
+use super::{super::request::Checked, *};
+
+fn message(line: &str, body: Option<&str>) -> Message {
+    let (method, path) = line.split_once(' ').unwrap();
+    let mut message = Message::new(method.parse().unwrap(), path);
+    message.body = body.map(str::to_owned);
+    message
+}
+
+fn access(line: &str) -> Access {
+    rate(&message(line, None))
+}
+
+fn sql(line: &str, text: &str) -> Access {
+    let body = format!("{{\"query\": {}}}", Data::text(text).to_text());
+    rate(&message(line, Some(&body)))
+}
+
+#[test]
+fn the_known_operations_read() {
+    for line in [
+        "GET /",
+        "HEAD /",
+        "HEAD /orders",
+        "GET /orders/_doc/1?refresh=true",
+        "GET /orders/_search?q=a%2Fb",
+        "GET /_cat/indices?format=json",
+        "GET /_cat/",
+        "GET /_cluster/settings",
+        "GET /_search/scroll",
+        "GET /_tasks?detailed",
+        "GET /.kibana/_mapping",
+        "GET /%E6%B3%A8%E6%96%87/_doc/a%2Fb",
+        "GET /_security/user",
+        "GET /_plugins/_security/api/roles",
+        "POST /_search",
+        "POST /_search?scroll=1m",
+        "POST /orders/_search",
+        "POST /a,b-*,-c/_search",
+        "POST /_all/_search",
+        "POST /cluster:a/_search",
+        "POST /%3Clogs-%7Bnow%2Fd%7D%3E/_search",
+        "POST /%E6%B3%A8%E6%96%87/_count",
+        "POST /_msearch",
+        "POST /orders/_msearch/template",
+        "POST /_mget",
+        "POST /orders/_field_caps?fields=*",
+        "POST /orders/_validate/query?explain=true",
+        "POST /orders/_explain/a%2Fb",
+        "POST /_analyze",
+        "POST /orders/_termvectors",
+        "POST /orders/_termvectors/1",
+        "POST /_mtermvectors",
+        "POST /orders/_rank_eval",
+        "POST /_render/template",
+        "POST /_render/template/mine",
+        "POST /_search/template",
+        "POST /_search_shards",
+        "POST /orders/_terms_enum",
+        "POST /orders/_eql/search",
+        "POST /_query",
+        "POST /_query?format=csv",
+        "POST /_plugins/_ppl",
+        // These requests keep a state of the server, but they change no data.
+        "POST /_search/scroll",
+        "POST /orders/_pit?keep_alive=5m",
+        "POST /_all/_pit",
+        "POST /orders/_search/point_in_time?keep_alive=5m",
+    ] {
+        assert_eq!(access(line), Access::Read, "{line}");
+    }
+}
+
+#[test]
+fn everything_else_changes() {
+    for line in [
+        "PUT /orders",
+        "DELETE /orders",
+        "PATCH /_plugins/_security/api/roles",
+        "OPTIONS /",
+        "POST /",
+        "POST /orders",
+        "POST /orders/_doc",
+        "POST /orders/_doc/_search",
+        "POST /orders/_update/1",
+        "POST /_bulk",
+        "POST /orders/_delete_by_query",
+        "POST /orders/_update_by_query",
+        "POST /_reindex",
+        "POST /_aliases",
+        "POST /_cache/clear",
+        "POST /orders/_open",
+        "POST /_scripts/mine/_search",
+        "POST /_tasks/a:1/_cancel",
+        // The server keeps the result in an index.
+        "POST /_async_search",
+        "POST /orders/_async_search",
+        "POST /_query/async",
+        "POST /_plugins/_ppl/_explain",
+        // The operation needs an index or an identifier.
+        "POST /_explain/1",
+        "POST /orders/_explain",
+        "POST /_terms_enum",
+        "POST /orders/_query",
+        "POST /orders/_plugins/_ppl",
+        "POST /orders/_search/1",
+        "PUT /orders/_search",
+        "POST /_pit",
+        "POST /orders/_pit/1",
+        "POST /_search/point_in_time",
+        "POST /orders/_search/scroll",
+        "POST /_search/scroll/1",
+        "PUT /orders/_pit",
+        "DELETE /_pit",
+        "DELETE /_search/scroll",
+        "DELETE /_search/point_in_time",
+        "DELETE /_search/point_in_time/_all",
+        "GET orders",
+    ] {
+        assert_eq!(access(line), Access::Write, "{line}");
+    }
+}
+
+#[test]
+fn a_request_with_get_can_change_something() {
+    for line in [
+        "GET /_refresh",
+        "GET /orders/_refresh",
+        "GET /orders/_flush",
+        "GET /_flush/synced",
+        "GET /_forcemerge",
+        "GET /orders/_forcemerge?max_num_segments=1",
+        "GET /_cache/clear",
+        "GET /orders/_upgrade",
+        "GET /orders/_open",
+        "GET /orders/_close",
+        "HEAD /_refresh",
+        "HEAD /orders/_flush",
+        "GET /_security/enroll/kibana",
+        "GET /_security/enroll/node",
+        "GET /_plugins/_notifications/feature/test/abc",
+        "GET /_plugins/_sql?sql=DELETE%20FROM%20orders",
+        "GET /_opendistro/_sql?sql=DELETE%20FROM%20orders",
+        "GET /_sql",
+    ] {
+        assert_eq!(access(line), Access::Write, "{line}");
+    }
+}
+
+#[test]
+fn a_disguised_path_is_a_change() {
+    for line in [
+        // The percent-encoding hides the name of the operation.
+        "POST /orders/%5Fdelete_by_query",
+        "POST /orders/%5fdelete%5Fby%5Fquery",
+        "POST /orders/%255Fdelete_by_query",
+        "POST /orders/%5Fsearch",
+        "GET /orders/%5Frefresh",
+        "GET /orders/%255Frefresh",
+        "GET /orders/%25255Frefresh",
+        "GET /orders%2F_refresh",
+        "GET /orders%252F_refresh",
+        "GET /orders%5C_refresh",
+        "GET /_ref%72esh",
+        "GET /_refresh%3Fa",
+        "GET /_refresh%20",
+        "GET /_refresh;a=b",
+        "GET /_plugins/%5Fsql?sql=DELETE",
+        "GET /_plugins/%255Fsql?sql=DELETE",
+        // Too many layers.
+        "GET /%2525252525255Frefresh",
+        // A path to another folder.
+        "GET /a/../_refresh",
+        "GET /a/../orders",
+        "GET /./orders",
+        "GET /a/..",
+        "GET /a/%2e%2e/orders",
+        "GET /a/%2E%2E/orders",
+        "GET /a/.%2e/orders",
+        "GET /a/%252e%252e/orders",
+        "GET /a/..%2Forders",
+        "GET /a/..;/orders",
+        "GET /a/%2e/orders",
+        "POST /a%2F..%2Forders/_search",
+        "POST /../orders/_search",
+        // Empty parts.
+        "GET //",
+        "GET //_refresh",
+        "GET /orders//_refresh",
+        "GET //orders",
+        "GET /orders//",
+        "GET /_refresh/",
+        "GET /orders/_refresh/",
+        "POST //_search",
+        "POST /orders//_search",
+        "POST /orders/_search/",
+        "POST /orders/_delete_by_query/",
+        // The names of the server have small letters.
+        "POST /orders/_SEARCH",
+        "GET /orders/_REFRESH",
+        "GET /orders/_Refresh",
+        "GET /_PLUGINS/_SQL?sql=DELETE",
+        // The parameters do not choose the operation.
+        "POST /orders/_delete_by_query?/_search",
+        "POST /orders/_delete_by_query?x=/orders/_search",
+        "GET /_refresh?pretty",
+        "GET /_refresh?/_search",
+        // The name of the index contains another operation.
+        "POST /_delete_by_query/_search",
+        "POST /%5Fdelete_by_query/_search",
+        "POST /orders%2F_delete_by_query/_search",
+        "POST /orders%252F_delete_by_query/_search",
+        "POST /orders;/_search",
+        "POST /_render/template/%5Fx",
+        "POST /orders/_explain/a%2F_update",
+        // A wrong code.
+        "GET /orders/%",
+        "GET /orders/%zz",
+        "GET /orders/%+5",
+    ] {
+        assert_eq!(access(line), Access::Write, "{line}");
+    }
+}
+
+#[test]
+fn one_statement_with_sql_can_read() {
+    for text in [
+        "SELECT * FROM orders",
+        "  \n\tselect 1;",
+        "SELECT(1)",
+        "SELECT /* a comment */ 1 -- the end",
+        "SELECT \"delete\" FROM orders WHERE a = 'DELETE'",
+        "SHOW TABLES LIKE %",
+        "Describe orders",
+        "EXPLAIN SELECT 1",
+        "EXPLAIN (PLAN ANALYZED) SELECT 1",
+    ] {
+        for line in ["POST /_sql", "POST /_plugins/_sql?format=jdbc", "GET /_sql"] {
+            assert_eq!(sql(line, text), Access::Read, "{line} {text}");
+        }
+    }
+    for text in [
+        "",
+        "DELETE FROM orders",
+        "delete from orders",
+        "SELECTED",
+        "SELECT_1",
+        "SELECTé",
+        "ＳＥＬＥＣＴ 1",
+        "/* SELECT */ DELETE FROM orders",
+        "/* a */ SELECT 1",
+        "-- SELECT\nDELETE FROM orders",
+        "# SELECT\nDELETE FROM orders",
+        "/*! DELETE */ SELECT 1",
+        "(DELETE FROM orders)",
+        "(SELECT 1)",
+        "((SELECT 1))",
+        "WITH a AS (SELECT 1) DELETE FROM orders",
+        "WITH a AS (SELECT 1) SELECT * FROM a",
+        ";DELETE FROM orders",
+        "SELECT 1; DELETE FROM orders",
+        "SELECT 1;;",
+        "SELECT 1 /* ; */",
+        "EXPLAIN DELETE FROM orders",
+        "EXPLAIN /**/delete FROM orders",
+        "\u{feff}SELECT 1",
+        "\0SELECT 1",
+        "INSERT INTO orders SELECT 1",
+        "UPDATE orders SET a = 1",
+    ] {
+        for line in ["POST /_sql", "POST /_plugins/_sql", "GET /_plugins/_sql"] {
+            assert_eq!(sql(line, text), Access::Write, "{line} {text}");
+        }
+    }
+}
+
+#[test]
+fn a_refused_statement_has_an_explanation() {
+    let refused = |line: &str, body: &str| {
+        let request = Checked::new(message(line, Some(body)), None);
+        request.unwrap_err()
+    };
+    for text in [
+        "DELETE FROM a",
+        "(SELECT 1)",
+        "WITH a AS (SELECT 1) SELECT 1",
+    ] {
+        let body = format!("{{\"query\": \"{text}\"}}");
+        let error = refused("POST /_plugins/_sql", &body);
+        assert_eq!(error, Error::NotPossible(SQL_REFUSAL.to_owned()), "{text}");
+    }
+    let read = r#"{"query": "SELECT 1"}"#;
+    assert_eq!(refused("POST /_sql/translate", read), Error::Protected);
+    assert_eq!(refused("POST /orders/_doc", read), Error::Protected);
+    assert_eq!(refused("POST /_sql", "{}"), Error::Protected);
+}
+
+#[test]
+fn a_statement_has_one_place() {
+    let read = r#"{"query": "SELECT 1"}"#;
+    for line in [
+        // The parameter could replace the body.
+        "POST /_sql?source=%7B%7D",
+        "POST /_plugins/_sql?sql=DELETE%20FROM%20a",
+        "GET /_plugins/_sql?sql=DELETE%20FROM%20a",
+        "GET /_plugins/_sql?s%71l=DELETE",
+        "POST /_plugins/_sql?format=json&sql=DELETE",
+        // Other operations with SQL.
+        "POST /_sql/close",
+        "POST /_sql/translate",
+        "POST /_plugins/_sql/_explain",
+        "POST /_plugins/_sql/close",
+        "POST /_opendistro/_sql",
+        "POST /orders/_sql",
+        "POST /_sql/",
+        "GET /_sql/",
+        "PUT /_sql",
+    ] {
+        assert_eq!(rate(&message(line, Some(read))), Access::Write, "{line}");
+    }
+    for body in [
+        "{}",
+        r#"{"cursor": "abc"}"#,
+        r#"{"query": "DELETE FROM a", "query": "SELECT 1"}"#,
+        r#"{"query": "SELECT 1", "query": "DELETE FROM a"}"#,
+        r#"{"query": "SELECT 1", "qu\u0065ry": "DELETE FROM a"}"#,
+        r#"{"query": "\u0044ELETE FROM a"}"#,
+        r#"{"query": ["SELECT 1"]}"#,
+        r#"[{"query": "SELECT 1"}]"#,
+        // The server can read another form of JSON in another way.
+        "{query: 'SELECT 1'}",
+        "{\"query\": \"SELECT 1\"} {\"query\": \"DELETE FROM a\"}",
+        "/* a */ {\"query\": \"SELECT 1\"}",
+    ] {
+        let message = message("POST /_plugins/_sql", Some(body));
+        assert_eq!(rate(&message), Access::Write, "{body}");
+    }
+    let body = r#"{"query": "SELECT ?", "params": [1], "fetch_size": 5}"#;
+    assert_eq!(rate(&message("POST /_sql", Some(body))), Access::Read);
+    let mut lines = message("POST /_sql", Some(read));
+    lines.is_lines = true;
+    assert_eq!(rate(&lines), Access::Write);
+}

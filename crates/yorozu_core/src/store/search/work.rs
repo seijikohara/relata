@@ -14,7 +14,7 @@ use super::{
     api::Api,
     failure, json,
     product::{self, Release},
-    request::{Message, Read, Write},
+    request::{Checked, Message, Read, Write},
 };
 use crate::{
     Access, Data, Error, ServerInfo,
@@ -25,6 +25,8 @@ use crate::{
 /// The header that connects a request with its operation in the list of the server.
 const OPERATION: HeaderName = HeaderName::from_static("x-opaque-id");
 const JSON: HeaderValue = HeaderValue::from_static("application/json");
+/// One value of JSON in each line.
+const JSON_LINES: HeaderValue = HeaderValue::from_static("application/x-ndjson");
 
 /// One operation of the user. All its requests have the same tag.
 #[derive(Debug)]
@@ -71,9 +73,28 @@ impl Work<'_> {
         json::read(&answer.body).map_err(|error| Error::Incomplete(error.to_string()))
     }
 
-    /// Sends a request. If the server rejects an old password, the request starts one more
-    /// time with the current one.
+    /// Sends a request of the user, and returns the answer with any status. After the loss of
+    /// the connection, a request that only reads starts one more time.
+    pub async fn ask(&self, request: &Checked) -> Result<Answer, Error> {
+        match self.attempt(request.message()).await {
+            Err(Error::ConnectionLost(_)) if request.is_repeatable() => {
+                self.attempt(request.message()).await
+            }
+            result => result,
+        }
+    }
+
     async fn send(&self, message: &Message, access: Access) -> Result<Answer, Error> {
+        let answer = self.attempt(message).await?;
+        match answer.status.is_success() {
+            true => Ok(answer),
+            false => Err(failure::explain(answer.status, &answer.body, access)),
+        }
+    }
+
+    /// Sends a request, and returns the answer with any status. If the server rejects an old
+    /// password, the request starts one more time with the current one.
+    async fn attempt(&self, message: &Message) -> Result<Answer, Error> {
         let authorization = lock(&self.api.authorization).clone();
         let mut answer = self.exchange(message, authorization).await?;
         if answer.status == StatusCode::UNAUTHORIZED {
@@ -81,10 +102,7 @@ impl Work<'_> {
             let authorization = lock(&self.api.authorization).clone();
             answer = self.exchange(message, authorization).await?;
         }
-        match answer.status.is_success() {
-            true => Ok(answer),
-            false => Err(failure::explain(answer.status, &answer.body, access)),
-        }
+        Ok(answer)
     }
 
     /// Sends a request once, and returns the answer with any status.
@@ -99,7 +117,8 @@ impl Work<'_> {
         let tag = HeaderValue::from_str(&self.tag).map_err(|_| Error::Closed)?;
         let mut headers = vec![(header::ACCEPT, JSON), (OPERATION, tag)];
         if message.body.is_some() {
-            headers.push((header::CONTENT_TYPE, JSON));
+            let kind = if message.is_lines { JSON_LINES } else { JSON };
+            headers.push((header::CONTENT_TYPE, kind));
         }
         let request = Request {
             method: message.method.clone(),

@@ -95,6 +95,37 @@ fn read(error: &Data) -> ServerError {
     }
 }
 
+/// Returns the line and the column of the body that an answer names. Both start at 1. The
+/// innermost cause has the most exact position.
+pub(super) fn location(body: &[u8]) -> Option<(usize, usize)> {
+    let answer = json::read(body).ok()?;
+    let error = answer.get("error")?;
+    let mut found = None;
+    let root = json::list_at(error, &["root_cause"]).first();
+    for first in [root, Some(error)] {
+        let mut next = first;
+        while let Some(cause) = next {
+            found = location_of(cause).or(found);
+            next = cause.get("caused_by");
+        }
+    }
+    found
+}
+
+/// Reads the position in the fields of a cause, or in a text such as `[1:12] [bool] failed`.
+fn location_of(cause: &Data) -> Option<(usize, usize)> {
+    let number = |name| usize::try_from(cause.get(name)?.as_integer()?).ok();
+    if let (Some(line), Some(column)) = (number("line"), number("col")) {
+        return Some((line, column));
+    }
+    let reason = json::text_at(cause, &["reason"])?;
+    reason.split('[').skip(1).find_map(|part| {
+        let (position, _) = part.split_once(']')?;
+        let (line, column) = position.split_once(':')?;
+        Some((line.parse().ok()?, column.parse().ok()?))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,4 +205,26 @@ mod tests {
         let error = explain(413, "", Access::Write);
         assert!(error.to_string().contains("413"), "{error}");
     }
+
+    #[test]
+    fn the_innermost_cause_has_the_position() {
+        let body = r#"{"error": {"root_cause": [{"type": "x_content_parse_exception",
+            "reason": "[1:12] [bool] failed to parse field [must]"}],
+            "type": "x_content_parse_exception",
+            "reason": "[1:12] [bool] failed to parse field [must]",
+            "caused_by": {"type": "named_object_not_found_exception",
+            "reason": "[1:30] unknown field [match_x]"}}, "status": 400}"#;
+        assert_eq!(location(body.as_bytes()), Some((1, 30)));
+        let body = r#"{"error": {"root_cause": [{"type": "parsing_exception",
+            "reason": "unknown query [foo]", "line": 2, "col": 19}],
+            "type": "parsing_exception", "reason": "unknown query [foo]", "line": 2, "col": 19},
+            "status": 400}"#;
+        assert_eq!(location(body.as_bytes()), Some((2, 19)));
+        for body in [CONFLICT, "<html>", "{}", r#"{"error": "[a:b]"}"#] {
+            assert_eq!(location(body.as_bytes()), None, "{body}");
+        }
+    }
+
+    const CONFLICT: &str = r#"{"error": {"type": "version_conflict_engine_exception",
+        "reason": "[1]: version conflict, required seqNo [0], primary term [1]"}}"#;
 }

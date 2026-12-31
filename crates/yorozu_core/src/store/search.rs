@@ -1,5 +1,6 @@
 //! Elasticsearch and OpenSearch, with their REST API.
 
+mod access;
 mod api;
 mod apply;
 mod changes;
