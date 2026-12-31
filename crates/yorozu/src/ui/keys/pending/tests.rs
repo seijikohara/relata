@@ -280,4 +280,9 @@ fn the_doubt_ends_with_an_answer_or_with_a_new_list() {
     pending.discard();
     pending.add(change());
     assert_eq!(pending.explain(), ABSENT);
+    // The changes from before the new list return with their doubt.
+    assert!(pending.undo() && pending.undo());
+    assert_eq!(pending.explain(), UNCLEAR);
+    assert!(pending.redo() && pending.redo());
+    assert_eq!(pending.explain(), ABSENT);
 }

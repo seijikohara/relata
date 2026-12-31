@@ -19,7 +19,7 @@ impl Scene<'_> {
         self.open_store(CATALOG, DocumentServer::new(), &place)
     }
 
-    fn open_graph(&mut self, kind: PlaceKind, name: &str) -> Result<()> {
+    pub fn open_graph(&mut self, kind: PlaceKind, name: &str) -> Result<()> {
         let place = Place::new(kind, ["neo4j", name]);
         self.open_store(RECOMMENDATIONS, GraphServer::new(), &place)
     }
@@ -65,7 +65,8 @@ impl Scene<'_> {
     pub fn documents_table(&mut self) -> Result<()> {
         self.open_collection("orders")?;
         self.click("count")?;
-        self.select_document(2, "customer")
+        // The table does not scroll to a column at the left.
+        self.select_document(2, "number")
     }
 
     /// Adds, changes, and deletes products, but not in the database.

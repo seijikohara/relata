@@ -10,13 +10,20 @@ const MAX_STEPS: usize = 100;
 /// A list shares the changes with the earlier lists, because a value can be large.
 type Changes = Vec<Rc<KeyChange>>;
 
+/// The list before or after a step.
+#[derive(Debug)]
+struct State {
+    changes: Changes,
+    is_unclear: bool,
+}
+
 /// Collects the changes of the keys of a database.
 #[derive(Debug, Default)]
 pub struct Pending {
     changes: Changes,
-    earlier: Vec<Changes>,
+    earlier: Vec<State>,
     /// The lists that an undone step had.
-    later: Vec<Changes>,
+    later: Vec<State>,
     /// Whether the server possibly has the changes, because it did not answer.
     is_unclear: bool,
 }
@@ -216,9 +223,13 @@ impl Pending {
         self.changes.is_empty()
     }
 
-    /// Remembers that the server possibly has the changes.
+    /// Remembers that the server possibly has the changes. The other lists can contain some of
+    /// them.
     pub fn doubt(&mut self) {
         self.is_unclear = true;
+        for state in self.earlier.iter_mut().chain(&mut self.later) {
+            state.is_unclear = true;
+        }
     }
 
     /// Explains whether the database has the changes.
@@ -326,12 +337,15 @@ impl Pending {
     }
 
     fn step(&mut self, change: impl FnOnce(&mut Changes)) {
-        let earlier = self.changes.clone();
+        let earlier = State {
+            changes: self.changes.clone(),
+            is_unclear: self.is_unclear,
+        };
         change(&mut self.changes);
-        if earlier == self.changes {
+        if earlier.changes == self.changes {
             return;
         }
-        if earlier.is_empty() {
+        if earlier.changes.is_empty() {
             // The server never received the first change of a new list.
             self.is_unclear = false;
         }
@@ -342,23 +356,31 @@ impl Pending {
         }
     }
 
+    /// Goes to a list, and returns the present one.
+    fn replace(&mut self, state: State) -> State {
+        State {
+            changes: std::mem::replace(&mut self.changes, state.changes),
+            is_unclear: std::mem::replace(&mut self.is_unclear, state.is_unclear),
+        }
+    }
+
     /// Withdraws the latest step. Returns whether the step exists.
     pub fn undo(&mut self) -> bool {
-        let Some(changes) = self.earlier.pop() else {
+        let Some(earlier) = self.earlier.pop() else {
             return false;
         };
-        self.later
-            .push(std::mem::replace(&mut self.changes, changes));
+        let present = self.replace(earlier);
+        self.later.push(present);
         true
     }
 
     /// Performs the latest undone step again. Returns whether the step exists.
     pub fn redo(&mut self) -> bool {
-        let Some(changes) = self.later.pop() else {
+        let Some(later) = self.later.pop() else {
             return false;
         };
-        self.earlier
-            .push(std::mem::replace(&mut self.changes, changes));
+        let present = self.replace(later);
+        self.earlier.push(present);
         true
     }
 

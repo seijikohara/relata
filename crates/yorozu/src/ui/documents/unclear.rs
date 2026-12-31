@@ -154,9 +154,8 @@ impl DocumentsTab {
     /// Compares the changes with the documents after an answer without a clear end. The function
     /// removes the changes that the server has, and informs the user.
     pub(super) fn resolve_unclear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // "Undo" can return changes to an empty list, and the server possibly has them.
-        let has_question = self.pending.is_unclear() && !self.pending.is_empty();
-        if !has_question || self.content.is_outdated {
+        // The server receives the changes now, and its answer counts the changes of the list.
+        if self.writing.is_some() || self.content.is_outdated || !self.pending.is_unclear() {
             return;
         }
         let documents = self.content.documents.iter();

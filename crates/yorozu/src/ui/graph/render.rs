@@ -465,8 +465,9 @@ impl GraphView {
             }))
             .child(self.render_lines(cx))
             .children(links)
-            .children(names)
             .children(nodes)
+            // A node must not cover the name of another node.
+            .children(names)
             .when(self.spots.is_empty() && self.arranging.is_some(), |this| {
                 this.child(reading("Arranging the graph…", cx))
             })
