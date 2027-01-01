@@ -1,0 +1,78 @@
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+use jiff::{SignedDuration, Timestamp};
+
+use super::{
+    super::{
+        Permit,
+        api::Api,
+        failure::Rejection,
+        request::{Message, Read, Write},
+    },
+    *,
+};
+use crate::Access;
+
+const CHANGE: &str = "TransactWriteItems";
+
+fn api(host: &Host) -> Api {
+    Api::open(host.context.clone(), &Control::default()).unwrap()
+}
+
+fn change() -> Write {
+    Write::transaction(&[&json!({"Put": {}})], Permit(())).unwrap()
+}
+
+/// Sends a message that started some time ago.
+fn send(
+    host: &Host,
+    message: &Message,
+    age: SignedDuration,
+) -> Result<Value, Result<Rejection, Error>> {
+    let start = Timestamp::now() - age;
+    let result = api(host).run(&Control::default(), Access::Write, async |work| {
+        work.send(message, start).await
+    });
+    result.map_err(Err)?.map_err(Ok)
+}
+
+/// Starts a server that refuses the first request with one of the answers.
+fn refusing_once(first: fn() -> Answer, operation: &'static str) -> Host {
+    let count = AtomicUsize::new(0);
+    let answer = move |request: &Received| match request.operation.as_str() {
+        "ListTables" => ok(json!({"TableNames": []})),
+        name if name == operation && count.fetch_add(1, SeqCst) == 0 => first(),
+        _ => ok(json!({})),
+    };
+    Host::start_with(Password::text("s3cret"), answer).unwrap()
+}
+
+#[test]
+fn an_old_change_does_not_start_again() {
+    let refusals: [fn() -> Answer; 4] = [
+        || Answer::Close,
+        || Answer::Json(500, json!({"__type": "a#InternalServerError"})),
+        || failed("ThrottlingException"),
+        || failed("ExpiredTokenException"),
+    ];
+    for (index, first) in refusals.into_iter().enumerate() {
+        let host = refusing_once(first, CHANGE);
+        let error = send(&host, change().message(), SignedDuration::from_mins(6)).unwrap_err();
+        // The server certainly did not perform the change after the last two answers.
+        match index {
+            0 | 1 => assert!(matches!(error, Err(Error::ConnectionLost(_))), "{error:?}"),
+            _ => assert!(error.is_ok(), "{error:?}"),
+        }
+        assert_eq!(host.requests(CHANGE).len(), 1, "{index}");
+
+        let host = refusing_once(first, CHANGE);
+        send(&host, change().message(), SignedDuration::from_mins(4)).unwrap();
+        assert_eq!(host.requests(CHANGE).len(), 2, "{index}");
+
+        // A second read has no effect on the data.
+        let host = refusing_once(first, "DescribeTable");
+        let read = Read::table("orders");
+        send(&host, read.message(), SignedDuration::from_mins(6)).unwrap();
+        assert_eq!(host.requests("DescribeTable").len(), 2, "{index}");
+    }
+}

@@ -4,6 +4,7 @@
 mod changes;
 mod console;
 mod reading;
+mod work;
 
 use std::{
     io::{Read as _, Write as _},
@@ -15,6 +16,7 @@ use std::{
 
 use serde_json::{Value, json};
 
+use super::Context;
 use crate::{
     Control, Data, DataStore, Document, DocumentQuery, Error, Password, Place, PlaceKind, Profile,
     Server, Target, Tls, connection::lock,
@@ -50,6 +52,7 @@ struct Received {
 /// A server that answers as DynamoDB.
 struct Host {
     store: Arc<DataStore>,
+    context: Context,
     log: Arc<Mutex<Vec<Received>>>,
 }
 
@@ -92,8 +95,13 @@ impl Host {
             tls: Tls::Off,
             tunnel: None,
         }));
-        let store = DataStore::open(profile, password, &Control::default())?;
+        let mut kept = None;
+        let store = DataStore::with(profile, password, |context, _| {
+            kept = Some(context.clone());
+            super::open(context, &Control::default())
+        })?;
         Ok(Self {
+            context: kept.unwrap(),
             store: Arc::new(store),
             log,
         })
