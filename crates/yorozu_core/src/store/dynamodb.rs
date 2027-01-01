@@ -21,6 +21,7 @@ use super::{
     DocumentQuery, Documents, Mark, Permit, Place, PlaceEntry, PlaceKind, Structure,
 };
 use crate::{Control, Error, ServerInfo};
+pub use access::{host_of_region, region_of_host};
 use api::Api;
 
 /// The version of the API. The service has no other version.
