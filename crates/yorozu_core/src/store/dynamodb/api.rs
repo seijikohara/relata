@@ -106,7 +106,7 @@ impl Api {
             return result;
         };
         token.cancel();
-        // The store can be closed before the work starts, and the work can end with this
+        // The store can be closed before the work starts, and the work can end with the same
         // reason by itself.
         if access == Access::Read || !is_running.get() {
             return Err(reason);

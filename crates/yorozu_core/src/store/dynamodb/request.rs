@@ -27,8 +27,8 @@ pub(super) struct Message {
 
 /// A request that changes no item, no table, and no setting.
 ///
-/// The server has no mode that only reads, so this type is the protection. Only the functions
-/// of this file create a value, and each one uses a fixed operation.
+/// The server has no mode that only reads, so the type is the protection. Only the functions
+/// of the file create a value, and each one uses a fixed operation.
 #[derive(Clone, Debug)]
 pub(super) struct Read(Message);
 

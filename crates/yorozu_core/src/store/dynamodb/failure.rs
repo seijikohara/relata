@@ -145,7 +145,7 @@ impl Rejection {
         if self.is_sign_in() {
             return Error::Authentication(match self.is_wrong_time() {
                 true => format!(
-                    "{} Check the date and the time of this Mac.",
+                    "{} Check the date and the time of your Mac.",
                     self.sentence()
                 ),
                 false => self.sentence(),
@@ -229,7 +229,7 @@ mod tests {
             "message": "Signature expired: 20261231T000000Z is now earlier than 20261231T010000Z"}"#;
         let error = explain(400, body, Access::Read).to_string();
         assert!(
-            error.ends_with("Check the date and the time of this Mac."),
+            error.ends_with("Check the date and the time of your Mac."),
             "{error}"
         );
     }

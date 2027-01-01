@@ -16,7 +16,7 @@ use crate::{Access, Control, Data, Error, SyntaxProblem};
 
 /// The largest number that the API accepts for `Limit`.
 const MAX_LIMIT: usize = i32::MAX as usize;
-/// A page ends after this number of bytes, also if it could have more items.
+/// The largest size of a page, in bytes. A page with larger items has fewer of them.
 const MAX_PAGE: usize = 32 * 1024 * 1024;
 /// The value in an example.
 const SAMPLE: &str = "42";
@@ -50,7 +50,7 @@ impl Position {
 }
 
 fn wrong_mark() -> Error {
-    Error::NotPossible("The mark does not belong to this list.".to_owned())
+    Error::NotPossible("The mark belongs to another list.".to_owned())
 }
 
 /// Returns the value of a field. The server omits the field or writes `null` at the end of a
