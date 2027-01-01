@@ -747,6 +747,37 @@ fn a_request_with_many_changes_names_the_refused_one(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn the_list_explains_a_failure_without_a_conflict(cx: &mut TestAppContext) {
+    const REFUSED: &str = "The server refused the change.";
+    const STOPPED: &str = "The server stopped during the change.";
+    let mut desk = Desk::new(cx);
+    let old = read(&desk.open_catalog());
+    let failures = [
+        (Some(1), Error::NotPossible("No.".to_owned()), Some(REFUSED)),
+        (Some(1), Error::Incomplete("No.".to_owned()), Some(STOPPED)),
+        (None, Error::NotPossible("No.".to_owned()), None),
+    ];
+    for (refused, error, explanation) in failures {
+        let subject = Interrupted {
+            refused,
+            ..Interrupted::new(0, error)
+        };
+        let changes = old.iter().map(|product| stock(product, 900)).collect();
+        desk.review(CATALOG, subject, changes);
+        desk.click("apply-changes");
+        for index in 0..3 {
+            let row = desk.change(index).unwrap();
+            let found = [REFUSED, STOPPED]
+                .into_iter()
+                .find(|text| row.ends_with(text));
+            let expected = explanation.filter(|_| index == 1);
+            assert_eq!(found, expected, "{index} {row}");
+        }
+        desk.click("close-changes");
+    }
+}
+
 /// The failures after which the server possibly has the changes.
 fn unclear_ends() -> [Error; 4] {
     [

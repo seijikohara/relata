@@ -47,6 +47,10 @@ const UNCLEAR: &str = "The server possibly has the changes. Close the sheet, and
 const UNCLEAR_UNDO: &str = "The server possibly has the earlier content again. Check the data \
                             before you undo the changes again.";
 const NO_COMMANDS: &str = "The changes have no effect, so the server receives no command.";
+/// The reason for the color of a change without a conflict. A message above the list contains
+/// the error.
+const REFUSED: &str = "The server refused the change.";
+const STOPPED: &str = "The server stopped during the change.";
 
 /// A part of a change with the present value after a conflict.
 struct Line {
@@ -191,16 +195,26 @@ impl<S: Subject> Review<S> {
             ChangeKind::Update => pending_color(cx),
             ChangeKind::Delete => theme.red,
         };
-        let (conflict, is_refused) = match &self.state {
+        let (conflict, refusal) = match &self.state {
             State::Failed(failure) => {
                 let mut conflicts = failure.conflicts.iter();
                 let conflict = conflicts.find(|conflict| conflict.position == index);
-                (conflict, failure.position == Some(index))
+                let refusal = match failure.end {
+                    End::Incomplete => STOPPED,
+                    End::Refused | End::Unclear => REFUSED,
+                };
+                (
+                    conflict,
+                    (failure.position == Some(index)).then_some(refusal),
+                )
             }
-            _ => (None, false),
+            _ => (None, None),
         };
         let current = conflict.and_then(|conflict| conflict.current.as_ref().ok());
-        let problem = conflict.and_then(problem);
+        let problem = match conflict {
+            Some(conflict) => problem(conflict),
+            None => refusal.map(str::to_owned),
+        };
         let lines = lines(description, current);
         v_flex()
             .id(("change", index))
@@ -215,7 +229,7 @@ impl<S: Subject> Review<S> {
             .py_2()
             .border_b_1()
             .border_color(theme.border)
-            .when(conflict.is_some() || is_refused, |this| {
+            .when(conflict.is_some() || refusal.is_some(), |this| {
                 this.bg(theme.red.opacity(0.07))
             })
             .child(
