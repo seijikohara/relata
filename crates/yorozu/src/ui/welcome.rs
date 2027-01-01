@@ -20,8 +20,10 @@ use crate::{
 const COMMANDS_WIDTH: Rems = rems(30.);
 
 pub fn render() -> impl IntoElement {
-    let explanation = "Yorozu reads and changes PostgreSQL, MySQL, SQL Server, and SQLite \
-                       databases. The Keychain of macOS keeps the passwords.";
+    let explanation = "Yorozu reads and changes MySQL, MariaDB, PostgreSQL, SQLite, and SQL \
+                       Server databases. Yorozu also supports MongoDB, Neo4j, Redis, Valkey, \
+                       Elasticsearch, OpenSearch, DynamoDB, and Cassandra. The Keychain of \
+                       macOS keeps the passwords.";
     let add = Button::new("add")
         .primary()
         .icon(IconName::Plus)
