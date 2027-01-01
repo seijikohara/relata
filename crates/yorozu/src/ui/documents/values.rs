@@ -64,13 +64,20 @@ pub fn field_text(value: Option<&Data>) -> Option<String> {
 /// Reads the text of a field. The new value has the type of `model`, which is the earlier value
 /// or another value of the column.
 ///
+/// `has_floating_type` tells that the database stores a number with a decimal point as another
+/// type.
+///
 /// # Errors
 ///
 /// Returns a sentence that explains why the text has no value of the type.
-pub fn read_field(text: &str, model: Option<&Data>) -> Result<Data, String> {
+pub fn read_field(
+    text: &str,
+    model: Option<&Data>,
+    has_floating_type: bool,
+) -> Result<Data, String> {
     match model {
         Some(Data::Text(_)) => Ok(Data::text(text)),
-        Some(Data::Number(model)) => number(text.trim(), model),
+        Some(Data::Number(model)) => number(text.trim(), has_floating_type && is_floating(model)),
         Some(Data::Bool(_)) => match text.trim().to_ascii_lowercase().as_str() {
             "true" => Ok(Data::Bool(true)),
             "false" => Ok(Data::Bool(false)),
@@ -90,10 +97,9 @@ pub fn read_field(text: &str, model: Option<&Data>) -> Result<Data, String> {
 
 const OTHER_TYPE: &str = "Edit the complete text in the panel to use another type.";
 
-fn number(text: &str, model: &str) -> Result<Data, String> {
+fn number(text: &str, needs_point: bool) -> Result<Data, String> {
     match Data::parse(text) {
-        // The database stores another type for a number without a decimal point.
-        Ok(Data::Number(number)) if is_floating(model) && !is_floating(&number) => {
+        Ok(Data::Number(number)) if needs_point && !is_floating(&number) => {
             Ok(Data::Number(format!("{number}.0")))
         }
         Ok(number @ Data::Number(_)) => Ok(number),
@@ -134,12 +140,14 @@ mod tests {
 
     #[test]
     fn a_field_keeps_the_type() {
-        let read = |text: &str, model: &Data| read_field(text, Some(model));
+        let read = |text: &str, model: &Data| read_field(text, Some(model), true);
         assert_eq!(read("5", &Data::text("a")), Ok(Data::text("5")));
         assert_eq!(read(" 5 ", &Data::integer(1)), Ok(Data::integer(5)));
         let double = Data::Number("1.5".to_owned());
         assert_eq!(read("2", &double), Ok(Data::Number("2.0".to_owned())));
         assert_eq!(read("2e3", &double), Ok(Data::Number("2e3".to_owned())));
+        // The type of the column does not depend on the decimal point.
+        assert_eq!(read_field("2", Some(&double), false), Ok(Data::integer(2)));
         assert!(
             read("abc", &double)
                 .unwrap_err()
@@ -154,9 +162,12 @@ mod tests {
 
     #[test]
     fn a_field_without_a_type_reads_a_value() {
-        assert_eq!(read_field("5", None), Ok(Data::integer(5)));
-        assert_eq!(read_field("\"a\"", Some(&Data::Null)), Ok(Data::text("a")));
-        let problem = read_field("Osaka", None).unwrap_err();
+        assert_eq!(read_field("5", None, true), Ok(Data::integer(5)));
+        assert_eq!(
+            read_field("\"a\"", Some(&Data::Null), true),
+            Ok(Data::text("a"))
+        );
+        let problem = read_field("Osaka", None, true).unwrap_err();
         assert!(problem.contains("quotation marks"), "{problem}");
     }
 }

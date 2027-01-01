@@ -4,11 +4,18 @@ use std::{borrow::Cow, collections::HashSet};
 
 use yorozu_core::{
     ChangeKind, ChangePlan, ChangeReport, Control, Data, DataStore, Document, DocumentChange,
-    DocumentQuery, Documents, Error, Fields, Permit, Place, PlaceKind,
+    DocumentQuery, Documents, Error, Fields, Permit, Place, PlaceKind, StoreKind,
+    store::{cassandra, dynamodb},
 };
 
-use super::{Current, CurrentValue, Description, FieldChange, Subject, compare::differences};
-use crate::ui::data_tree::preview::{labels, preview, shorten};
+use super::{
+    Current, CurrentValue, Description, FieldChange, Subject, compare::differences,
+    unordered::align,
+};
+use crate::ui::{
+    data_tree::preview::{labels, preview, shorten},
+    documents::columns::{Words, has_key_fields},
+};
 
 /// The field with the identifier of a document in MongoDB and in a search engine.
 const ID: &str = "_id";
@@ -16,6 +23,8 @@ const ID: &str = "_id";
 const INDEX: &str = "_index";
 /// The field with the value that selects the shard of a document in a search engine.
 const ROUTING: &str = "_routing";
+const NO_KEY_CONDITION: &str = "A condition cannot contain the key. Close the sheet, and read the \
+                                table again.";
 
 /// Describes and applies the changes of the documents of a place.
 #[derive(Clone, Debug)]
@@ -61,13 +70,15 @@ fn search_condition(id: &Data) -> String {
     format!(r#"{{"bool": {{"filter": [{}]}}}}"#, filters.join(", "))
 }
 
-/// Returns the content that the server stores. Neo4j has no `null`, so a property with the
-/// value is not a part of a node or of a relationship, and the command does not contain it.
-pub(in crate::ui) fn stored_form(value: &Data) -> Cow<'_, Data> {
+/// Returns the content that the server stores. Neo4j and Cassandra have no `null`, so a property
+/// or a column with the value is not a part of the content, and the command for a new one does
+/// not contain it.
+pub(in crate::ui) fn stored_form(kind: StoreKind, value: &Data) -> Cow<'_, Data> {
     let is_graph = matches!(value, Data::Node(_) | Data::Relationship(_));
     let mut value = Cow::Borrowed(value);
-    if is_graph {
+    if is_graph || kind == StoreKind::Cassandra {
         match value.to_mut() {
+            Data::Object(fields) => fields.retain(|(_, value)| *value != Data::Null),
             Data::Node(node) => node.properties.retain(|(_, value)| *value != Data::Null),
             Data::Relationship(relationship) => {
                 relationship
@@ -119,14 +130,11 @@ impl Subject for DocumentChanges {
     }
 
     fn describe(&self, change: &DocumentChange) -> Description {
+        let kind = self.store();
         match change {
             DocumentChange::Insert(value) => {
-                let title = match value {
-                    Data::Node(_) => "New node",
-                    Data::Relationship(_) => "New relationship",
-                    _ => "New document",
-                };
-                let fields = parts(&stored_form(value)).into_iter();
+                let title = Words::of(kind, self.0.kind).new;
+                let fields = parts(&stored_form(kind, value)).into_iter();
                 Description {
                     kind: ChangeKind::Insert,
                     title: title.to_owned(),
@@ -138,12 +146,24 @@ impl Subject for DocumentChanges {
             DocumentChange::Replace { before, after } => Description {
                 kind: ChangeKind::Update,
                 title: self.title(before),
-                fields: differences(&before.value, &stored_form(after)),
+                fields: match kind {
+                    // A column always exists, so the sheet shows its null.
+                    StoreKind::Cassandra => differences(&before.value, after),
+                    _ => differences(&before.value, &stored_form(kind, after)),
+                },
             },
             DocumentChange::Delete(document) => {
                 // The title contains the identifier.
-                let fields = parts(&document.value).into_iter();
-                let fields = fields.filter(|(name, _)| name != ID);
+                let is_identifier = |name: &str| match has_key_fields(kind) {
+                    true => document.id.get(name).is_some(),
+                    false => name == ID,
+                };
+                let value = match kind {
+                    StoreKind::Cassandra => stored_form(kind, &document.value),
+                    _ => Cow::Borrowed(&document.value),
+                };
+                let fields = parts(&value).into_iter();
+                let fields = fields.filter(|(name, _)| !is_identifier(name));
                 Description {
                     kind: ChangeKind::Delete,
                     title: self.title(document),
@@ -190,7 +210,7 @@ impl Subject for DocumentChanges {
             DocumentChange::Delete(before) => (before, None),
         };
         let query = DocumentQuery {
-            filter: self.condition(&before.id),
+            filter: self.condition(&before.id)?,
             sort: Vec::new(),
             page_size: 1,
         };
@@ -198,8 +218,9 @@ impl Subject for DocumentChanges {
         let Some(current) = page.documents.into_iter().next() else {
             return Ok(Some(Current::Missing));
         };
-        let all = differences(&before.value, &current.value);
-        let same = after.map(|after| same_fields(&before.value, after, &current.value));
+        let current = align(self.store(), current.value, &before.value);
+        let all = differences(&before.value, &current);
+        let same = after.map(|after| same_fields(&before.value, after, &current));
         // A command that replaces the complete document fails after a change of any field.
         let differences = same.filter(|same| !same.is_empty()).unwrap_or(all);
         let values = differences.into_iter().map(|difference| CurrentValue {
@@ -211,11 +232,21 @@ impl Subject for DocumentChanges {
 }
 
 impl DocumentChanges {
-    fn is_search(&self) -> bool {
-        matches!(
-            self.0.kind,
-            PlaceKind::Index | PlaceKind::Alias | PlaceKind::DataStream
-        )
+    /// Returns the product of the place. Only a table of Cassandra is in a keyspace.
+    fn store(&self) -> StoreKind {
+        match self.0.kind {
+            PlaceKind::Label | PlaceKind::RelationshipType => StoreKind::Neo4j,
+            PlaceKind::Index | PlaceKind::Alias | PlaceKind::DataStream => StoreKind::Search,
+            PlaceKind::SecondaryIndex => StoreKind::DynamoDb,
+            PlaceKind::Table if self.0.path.len() == 1 => StoreKind::DynamoDb,
+            PlaceKind::Table | PlaceKind::Namespace => StoreKind::Cassandra,
+            PlaceKind::KeySpace => StoreKind::Redis,
+            // No product changes the documents of a view.
+            PlaceKind::Database
+            | PlaceKind::Collection
+            | PlaceKind::TimeSeries
+            | PlaceKind::View => StoreKind::MongoDb,
+        }
     }
 
     /// Returns the text that identifies a document. The text of a node starts with its labels
@@ -223,22 +254,36 @@ impl DocumentChanges {
     fn title(&self, document: &Document) -> String {
         match &document.value {
             Data::Node(_) | Data::Relationship(_) => preview(&document.value),
-            _ if self.is_search() => search_title(&document.id),
+            _ if self.store() == StoreKind::Search => search_title(&document.id),
             _ => preview(&document.id),
         }
     }
 
     /// Writes the condition for the document with an identifier.
-    fn condition(&self, id: &Data) -> String {
-        if self.is_search() {
-            return search_condition(id);
-        }
-        let id = id.to_text();
-        match self.0.kind {
-            PlaceKind::Label => format!("elementId(n) = {id}"),
-            PlaceKind::RelationshipType => format!("elementId(r) = {id}"),
-            _ => format!(r#"{{"{ID}": {id}}}"#),
-        }
+    fn condition(&self, id: &Data) -> Result<String, Error> {
+        let write: fn(&str, &Data) -> Option<String> = match self.store() {
+            StoreKind::Search => return Ok(search_condition(id)),
+            StoreKind::DynamoDb => |name, value| dynamodb::write_condition(name, Some(value)),
+            // The server finds the row with the complete key.
+            StoreKind::Cassandra => {
+                |name, value| cassandra::write_condition(name, Some(value), true)
+            }
+            StoreKind::MongoDb | StoreKind::Redis | StoreKind::Neo4j => {
+                let id = id.to_text();
+                return Ok(match self.0.kind {
+                    PlaceKind::Label => format!("elementId(n) = {id}"),
+                    PlaceKind::RelationshipType => format!("elementId(r) = {id}"),
+                    _ => format!(r#"{{"{ID}": {id}}}"#),
+                });
+            }
+        };
+        let parts = id.fields().into_iter().flatten();
+        let parts: Option<Vec<String>> = parts.map(|(name, value)| write(name, value)).collect();
+        // An empty condition would select another document.
+        parts
+            .filter(|parts| !parts.is_empty())
+            .map(|parts| parts.join(" AND "))
+            .ok_or_else(|| Error::NotPossible(NO_KEY_CONDITION.to_owned()))
     }
 }
 
@@ -268,4 +313,104 @@ fn only(mut value: Data, names: &HashSet<&str>, has_labels: bool) -> Data {
     };
     fields.retain(|(name, _)| names.contains(name.as_str()));
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(text: &str) -> Data {
+        Data::parse(text).unwrap()
+    }
+
+    fn document(key: &str, value: &str) -> Document {
+        Document {
+            id: data(key),
+            value: data(value),
+            version: None,
+        }
+    }
+
+    fn orders() -> DocumentChanges {
+        DocumentChanges(Place::new(PlaceKind::Table, ["orders"]))
+    }
+
+    fn rows() -> DocumentChanges {
+        DocumentChanges(Place::new(PlaceKind::Table, ["shop", "orders"]))
+    }
+
+    /// Writes the title and the parts, such as `note: 1 > 2`.
+    fn write(changes: &DocumentChanges, change: &DocumentChange) -> Vec<String> {
+        let description = changes.describe(change);
+        let parts = description.fields.into_iter().map(|field| {
+            let text = |value: Option<String>| value.unwrap_or_else(|| "-".to_owned());
+            format!(
+                "{}: {} > {}",
+                field.name,
+                text(field.before),
+                text(field.after)
+            )
+        });
+        std::iter::once(description.title).chain(parts).collect()
+    }
+
+    #[test]
+    fn a_change_of_a_table_has_the_words_of_its_product() {
+        let new = DocumentChange::Insert(data("{id: 1, note: null}"));
+        assert_eq!(
+            write(&orders(), &new),
+            ["New item", "id: - > 1", "note: - > null"]
+        );
+        // The command for a new row of Cassandra does not contain null.
+        assert_eq!(write(&rows(), &new), ["New row", "id: - > 1"]);
+    }
+
+    #[test]
+    fn a_description_shows_null_of_cassandra() {
+        let before = document("{id: 1}", "{id: 1, a: 5, b: null}");
+        let change = DocumentChange::Replace {
+            before: before.clone(),
+            after: data("{id: 1, a: null, b: 2}"),
+        };
+        assert_eq!(
+            write(&rows(), &change),
+            [r#"{"id": 1}"#, "a: 5 > null", "b: null > 2"]
+        );
+        let deletion = DocumentChange::Delete(before);
+        assert_eq!(write(&rows(), &deletion), [r#"{"id": 1}"#, "a: 5 > -"]);
+    }
+
+    #[test]
+    fn the_title_contains_the_complete_key() {
+        let change = DocumentChange::Delete(document(
+            r#"{customer: "a", at: 2}"#,
+            r#"{customer: "a", at: 2, _id: 3}"#,
+        ));
+        assert_eq!(
+            write(&orders(), &change),
+            [r#"{"customer": "a", "at": 2}"#, "_id: 3 > -"]
+        );
+    }
+
+    #[test]
+    fn a_condition_contains_the_complete_key() {
+        let key = data(r#"{customer: "it's", at: 2}"#);
+        assert_eq!(
+            orders().condition(&key).unwrap(),
+            r#""customer" = 'it''s' AND "at" = 2"#
+        );
+        assert_eq!(
+            rows().condition(&key).unwrap(),
+            "customer = 'it''s' AND at = 2"
+        );
+        for key in [r#"{id: Binary("AA==")}"#, "{}"] {
+            assert!(orders().condition(&data(key)).is_err(), "{key}");
+        }
+        assert!(rows().condition(&data("{id: [1]}")).is_err());
+        let products = DocumentChanges(Place::new(PlaceKind::Collection, ["shop", "products"]));
+        assert_eq!(
+            products.condition(&Data::integer(1)).unwrap(),
+            r#"{"_id": 1}"#
+        );
+    }
 }

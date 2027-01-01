@@ -1,16 +1,45 @@
 //! The conditions and the commands that the menu writes, in the languages of the databases.
 
-use yorozu_core::{Data, PlaceKind, store::neo4j::write_condition};
+use yorozu_core::{
+    Data, PlaceKind, StoreKind,
+    store::{cassandra, dynamodb, neo4j::write_condition},
+};
 
 use super::columns::{ADDRESS, Column};
 
 /// The number of neighbors in the graph. More of them do not fit on the screen.
 const NEIGHBOR_LIMIT: usize = 100;
+/// The largest length of a condition in PartiQL or in CQL, in bytes. The user cannot read a
+/// longer one in the field.
+const CONDITION_LIMIT: usize = 1_000;
 
 /// Writes the condition for all documents with a value. `None` means that the documents do not
 /// have the field. Returns nothing if the language has no such condition.
-pub fn condition(kind: PlaceKind, column: &Column, value: Option<&Data>) -> Option<String> {
-    let variable = match kind {
+///
+/// `is_first` tells that the column is the first one of the table. In Cassandra, the first column
+/// is a part of the partition key.
+pub fn condition(
+    store: StoreKind,
+    place: PlaceKind,
+    column: &Column,
+    is_first: bool,
+    value: Option<&Data>,
+) -> Option<String> {
+    match store {
+        StoreKind::DynamoDb => {
+            return in_one_line(dynamodb::write_condition(column.sort_name()?, value)?);
+        }
+        StoreKind::Cassandra => {
+            let is_key = is_first && column.is_key();
+            return in_one_line(cassandra::write_condition(
+                column.sort_name()?,
+                value,
+                is_key,
+            )?);
+        }
+        StoreKind::MongoDb | StoreKind::Redis | StoreKind::Neo4j | StoreKind::Search => {}
+    }
+    let variable = match place {
         PlaceKind::Label => "n",
         PlaceKind::RelationshipType => "r",
         PlaceKind::Index | PlaceKind::Alias | PlaceKind::DataStream => {
@@ -23,13 +52,20 @@ pub fn condition(kind: PlaceKind, column: &Column, value: Option<&Data>) -> Opti
         Column::From => format!("elementId(startNode({variable}))"),
         Column::To => format!("elementId(endNode({variable}))"),
         Column::Labels => return None,
-        Column::Field(name) => {
+        Column::Key(name) | Column::Field(name) => {
             let property = format!("{variable}.{}", name_in_cypher(name));
             return write_condition(&property, value);
         }
     };
     // A new part of the graph has no identifier yet.
     write_condition(&target, Some(value?))
+}
+
+/// Returns a condition that the field can show. The field has one line, and both languages have
+/// no other form for a line break in a text.
+fn in_one_line(condition: String) -> Option<String> {
+    let is_line = !condition.contains(['\n', '\r', '\t']);
+    (is_line && condition.len() <= CONDITION_LIMIT).then_some(condition)
 }
 
 fn document_condition(column: &Column, value: Option<&Data>) -> Option<String> {
@@ -119,7 +155,14 @@ mod tests {
     fn a_document_condition_is_an_object() {
         let write = |value: Option<&Data>| {
             let column = Column::Field("a b".to_owned());
-            condition(PlaceKind::Collection, &column, value).unwrap()
+            condition(
+                StoreKind::MongoDb,
+                PlaceKind::Collection,
+                &column,
+                false,
+                value,
+            )
+            .unwrap()
         };
         assert_eq!(write(Some(&Data::text("x\"y"))), r#"{"a b": "x\"y"}"#);
         assert_eq!(write(Some(&Data::Null)), r#"{"a b": {"$type": "null"}}"#);
@@ -134,7 +177,11 @@ mod tests {
     #[test]
     fn a_search_condition_is_a_query() {
         let write = |name: &str, value: Option<&Data>| {
-            condition(PlaceKind::Index, &Column::Field(name.to_owned()), value)
+            let column = match name {
+                "_id" => Column::Key(name.to_owned()),
+                _ => Column::Field(name.to_owned()),
+            };
+            condition(StoreKind::Search, PlaceKind::Index, &column, false, value)
         };
         let city = Data::text("São \"Paulo\"");
         for (name, value, text) in [
@@ -179,7 +226,57 @@ mod tests {
     }
 
     #[test]
+    fn a_condition_of_a_table_fits_into_the_field() {
+        let write = |store, column: &Column, is_first, value: Option<&Data>| {
+            condition(store, PlaceKind::Table, column, is_first, value)
+        };
+        let (key, other) = (
+            Column::Key("customer".to_owned()),
+            Column::Field("order".to_owned()),
+        );
+        let paid = Data::text("paid");
+        let dynamodb = |column: &Column, value: Option<&Data>| {
+            write(StoreKind::DynamoDb, column, false, value)
+        };
+        assert_eq!(
+            dynamodb(&other, Some(&paid)).unwrap(),
+            r#""order" = 'paid'"#
+        );
+        assert_eq!(dynamodb(&other, None).unwrap(), r#""order" IS MISSING"#);
+        assert_eq!(
+            dynamodb(&other, Some(&Data::Null)).unwrap(),
+            r#""order" IS NULL"#
+        );
+        let cassandra = |column: &Column, is_first, value: Option<&Data>| {
+            write(StoreKind::Cassandra, column, is_first, value)
+        };
+        assert_eq!(
+            cassandra(&key, true, Some(&paid)).unwrap(),
+            "customer = 'paid'"
+        );
+        // The second part of a key does not select a partition.
+        assert_eq!(
+            cassandra(&key, false, Some(&paid)).unwrap(),
+            "customer = 'paid' ALLOW FILTERING"
+        );
+        // A table can be without a key that the app knows.
+        assert_eq!(
+            cassandra(&other, true, Some(&paid)).unwrap(),
+            "\"order\" = 'paid' ALLOW FILTERING"
+        );
+        assert_eq!(cassandra(&other, false, None), None);
+        for text in ["a\nb".to_owned(), "a\tb".to_owned(), "b".repeat(2_000)] {
+            let value = Data::text(text);
+            assert_eq!(dynamodb(&other, Some(&value)), None);
+            assert_eq!(cassandra(&key, true, Some(&value)), None);
+        }
+    }
+
+    #[test]
     fn a_graph_condition_names_the_variable() {
+        let condition = |place, column: &Column, value: Option<&Data>| {
+            condition(StoreKind::Neo4j, place, column, false, value)
+        };
         let write = |kind, column: &str, value: Option<&Data>| {
             condition(kind, &Column::Field(column.to_owned()), value).unwrap()
         };

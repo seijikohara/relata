@@ -17,7 +17,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use yorozu_core::PlaceKind;
+use yorozu_core::{PlaceKind, StoreKind};
 
 use super::{Count, DocumentsTab, Reading, View};
 use crate::{
@@ -38,6 +38,10 @@ use crate::{
 const PANEL_WIDTH: f32 = 340.;
 const PANEL_WIDTHS: (f32, f32) = (240., 640.);
 const HEADER_HEIGHT: f32 = 44.;
+const TABLE_PRICE: &str = "DynamoDB bills the reading of the complete table. Only a condition for \
+                           the partition key reads less.";
+const INDEX_PRICE: &str = "DynamoDB bills the reading of the complete index. Only a condition for \
+                           the partition key reads less.";
 
 impl DocumentsTab {
     /// Returns the number of documents that the sidebar shows.
@@ -58,10 +62,14 @@ impl DocumentsTab {
         };
         let is_special = matches!(
             self.place.kind,
-            PlaceKind::View | PlaceKind::TimeSeries | PlaceKind::Alias | PlaceKind::DataStream
+            PlaceKind::View
+                | PlaceKind::TimeSeries
+                | PlaceKind::Alias
+                | PlaceKind::DataStream
+                | PlaceKind::SecondaryIndex
         );
         let words = self.words;
-        // An index of a search engine belongs to no database.
+        // An index of a search engine and a table of DynamoDB belong to no database.
         let root = (self.place.path.len() > 1).then(|| self.place.root());
         top_bar(HEADER_HEIGHT, cx)
             .gap_x_3()
@@ -173,16 +181,7 @@ impl DocumentsTab {
         if !self.query.filter.trim().is_empty() {
             return format!("No {one}s meet the condition. Change or clear it above.");
         }
-        let place = match self.place.kind {
-            PlaceKind::Label => "No node has this label.",
-            PlaceKind::RelationshipType => "No relationship has this type.",
-            PlaceKind::View => "This view has no documents.",
-            PlaceKind::TimeSeries => "This time series has no documents.",
-            PlaceKind::Index => "This index has no documents.",
-            PlaceKind::Alias => "This alias has no documents.",
-            PlaceKind::DataStream => "This data stream has no documents.",
-            _ => "This collection has no documents.",
-        };
+        let place = self.words.empty;
         if self.refusals.insert.is_none() {
             format!("{place} Select {} to add the first one.", self.words.new)
         } else {
@@ -291,6 +290,15 @@ impl DocumentsTab {
         Some(changes_bar(text, hint, discard, review, cx))
     }
 
+    /// Explains the price of the number, which can be high for a large table.
+    fn count_hint(&self) -> Option<&'static str> {
+        match (self.store.kind(), self.place.kind) {
+            (StoreKind::DynamoDb, PlaceKind::SecondaryIndex) => Some(INDEX_PRICE),
+            (StoreKind::DynamoDb, _) => Some(TABLE_PRICE),
+            _ => None,
+        }
+    }
+
     fn render_count(&self, cx: &mut Context<Self>) -> AnyElement {
         let one = self.words.one;
         match &self.count {
@@ -298,6 +306,7 @@ impl DocumentsTab {
                 .ghost()
                 .xsmall()
                 .label(format!("Count all {one}s"))
+                .when_some(self.count_hint(), Button::tooltip)
                 .on_click(cx.listener(|this, _, window, cx| this.count(window, cx)))
                 .into_any_element(),
             Count::Counting(control) => {

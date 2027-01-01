@@ -6,16 +6,21 @@ use gpui_kit::{Context, Focusable as _, SharedString, Window};
 use yorozu_core::{Data, Document, DocumentChange};
 
 use super::{
-    DocumentsTab, View, documents,
+    DocumentsTab, View,
+    columns::{Column, has_key_fields},
+    documents,
     grid::{Body, Row},
     panel::Subject,
     pending::{Change, Key, copy_of, with_value},
 };
 use crate::ui::{
-    changes::{self, DocumentChanges, ReviewEvent},
+    changes::{self, DocumentChanges, ReviewEvent, align},
     grid::RowMark,
     notices,
 };
+
+const COPIED_KEY: &str = "Change the key before you apply the changes. The server refuses a second \
+                          one with the same key.";
 
 /// A document as the user saw it at the start of an edit. The tab can read the documents again
 /// before the edit ends, so the edit keeps the content that the user saw.
@@ -117,6 +122,26 @@ impl DocumentsTab {
             .map_err(|error| error.to_string())
     }
 
+    /// Returns the new content of a document without the differences that have no effect. The
+    /// fields of DynamoDB and of Cassandra have no order, for example.
+    fn aligned(&self, before: &Arc<Document>, after: Data) -> Data {
+        let kind = self.store.kind();
+        if !has_key_fields(kind) {
+            return after;
+        }
+        let after = align(kind, after, &before.value);
+        let change = DocumentChange::Replace {
+            before: (**before).clone(),
+            after: after.clone(),
+        };
+        // The list explains the reason of a refusal later.
+        let plan = documents(&self.store).and_then(|all| all.plan(&self.place, &[change]));
+        match plan {
+            Ok(plan) if plan.commands.is_empty() => before.value.clone(),
+            _ => after,
+        }
+    }
+
     /// Replaces the content of a document. The user learns whether the document changed after
     /// the start of the edit.
     ///
@@ -130,7 +155,11 @@ impl DocumentsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let value = Arc::new(self.settled(value, matches!(origin.key, Key::New(_)))?);
+        let value = self.settled(value, matches!(origin.key, Key::New(_)))?;
+        let value = Arc::new(match &origin.before {
+            Some(before) => self.aligned(before, value),
+            None => value,
+        });
         let change = match (&origin.key, &origin.before) {
             (Key::New(number), _) => Change::Added {
                 number: *number,
@@ -231,7 +260,7 @@ impl DocumentsTab {
     /// Opens the text of a new document.
     pub fn insert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(reason) = self.refusals.insert.clone() {
-            let title = format!("Cannot add a {}", self.words.one);
+            let title = format!("Cannot add {}", self.words.an);
             notices::inform(title, reason, window, cx);
         } else if self.settle(window, cx) {
             self.view = View::Documents;
@@ -240,22 +269,34 @@ impl DocumentsTab {
         }
     }
 
-    /// Adds a copy of each selected document.
+    /// Adds a copy of each selected document. The user writes the key of a copy if the database
+    /// does not assign one.
     pub(super) fn duplicate_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settle(window, cx) {
             return;
         }
+        let keeps_key = has_key_fields(self.store.kind());
         let copies: Vec<Data> = self
             .selected_rows(cx)
             .iter()
-            .map(|row| copy_of(&row.value))
+            .map(|row| match keeps_key {
+                true => (*row.value).clone(),
+                false => copy_of(&row.value),
+            })
             .collect();
         if copies.is_empty() {
             return;
         }
-        if let Err(reason) = self.add(copies, window, cx) {
-            let title = format!("Cannot copy the {}s", self.words.one);
-            notices::inform(title, reason, window, cx);
+        match self.add(copies, window, cx) {
+            Ok(()) if keeps_key => {
+                let title = format!("Each new {} has the key of its original", self.words.one);
+                notices::inform(title, COPIED_KEY, window, cx);
+            }
+            Ok(()) => {}
+            Err(reason) => {
+                let title = format!("Cannot copy the {}s", self.words.one);
+                notices::inform(title, reason, window, cx);
+            }
         }
     }
 
@@ -303,6 +344,11 @@ impl DocumentsTab {
         }
     }
 
+    /// Returns whether a value of a column can be null. A part of a key always has a value.
+    pub(super) fn accepts_null(&self, column: &Column) -> bool {
+        !(has_key_fields(self.store.kind()) && column.is_key())
+    }
+
     /// Replaces the selected values with `null`. Neo4j has no such value, so a property
     /// disappears.
     pub(super) fn set_null(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -322,6 +368,9 @@ impl DocumentsTab {
                 for column in &columns {
                     if let Some(reason) = self.refusal(&row, Some(column)) {
                         return Err(reason);
+                    }
+                    if !self.accepts_null(column) {
+                        return Err(format!("The key of {} needs a value.", self.words.an).into());
                     }
                     let name = column.sort_name().unwrap_or_default();
                     value = with_value(&value, name, null.clone());

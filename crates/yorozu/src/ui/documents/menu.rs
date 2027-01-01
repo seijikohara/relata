@@ -62,7 +62,10 @@ pub(super) fn build(
             PopupMenuItem::new(label).on_click(move |_, window, cx| copy(text(), &name, window, cx))
         };
         let (value, document) = (target.value.clone(), target.document.clone());
-        let condition = commands::condition(place, &target.column, target.value.as_ref());
+        let is_first = state.content.columns.list().first() == Some(&target.column);
+        let condition =
+            commands::condition(kind, place, &target.column, is_first, target.value.as_ref());
+        let can_remove = can_change && state.accepts_null(&target.column);
         let graph = commands::graph(&target.document);
         let edited = target.key.clone();
         let menu = menu
@@ -76,7 +79,7 @@ pub(super) fn build(
                 })
                 .disabled(!can_change),
             )
-            .menu_with_enable(null, Box::new(SetNull), can_change)
+            .menu_with_enable(null, Box::new(SetNull), can_remove)
             .separator()
             .item({
                 let is_missing = condition.is_none();

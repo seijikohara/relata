@@ -17,7 +17,7 @@ use yorozu_core::ChangeKind;
 
 use super::{
     Conflict, Current, Description, Direction, End, FieldChange, Review, SHOWN_CHANGES, State,
-    Subject, separator,
+    Subject, script,
 };
 use crate::{
     assets::IconName,
@@ -272,7 +272,7 @@ impl<S: Subject> Review<S> {
             explanations.push(UNDO);
         }
         let copy_all = cx.listener(move |this, _, window, cx| {
-            let text = this.plan.commands.join(separator(kind));
+            let text = script(&this.plan.commands, kind);
             copy(text, "the commands", window, cx);
         });
         let notes = self.plan.notes.iter().enumerate();

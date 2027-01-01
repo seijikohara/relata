@@ -10,6 +10,7 @@ mod documents;
 mod keys;
 mod render;
 mod send;
+mod unordered;
 
 use std::{rc::Rc, sync::Arc};
 
@@ -30,6 +31,7 @@ use yorozu_core::{
 pub use documents::DocumentChanges;
 pub(in crate::ui) use documents::{changed_fields, stored_form};
 pub use keys::{KeyChanges, period};
+pub(in crate::ui) use unordered::{align, sorted};
 
 use send::{Conflict, Outcome, send};
 
@@ -330,19 +332,23 @@ fn excerpt(commands: &[String], kind: StoreKind) -> (String, Option<String>) {
     } else {
         is_cut.then(|| "The text shows only the start of long commands.".to_owned())
     };
-    (shown.join(separator(kind)), note)
+    (script(&shown, kind), note)
 }
 
-/// Returns the space between two commands. A Redis command has only one line.
-fn separator(kind: StoreKind) -> &'static str {
-    match kind {
-        StoreKind::Redis => "\n",
-        StoreKind::MongoDb
-        | StoreKind::Neo4j
-        | StoreKind::Search
-        | StoreKind::DynamoDb
-        | StoreKind::Cassandra => "\n\n",
+/// Writes the commands as one text for a console.
+fn script(commands: &[String], kind: StoreKind) -> String {
+    let (end, space) = match kind {
+        // A command has only one line.
+        StoreKind::Redis => ("", "\n"),
+        StoreKind::MongoDb | StoreKind::Neo4j | StoreKind::Search => ("", "\n\n"),
+        // The console finds the end of a statement only with a semicolon.
+        StoreKind::DynamoDb | StoreKind::Cassandra => (";", "\n\n"),
+    };
+    let text = commands.join(&format!("{end}{space}"));
+    if text.is_empty() {
+        return text;
     }
+    text + end
 }
 
 fn show<S: Subject>(
@@ -685,6 +691,20 @@ impl<S: Subject> Review<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_console_runs_the_text_of_the_commands() {
+        let commands = ["DELETE a", "DELETE b"].map(str::to_owned);
+        for (kind, text) in [
+            (StoreKind::DynamoDb, "DELETE a;\n\nDELETE b;"),
+            (StoreKind::Cassandra, "DELETE a;\n\nDELETE b;"),
+            (StoreKind::MongoDb, "DELETE a\n\nDELETE b"),
+            (StoreKind::Redis, "DELETE a\nDELETE b"),
+        ] {
+            assert_eq!(script(&commands, kind), text);
+            assert_eq!(script(&[], kind), "");
+        }
+    }
 
     #[test]
     fn the_text_of_the_commands_has_a_limit() {

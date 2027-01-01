@@ -309,7 +309,7 @@ impl DocumentsTab {
                 .into_any_element();
         }
         let Some(row) = self.selected_row(cx) else {
-            let text = format!("Select a {} to see all of its fields.", self.words.one);
+            let text = format!("Select {} to see all of its fields.", self.words.an);
             return panel.child(caption(text, cx).p_4()).into_any_element();
         };
         let refusal = self.document_refusal(&row.key);
