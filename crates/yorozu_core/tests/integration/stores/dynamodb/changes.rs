@@ -145,6 +145,45 @@ fn a_conflict_changes_nothing() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
+fn a_deletion_keeps_the_new_attributes_of_another_user() {
+    let server = TestServer::shared();
+    let place = server.create("extended");
+    let store = server.open();
+    insert(&store, &place, parse(r#"{"id": "1"}"#));
+    insert(&store, &place, parse(r#"{"id": "2", "n": 1}"#));
+    let one = find(&store, &place, "1").unwrap();
+    let two = find(&store, &place, "2").unwrap();
+    let new = DocumentChange::Insert(parse(r#"{"id": "3", "n": 1}"#));
+    let undo = apply_all(&store, &place, &[new]);
+    // Another user adds an attribute to two of the items.
+    server.put(
+        "extended",
+        r#"{"id": {"S": "2"}, "n": {"N": "1"}, "new": {"S": "x"}}"#,
+    );
+    server.put(
+        "extended",
+        r#"{"id": {"S": "3"}, "n": {"N": "1"}, "new": {"S": "x"}}"#,
+    );
+    let start = contents(&store, &place);
+    let deletions = [
+        DocumentChange::Delete(one.clone()),
+        DocumentChange::Delete(two),
+    ];
+    for (changes, id) in [(&deletions[..], "2"), (&undo, "3")] {
+        let error = apply(&store, &place, changes).unwrap_err();
+        let expected = format!(r#"the item {{"id": "{id}"}}"#);
+        assert_eq!(error, Error::Conflict(expected));
+        assert_eq!(contents(&store, &place), start);
+    }
+    // The user sees the current version, and deletes it.
+    let two = find(&store, &place, "2").unwrap();
+    let deletions = [DocumentChange::Delete(one), DocumentChange::Delete(two)];
+    apply_all(&store, &place, &deletions);
+    assert_eq!(contents(&store, &place).len(), 1);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
 fn many_changes_need_several_requests() {
     let server = TestServer::shared();
     let place = server.create("batches");

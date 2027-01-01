@@ -4,6 +4,7 @@ mod access;
 mod api;
 mod apply;
 mod changes;
+mod compare;
 mod condition;
 mod console;
 mod documents;

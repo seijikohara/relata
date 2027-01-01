@@ -3,6 +3,7 @@
 use super::{
     ChangeReport, DocumentChange, DynamoStore, Permit, Place,
     changes::{self, Draft, batches, drafts, undo},
+    compare::Deletion,
     failure::Rejection,
     request::Write,
 };
@@ -26,13 +27,28 @@ impl DynamoStore {
             let mut failure = None;
             let mut sent = 0;
             for batch in &batches {
+                let deletions: Vec<Deletion> = batch
+                    .iter()
+                    .filter_map(|&position| match &changes[position] {
+                        DocumentChange::Delete(seen) => Some(Deletion {
+                            position,
+                            draft: drafts[position].as_ref()?,
+                            seen,
+                        }),
+                        _ => None,
+                    })
+                    .collect();
                 let batch: Vec<&Draft> = batch
                     .iter()
                     .filter_map(|&index| drafts[index].as_ref())
                     .collect();
                 let requests: Vec<_> = batch.iter().map(|draft| &draft.request).collect();
-                let result = match Write::transaction(&requests, permit) {
-                    Ok(request) => work.write(&request).await,
+                let result = match work.find_extended(place.name(), &keys, &deletions).await {
+                    Ok(None) => match Write::transaction(&requests, permit) {
+                        Ok(request) => work.write(&request).await,
+                        Err(error) => Err(error),
+                    },
+                    Ok(Some(deletion)) => Err(Error::Conflict(deletion.draft.subject.clone())),
                     Err(error) => Err(error),
                 };
                 match result {

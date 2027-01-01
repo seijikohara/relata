@@ -122,6 +122,12 @@ impl Read {
         Self::new("Scan", &scan(table, index, part))
     }
 
+    /// Reads the current version of items by their keys. The server accepts up to 100 keys.
+    pub fn items(table: &str, keys: &[Value]) -> Self {
+        let items = json!({ table: {"Keys": keys, "ConsistentRead": true} });
+        Self::new("BatchGetItem", &json!({ "RequestItems": items }))
+    }
+
     /// Counts the items of a table or of an index.
     pub fn count(table: &str, index: Option<&str>, part: Part<'_>) -> Self {
         let mut body = scan(table, index, part);
