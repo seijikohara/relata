@@ -36,9 +36,9 @@ pub fn send<S: Subject>(
         .and_then(|permit| subject.apply(store, &request.changes, permit, control));
     let report = result.unwrap_or_else(|error| ChangeReport {
         applied: 0,
-        failure: Some(error),
         // A server without a transaction stops at the first change.
-        refused: (!is_atomic).then_some(0),
+        refused: (!is_atomic && is_refusal(&error)).then_some(0),
+        failure: Some(error),
         undo: Vec::new(),
     });
     let conflicts = match report.failure {
@@ -52,6 +52,15 @@ pub fn send<S: Subject>(
         _ => Vec::new(),
     };
     Outcome { report, conflicts }
+}
+
+/// Returns whether an error can have its cause in a change. The other errors occur before the
+/// server receives a change, or do not tell whether the server performed it.
+fn is_refusal(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Conflict(_) | Error::NotPossible(_) | Error::Server(_)
+    )
 }
 
 /// Reads the present content for the changes at some positions.

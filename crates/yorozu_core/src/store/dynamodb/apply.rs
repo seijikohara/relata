@@ -79,8 +79,9 @@ impl DynamoStore {
             // The changes before the first one of the next request are complete.
             Some(next) => next.first().copied().unwrap_or_default(),
         };
+        // An error of several requests would belong to the first change.
         if let Some(error) = &failure
-            && sent == 0
+            && batches.len() == 1
             && refused.is_none()
         {
             return Err(error.clone());

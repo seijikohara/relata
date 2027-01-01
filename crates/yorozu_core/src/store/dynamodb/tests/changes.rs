@@ -109,6 +109,18 @@ fn another_reason_names_the_item_too() {
 }
 
 #[test]
+fn a_failure_without_reasons_belongs_to_no_change() {
+    let host = changing(|_| failed("AccessDeniedException"));
+    let changes: Vec<DocumentChange> = (0..101).map(insert).collect();
+    let report = apply(&host, &changes, &Control::default()).unwrap();
+    assert_eq!((report.applied, report.refused), (0, None));
+    assert_eq!(report.undo, []);
+    assert!(matches!(report.failure, Some(Error::Server(_))));
+    let error = apply(&host, &changes[..2], &Control::default()).unwrap_err();
+    assert_eq!(report.failure, Some(error));
+}
+
+#[test]
 fn a_later_request_can_fail() {
     let count = AtomicUsize::new(0);
     let host = changing(move |_| match count.fetch_add(1, SeqCst) {
@@ -334,8 +346,13 @@ fn a_request_has_one_result_for_all_its_changes() {
     assert_eq!((report.applied, report.refused), (100, None));
     assert_eq!(report.undo.len(), 100);
     // The first request has the same end.
-    let error = apply(&host, &changes, &Control::default()).unwrap_err();
-    assert!(matches!(error, Error::Unclear(_)), "{error:?}");
+    let report = apply(&host, &changes, &Control::default()).unwrap();
+    assert!(
+        matches!(report.failure, Some(Error::Unclear(_))),
+        "{:?}",
+        report.failure
+    );
+    assert_eq!((report.applied, report.refused), (0, None));
 }
 
 /// Applies changes, and cancels them during the request with a number. The server never answers
@@ -373,16 +390,16 @@ fn a_missing_answer_keeps_the_earlier_results() {
         let first = scope.spawn(|| apply_without_an_end(changes(), OPERATION, 0));
         // The server did not receive the deletion.
         let compared = scope.spawn(|| apply_without_an_end(vec![delete(1)], COMPARISON, 0));
-        let report = later.join().unwrap().unwrap();
-        assert!(
-            matches!(report.failure, Some(Error::Unclear(_))),
-            "{:?}",
-            report.failure
-        );
-        assert_eq!((report.applied, report.refused), (100, None));
-        assert_eq!(report.undo.len(), 100);
-        let error = first.join().unwrap().unwrap_err();
-        assert!(matches!(error, Error::Unclear(_)), "{error:?}");
+        for (work, applied) in [(later, 100), (first, 0)] {
+            let report = work.join().unwrap().unwrap();
+            assert!(
+                matches!(report.failure, Some(Error::Unclear(_))),
+                "{:?}",
+                report.failure
+            );
+            assert_eq!((report.applied, report.refused), (applied, None));
+            assert_eq!(report.undo.len(), applied);
+        }
         let error = compared.join().unwrap().unwrap_err();
         assert_eq!(error, Error::Canceled);
     });

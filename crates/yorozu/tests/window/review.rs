@@ -752,7 +752,8 @@ fn the_list_explains_a_failure_without_a_conflict(cx: &mut TestAppContext) {
     const REFUSED: &str = "The server refused the change.";
     const STOPPED: &str = "The server stopped during the change.";
     let mut desk = Desk::new(cx);
-    let old = read(&desk.open_catalog());
+    let server = desk.open_catalog();
+    let old = read(&server);
     let failures = [
         (Some(1), Error::NotPossible("No.".to_owned()), Some(REFUSED)),
         (Some(1), Error::Incomplete("No.".to_owned()), Some(STOPPED)),
@@ -774,6 +775,20 @@ fn the_list_explains_a_failure_without_a_conflict(cx: &mut TestAppContext) {
             let expected = explanation.filter(|_| index == 1);
             assert_eq!(found, expected, "{index} {row}");
         }
+        desk.click("close-changes");
+    }
+    // The server received no change before a rejected sign-in.
+    for (error, explains) in [
+        (Error::NotPossible("No.".to_owned()), true),
+        (Error::Authentication("No.".to_owned()), false),
+    ] {
+        server.fail_next(Request::Apply, error);
+        let subject = Interrupted::new(3, Error::Canceled);
+        let changes = old.iter().map(|product| stock(product, 900)).collect();
+        desk.review(CATALOG, subject, changes);
+        desk.click("apply-changes");
+        let row = desk.change(0).unwrap();
+        assert_eq!(row.ends_with(REFUSED), explains, "{row}");
         desk.click("close-changes");
     }
 }
