@@ -41,6 +41,11 @@ const OTHER_WRITES: [&str; 10] = [
 const DEFINITIONS: [&str; 9] = [
     "CREATE", "ALTER", "DROP", "RENAME", "COMMENT", "GRANT", "REVOKE", "DENY", "REASSIGN",
 ];
+/// The words that start a statement after which an object can have another name, or a table
+/// no rows.
+const NAME_CHANGES: [&str; 5] = ["CREATE", "ALTER", "DROP", "RENAME", "TRUNCATE"];
+/// The reserved words of SQL Server among [`NAME_CHANGES`].
+const SQL_SERVER_NAME_CHANGES: [&str; 4] = ["CREATE", "ALTER", "DROP", "TRUNCATE"];
 /// The reserved words of SQL Server for a statement with an unclear effect.
 const SQL_SERVER_UNKNOWN: [&str; 16] = [
     "EXEC",
@@ -156,6 +161,24 @@ pub fn classify(dialect: Dialect, text: &str) -> StatementKind {
         most_serious = most_serious.max(Some(classify_from(code, 0)));
     });
     most_serious.unwrap_or(StatementKind::Unknown)
+}
+
+/// Decides whether the text can add, rename, or remove an object such as a table. An app then
+/// reads the names in the database again.
+///
+/// `TRUNCATE` counts too, because an app can show the number of rows next to the name. The
+/// function does not find a change in a procedure, and no table of `SELECT INTO`.
+#[must_use]
+pub fn changes_names(dialect: Dialect, text: &str) -> bool {
+    let mut changes = false;
+    for_each_statement(dialect, text, |code| {
+        // SQL Server needs no separator between two statements, and has "IF" before one.
+        let has_later_change =
+            || (1..code.len()).any(|index| code.is_any(index, &SQL_SERVER_NAME_CHANGES));
+        changes |=
+            code.is_any(0, &NAME_CHANGES) || dialect == Dialect::SqlServer && has_later_change();
+    });
+    changes
 }
 
 /// Decides what the statement does that starts at the index.

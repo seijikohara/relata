@@ -15,6 +15,9 @@ pub struct OpenStore {
     /// The places that the app read. The key is the place that contains them. The
     /// outermost places have the key `None`.
     lists: HashMap<Option<Place>, PlaceList>,
+    /// The outermost place that the app uses if the connection selects none. It stays the same
+    /// while it exists, also after the user creates a place before it.
+    first: Option<Place>,
     pub(super) permission: Permission,
 }
 
@@ -26,6 +29,9 @@ pub struct PlaceList {
     pub is_reading: bool,
     /// The reason why the app cannot read the names.
     pub problem: Option<SharedString>,
+    /// Whether the names can have changed after the start of the reading, so the app reads
+    /// them once more.
+    is_outdated: bool,
 }
 
 impl OpenStore {
@@ -33,6 +39,7 @@ impl OpenStore {
         Self {
             store: Arc::new(store),
             lists: HashMap::new(),
+            first: None,
             permission: Permission::default(),
         }
     }
@@ -73,12 +80,23 @@ impl OpenStore {
             StoreKind::Cassandra => PlaceKind::Namespace,
             StoreKind::Search | StoreKind::DynamoDb => return None,
         };
-        if let Some(name) = self.store.info().database {
-            return Some(Place::new(kind, [name]));
+        match self.store.info().database {
+            Some(name) => Some(Place::new(kind, [name])),
+            None => self.first.clone(),
         }
-        let entries = self.places(None)?.entries.as_ref()?;
-        let entry = entries.iter().find(|entry| !entry.is_system)?;
-        Some(entry.place.clone())
+    }
+
+    /// Selects the first place that does not belong to the product, unless the previous one
+    /// still exists.
+    fn update_first(&mut self, entries: &[PlaceEntry]) {
+        let mut places = entries
+            .iter()
+            .filter(|entry| !entry.is_system)
+            .map(|entry| &entry.place);
+        let first = self.first.as_ref();
+        if !places.clone().any(|place| Some(place) == first) {
+            self.first = places.next().cloned();
+        }
     }
 
     /// Returns whether a command would create the database. Only MongoDB creates a
@@ -113,13 +131,15 @@ impl Connections {
         self.finish(id.to_owned().into(), Opened::Store(store), cx);
     }
 
-    /// Reads the places in another place, or the outermost places without `parent`.
+    /// Reads the places in another place, or the outermost places without `parent`. During
+    /// another reading of the same places, the app reads once more at its end.
     pub fn read_places(&mut self, id: &str, parent: Option<Place>, cx: &mut Context<Self>) {
         let Some(open) = self.store_mut(id) else {
             return;
         };
         let list = open.lists.entry(parent.clone()).or_default();
         if std::mem::replace(&mut list.is_reading, true) {
+            list.is_outdated = true;
             return;
         }
         let store = open.store.clone();
@@ -153,14 +173,22 @@ impl Connections {
             return;
         };
         let is_outermost = parent.is_none();
-        let list = open.lists.entry(parent).or_default();
+        let list = open.lists.entry(parent.clone()).or_default();
         list.is_reading = false;
+        let is_outdated = std::mem::take(&mut list.is_outdated);
         match result {
             Ok(entries) => {
-                list.entries = Some(entries.into());
+                list.entries = Some(entries.as_slice().into());
                 list.problem = None;
+                if is_outermost {
+                    open.update_first(&entries);
+                }
             }
             Err(error) => list.problem = Some(error.to_string().into()),
+        }
+        if is_outdated {
+            self.read_places(id, parent, cx);
+            return;
         }
         if !is_outermost {
             return;
@@ -177,10 +205,17 @@ impl Connections {
             .filter(|place| first.as_ref() == Some(*place) || open.places(Some(*place)).is_some())
             .cloned()
             .collect();
-        open.lists.retain(|parent, _| match parent {
-            Some(parent) => places.contains(parent),
-            None => true,
-        });
+        // A place that does not exist any more can return. Its row is then open as before, so
+        // the app keeps the list without its names.
+        for (parent, list) in &mut open.lists {
+            if parent
+                .as_ref()
+                .is_some_and(|parent| !places.contains(parent))
+            {
+                list.entries = None;
+                list.problem = None;
+            }
+        }
         for place in places {
             self.read_places(id, Some(place), cx);
         }

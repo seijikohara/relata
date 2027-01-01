@@ -3,7 +3,7 @@
 mod places;
 
 use std::{
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use yorozu_core::{
     Catalog, ColumnDefinition, Connection, Control, DataStore, DatabaseKind, Engine, Error,
-    ForeignKey, Password, Profile, Relation, Routine, Schema, ServerInfo, TableName,
+    ForeignKey, Password, Profile, Relation, Routine, Schema, ServerInfo, Session, TableName,
 };
 
 pub use self::places::{OpenStore, PlaceList};
@@ -73,7 +73,23 @@ pub struct Open {
     pub catalog: Catalog,
     /// The reason why the app cannot read the schemas.
     pub problem: Option<SharedString>,
+    /// The schema that the app uses if the connection selects none. It stays the same while
+    /// it exists, also after the user creates a schema before it.
+    first: Option<String>,
+    reading: Reading,
+    /// The sessions that changed the names in a transaction that is still open.
+    uncommitted: Vec<Weak<Session>>,
     permission: Permission,
+}
+
+/// Whether the app reads the names now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Reading {
+    #[default]
+    Idle,
+    Running,
+    /// The names can have changed after the start, so the app reads them once more.
+    Outdated,
 }
 
 /// The time in which a protected connection accepts changes.
@@ -237,7 +253,13 @@ impl Open {
         schemas
             .clone()
             .find(|entry| Some(entry.schema.name.as_str()) == name)
-            .or_else(|| schemas.find(|entry| !entry.schema.is_system))
+            .or_else(|| schemas.find(|entry| Some(&entry.schema.name) == self.first.as_ref()))
+    }
+
+    /// Creates the names for the completion without the content of the schemas.
+    fn empty_catalog(connection: &Connection) -> Catalog {
+        let schema = default_schema_name(connection).map(str::to_owned);
+        Catalog::new(connection.engine(), schema.into_iter().collect())
     }
 }
 
@@ -422,16 +444,16 @@ impl Connections {
             return;
         };
         entry.state = match opened {
-            Opened::Sql(connection) => {
-                let schema = default_schema_name(&connection).map(str::to_owned);
-                State::Open(Open {
-                    catalog: Catalog::new(connection.engine(), schema.into_iter().collect()),
-                    connection: Arc::new(connection),
-                    schemas: Vec::new(),
-                    problem: None,
-                    permission: Permission::default(),
-                })
-            }
+            Opened::Sql(connection) => State::Open(Open {
+                catalog: Open::empty_catalog(&connection),
+                connection: Arc::new(connection),
+                schemas: Vec::new(),
+                problem: None,
+                first: None,
+                reading: Reading::default(),
+                uncommitted: Vec::new(),
+                permission: Permission::default(),
+            }),
             Opened::Store(store) => State::Store(OpenStore::new(store)),
         };
         self.refresh(&id, cx);
@@ -519,28 +541,82 @@ impl Connections {
         cx.notify();
     }
 
-    /// Reads the names in the database again.
+    /// Reads the names in the database again. The previous names stay until the answer. During
+    /// another reading, the app reads once more at its end.
     pub fn refresh(&mut self, id: &str, cx: &mut Context<Self>) {
         self.read_places(id, None, cx);
-        let Some(open) = self.open(id) else {
+        let Some(open) = self.open_mut(id) else {
             return;
         };
+        if open.reading != Reading::Idle {
+            open.reading = Reading::Outdated;
+            return;
+        }
+        open.reading = Reading::Running;
         let connection = open.connection.clone();
         let id = ConnectionId::from(id.to_owned());
         cx.spawn(async move |this, cx| {
-            let reading = cx.background_spawn({
-                let connection = connection.clone();
-                async move { connection.main().schemas(&Control::default()) }
-            });
-            let result = reading.await;
-            let names = this.update(cx, |this, cx| {
-                this.set_schemas(&id, &connection, result, cx)
-            });
-            for name in names.unwrap_or_default() {
-                read_schema(&this, &id, &connection, name, cx).await;
+            loop {
+                let reading = cx.background_spawn({
+                    let connection = connection.clone();
+                    async move { connection.main().schemas(&Control::default()) }
+                });
+                let result = reading.await;
+                let names = this.update(cx, |this, cx| {
+                    this.set_schemas(&id, &connection, result, cx)
+                });
+                for name in names.unwrap_or_default() {
+                    read_schema(&this, &id, &connection, name, cx).await;
+                }
+                let repeats = this.update(cx, |this, _| this.finish_reading(&id, &connection));
+                if !repeats.unwrap_or(false) {
+                    break;
+                }
             }
         })
         .detach();
+    }
+
+    /// Ends a reading of the names. Returns whether the names can have changed meanwhile.
+    fn finish_reading(&mut self, id: &str, connection: &Arc<Connection>) -> bool {
+        let Some(open) = self.open_mut(id).filter(|open| open.is(connection)) else {
+            return false;
+        };
+        let repeats = open.reading == Reading::Outdated;
+        open.reading = if repeats {
+            Reading::Running
+        } else {
+            Reading::Idle
+        };
+        repeats
+    }
+
+    /// Reads the names again after statements of an editor changed them.
+    ///
+    /// The main session does not see the changes of an open transaction, and can wait for its
+    /// locks. The app therefore reads the names after the end of the transaction. Call the
+    /// function after each run and after the end of a transaction.
+    pub fn follow_session(
+        &mut self,
+        id: &str,
+        session: &Arc<Session>,
+        changed_names: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open_mut(id) else {
+            return;
+        };
+        let count = open.uncommitted.len();
+        let own = Arc::downgrade(session);
+        open.uncommitted.retain(|other| !other.ptr_eq(&own));
+        if !changed_names && open.uncommitted.len() == count {
+            return;
+        }
+        if session.is_in_transaction() {
+            open.uncommitted.push(own);
+        } else {
+            self.refresh(id, cx);
+        }
     }
 
     /// Reads the names in a schema that the app did not read at the start.
@@ -582,9 +658,6 @@ impl Connections {
             }
         };
         open.problem = None;
-        for schema in &schemas {
-            open.catalog.add_schema(&schema.name);
-        }
         let mut previous = std::mem::take(&mut open.schemas);
         open.schemas = schemas
             .into_iter()
@@ -592,25 +665,46 @@ impl Connections {
                 let position = previous
                     .iter()
                     .position(|entry| entry.schema.name == schema.name);
+                let known = position.map(|position| previous.remove(position));
                 SchemaEntry {
-                    content: position.and_then(|position| previous.remove(position).content),
                     schema,
-                    is_reading: false,
+                    is_reading: known.as_ref().is_some_and(|entry| entry.is_reading),
+                    content: known.and_then(|entry| entry.content),
                 }
             })
             .collect();
-        let first = open.default_schema().map(|entry| entry.schema.name.clone());
+        // The completion forgets the schemas that do not exist any more. The app reads the
+        // content of the other ones next.
+        if !previous.is_empty() {
+            open.catalog = Open::empty_catalog(connection);
+        }
+        for entry in &open.schemas {
+            open.catalog.add_schema(&entry.schema.name);
+        }
+        let user_schemas = open.schemas.iter().filter(|entry| !entry.schema.is_system);
+        let names: Vec<&String> = user_schemas.map(|entry| &entry.schema.name).collect();
+        if !open
+            .first
+            .as_ref()
+            .is_some_and(|first| names.contains(&first))
+        {
+            open.first = names.first().map(|name| (*name).clone());
+        }
+        let is_known = |entry: &SchemaEntry| entry.is_reading || entry.content.is_some();
+        let first = open.default_schema();
+        let first_name = first.map(|entry| &entry.schema.name);
         let others = open
             .schemas
             .iter()
-            .filter(|entry| !entry.schema.is_system || entry.content.is_some())
-            .map(|entry| entry.schema.name.clone())
-            .filter(|name| Some(name) != first.as_ref());
+            .filter(|entry| !entry.schema.is_system || is_known(entry))
+            .filter(|entry| Some(&entry.schema.name) != first_name);
+        // The user can have opened a schema after the limit.
         first
-            .clone()
             .into_iter()
             .chain(others)
-            .take(SCHEMA_LIMIT)
+            .enumerate()
+            .filter(|(position, entry)| *position < SCHEMA_LIMIT || is_known(entry))
+            .map(|(_, entry)| entry.schema.name.clone())
             .collect()
     }
 

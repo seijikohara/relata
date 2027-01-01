@@ -9,7 +9,7 @@ use gpui_kit::{
 use yorozu_core::{
     Connection, Control, Cursor, Error, Notice, Outcome, ScriptStatement, Session, plan_script,
 };
-use yorozu_sql::{mask_failed_statement, mask_message, mask_secrets};
+use yorozu_sql::{changes_names, mask_failed_statement, mask_message, mask_secrets};
 
 use super::{
     Activity, Question, Shown, SqlEvent, SqlTab,
@@ -126,8 +126,12 @@ impl SqlTab {
             else {
                 return;
             };
-            run_all(session, statements, limit, control, &this, cx).await;
-            let _ = this.update(cx, |this, cx| this.finish(cx));
+            let changed_names =
+                run_all(session.clone(), statements, limit, control, &this, cx).await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish(cx);
+                this.follow_names(&session, changed_names, cx);
+            });
         })
         .detach();
     }
@@ -145,6 +149,15 @@ impl SqlTab {
     fn finish(&mut self, cx: &mut Context<Self>) {
         self.activity = Activity::Idle;
         cx.notify();
+    }
+
+    /// Updates the names in the sidebar after a run or after the end of a transaction.
+    fn follow_names(&self, session: &Arc<Session>, changed_names: bool, cx: &mut Context<Self>) {
+        if let Some(id) = self.id.clone() {
+            self.connections.update(cx, |connections, cx| {
+                connections.follow_session(&id, session, changed_names, cx);
+            });
+        }
     }
 
     /// Adds the results of a statement. Returns whether the next one can run.
@@ -443,11 +456,14 @@ impl SqlTab {
             ("Rolling back…", "The changes are discarded")
         };
         self.start(label, cx);
-        let ending = cx.background_spawn(async move {
-            if keeps_changes {
-                session.commit()
-            } else {
-                session.roll_back()
+        let ending = cx.background_spawn({
+            let session = session.clone();
+            async move {
+                if keeps_changes {
+                    session.commit()
+                } else {
+                    session.roll_back()
+                }
             }
         });
         cx.spawn(async move |this, cx| {
@@ -460,6 +476,7 @@ impl SqlTab {
                 this.log.push(line);
                 this.shown = Shown::Log;
                 this.finish(cx);
+                this.follow_names(&session, false, cx);
             });
         })
         .detach();
@@ -497,6 +514,8 @@ async fn prepare_session(
     .flatten()
 }
 
+/// Runs the statements until the first error. Returns whether one of them can have changed the
+/// names in the database.
 async fn run_all(
     session: Arc<Session>,
     statements: Vec<ScriptStatement>,
@@ -504,7 +523,9 @@ async fn run_all(
     control: Control,
     this: &WeakEntity<SqlTab>,
     cx: &mut AsyncWindowContext,
-) {
+) -> bool {
+    let dialect = session.engine().dialect();
+    let mut changed_names = false;
     for batch in statements.chunk_by(|first, second| first.batch == second.batch) {
         for statement in (0..batch[0].repeat).flat_map(|_| batch) {
             let (session, control) = (session.clone(), control.clone());
@@ -520,14 +541,17 @@ async fn run_all(
                 }
             });
             let finished = running.await;
+            changed_names |=
+                finished.result.is_ok() && changes_names(dialect, &statement.statement.text);
             let can_continue = this.update_in(cx, |this, window, cx| {
                 this.receive(statement, finished, window, cx)
             });
             if !can_continue.unwrap_or(false) {
-                return;
+                return changed_names;
             }
         }
     }
+    changed_names
 }
 
 fn more(cursor: Cursor, limit: usize, control: &Control) -> (Collected, Result<Outcome, Error>) {

@@ -146,11 +146,10 @@ impl ConsoleTab {
         };
         let control = destination.control.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
-            let place = destination.place.clone();
             let has_changes = run_all(commands, destination, &this, cx).await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(place) = place.filter(|_| has_changes) {
-                    this.find_created(&place, cx);
+                if has_changes {
+                    this.read_names(cx);
                 }
                 this.finish(cx);
             });
@@ -158,11 +157,12 @@ impl ConsoleTab {
         self.start("Running…", control, task, cx);
     }
 
-    /// Reads the databases again if a change can have created the selected one.
-    fn find_created(&self, place: &Place, cx: &mut Context<Self>) {
-        if let Some(id) = self.id.clone().filter(|_| self.is_missing(place, cx)) {
+    /// Reads the names in the sidebar again. Each change can create or remove a name: MongoDB
+    /// creates a collection with its first document.
+    fn read_names(&self, cx: &mut Context<Self>) {
+        if let Some(id) = self.id.clone() {
             self.connections
-                .update(cx, |connections, cx| connections.read_places(&id, None, cx));
+                .update(cx, |connections, cx| connections.refresh(&id, cx));
         }
     }
 
