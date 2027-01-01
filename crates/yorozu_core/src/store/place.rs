@@ -20,7 +20,7 @@ pub enum PlaceKind {
     Collection,
     /// A collection of measurements with a time.
     TimeSeries,
-    /// The stored result of a query on a collection.
+    /// The stored result of a query on a collection or a table.
     View,
     /// A numbered database of Redis.
     KeySpace,
@@ -34,6 +34,12 @@ pub enum PlaceKind {
     Alias,
     /// A name for a series of indexes that receive documents with a time.
     DataStream,
+    /// A keyspace of Cassandra, which contains tables.
+    Namespace,
+    /// A table of DynamoDB or of Cassandra.
+    Table,
+    /// An index of a DynamoDB table with a key of its own.
+    SecondaryIndex,
 }
 
 /// What the app shows after the user opened a place.
@@ -121,16 +127,18 @@ impl PlaceKind {
             Self::View => "View",
             Self::Label => "Label",
             Self::RelationshipType => "Relationship",
-            Self::Index => "Index",
+            Self::Index | Self::SecondaryIndex => "Index",
             Self::Alias => "Alias",
             Self::DataStream => "Data stream",
+            Self::Namespace => "Keyspace",
+            Self::Table => "Table",
         }
     }
 
     /// Returns what the app shows for the place.
     pub fn opens(self) -> Opens {
         match self {
-            Self::Database => Opens::Places,
+            Self::Database | Self::Namespace => Opens::Places,
             Self::KeySpace => Opens::Keys,
             Self::Collection
             | Self::TimeSeries
@@ -139,7 +147,9 @@ impl PlaceKind {
             | Self::RelationshipType
             | Self::Index
             | Self::Alias
-            | Self::DataStream => Opens::Documents,
+            | Self::DataStream
+            | Self::Table
+            | Self::SecondaryIndex => Opens::Documents,
         }
     }
 }

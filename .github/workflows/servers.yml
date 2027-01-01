@@ -2,7 +2,7 @@ name: Servers
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, "feat/dynamodb*", "feat/cassandra*"]
   pull_request:
 
 permissions:
@@ -68,12 +68,24 @@ jobs:
           find "$servers/opensearch/plugins" -mindepth 1 -maxdepth 1 \
             ! -name opensearch-geospatial ! -name opensearch-job-scheduler \
             ! -name opensearch-security ! -name opensearch-sql -exec rm -r {} +
+          # The image keeps the configuration and Java outside the folder of Cassandra.
+          copy "cassandra:$CASSANDRA" /opt/cassandra cassandra
+          rm "$servers/cassandra/conf" "$servers/cassandra/data" "$servers/cassandra/logs"
+          copy "cassandra:$CASSANDRA" /etc/cassandra cassandra/conf
+          copy "cassandra:$CASSANDRA" /opt/java/openjdk cassandra/jdk
+          # Moto imitates DynamoDB. The program of Amazon has license terms that a person
+          # has to accept.
+          python3 -m venv "$servers/moto"
+          "$servers/moto/bin/pip" install --quiet --disable-pip-version-check \
+            "moto[dynamodb,server]==$MOTO"
           "$servers/mongod" --version
           "$servers/redis-server" --version
           "$servers/valkey-server" --version
           ls -l "$servers/redis-modules" "$servers/neo4j" "$servers/opensearch/plugins"
           # The runner sets JAVA_HOME to Java 25.
           "$servers/neo4j/bin/neo4j" --version
+          JAVA_HOME="$servers/cassandra/jdk" "$servers/cassandra/bin/cassandra" -v
+          "$servers/moto/bin/pip" list | grep -i -E '^(moto|py-partiql-parser) '
           {
             echo "YOROZU_TEST_MONGOD=$servers/mongod"
             echo "YOROZU_TEST_REDIS=$servers/redis-server"
@@ -81,6 +93,8 @@ jobs:
             echo "YOROZU_TEST_VALKEY=$servers/valkey-server"
             echo "YOROZU_TEST_NEO4J=$servers/neo4j"
             echo "YOROZU_TEST_OPENSEARCH=$servers/opensearch"
+            echo "YOROZU_TEST_CASSANDRA=$servers/cassandra"
+            echo "YOROZU_TEST_MOTO=$servers/moto/bin/moto_server"
           } >> "$GITHUB_ENV"
         env:
           MONGODB: 8.3-noble
@@ -89,6 +103,8 @@ jobs:
           NEO4J: 2026.11.0-community
           # Elasticsearch has license terms that a person has to accept.
           OPENSEARCH: 3.10.1
+          CASSANDRA: 5.0.9
+          MOTO: 5.2.7
       - name: Test
         # SQL Server has license terms that a person has to accept.
         run: >-

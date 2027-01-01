@@ -16,6 +16,11 @@ pub enum Language {
     Cypher,
     /// Requests with a method, a path, and a JSON body, such as `GET /orders/_search`.
     SearchRequests,
+    /// Statements of PartiQL, and operations of the DynamoDB API with a JSON body, such as
+    /// `DescribeTable {"TableName": "orders"}`.
+    PartiQl,
+    /// Statements of the Cassandra Query Language with semicolons between them.
+    Cql,
 }
 
 /// A command that the user wants to run.

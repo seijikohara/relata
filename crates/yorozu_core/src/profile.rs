@@ -41,6 +41,12 @@ pub enum Target {
     Neo4j(Server),
     /// Elasticsearch or OpenSearch. The port belongs to the REST API.
     Search(Server),
+    /// Amazon DynamoDB. The user is the ID of an access key, and the password is its secret
+    /// part. The name of the first database is the region, for a host without a region in
+    /// its name.
+    DynamoDb(Server),
+    /// Apache Cassandra. The name of the first database is a keyspace.
+    Cassandra(Server),
 }
 
 /// The kind of a database.
@@ -159,6 +165,8 @@ impl Profile {
             Target::Redis(_) => DatabaseKind::Store(StoreKind::Redis),
             Target::Neo4j(_) => DatabaseKind::Store(StoreKind::Neo4j),
             Target::Search(_) => DatabaseKind::Store(StoreKind::Search),
+            Target::DynamoDb(_) => DatabaseKind::Store(StoreKind::DynamoDb),
+            Target::Cassandra(_) => DatabaseKind::Store(StoreKind::Cassandra),
         }
     }
 
@@ -170,7 +178,9 @@ impl Profile {
             | Target::SqlServer(server)
             | Target::Redis(server)
             | Target::Neo4j(server)
-            | Target::Search(server) => Some(server),
+            | Target::Search(server)
+            | Target::DynamoDb(server)
+            | Target::Cassandra(server) => Some(server),
             Target::MongoDb(cluster) => Some(&cluster.server),
             Target::Sqlite(_) => None,
         }

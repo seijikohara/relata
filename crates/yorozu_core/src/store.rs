@@ -1,7 +1,9 @@
 //! Databases without SQL: document databases, key-value stores, and graphs.
 
+pub mod cassandra;
 mod console;
 mod documents;
+pub mod dynamodb;
 mod executor;
 mod keys;
 mod mask;
@@ -35,6 +37,10 @@ pub enum StoreKind {
     Neo4j,
     /// Elasticsearch or OpenSearch.
     Search,
+    /// Amazon DynamoDB.
+    DynamoDb,
+    /// Apache Cassandra.
+    Cassandra,
 }
 
 impl StoreKind {
@@ -45,16 +51,20 @@ impl StoreKind {
             Self::Redis => "Redis",
             Self::Neo4j => "Neo4j",
             Self::Search => "Elasticsearch",
+            Self::DynamoDb => "DynamoDB",
+            Self::Cassandra => "Cassandra",
         }
     }
 
-    /// Returns the port that a new installation uses.
+    /// Returns the port that a new installation or the service uses.
     pub fn default_port(self) -> u16 {
         match self {
             Self::MongoDb => 27017,
             Self::Redis => 6379,
             Self::Neo4j => 7474,
             Self::Search => 9200,
+            Self::DynamoDb => 443,
+            Self::Cassandra => 9042,
         }
     }
 }
@@ -173,6 +183,8 @@ impl DataStore {
             StoreKind::Redis => redis::open(context, control),
             StoreKind::Neo4j => neo4j::open(context, control),
             StoreKind::Search => search::open(context, control),
+            StoreKind::DynamoDb => dynamodb::open(context, control),
+            StoreKind::Cassandra => cassandra::open(context, control),
         })
     }
 
