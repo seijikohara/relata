@@ -3,7 +3,10 @@
 mod apply;
 mod order;
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use crate::{
     Change, ColumnDefinition, Engine, ForeignKey, RelationKind, Row, TableName, TableStructure,
@@ -15,6 +18,9 @@ pub use apply::Applied;
 
 /// The actions of a reference that change other rows after a deletion.
 const CASCADES: [&str; 3] = ["CASCADE", "SET NULL", "SET DEFAULT"];
+/// The actions of a reference that replace the values of other rows after a new
+/// key. The undo starts `CASCADE` again, so `CASCADE` also restores the rows.
+const REPLACEMENTS: [&str; 2] = ["SET NULL", "SET DEFAULT"];
 
 /// Explains why the user cannot edit a table, a row, or a cell. The text is
 /// ready for the user.
@@ -499,9 +505,19 @@ impl ChangeSet {
     ///
     /// The database chooses some values of a new row, so the text shows `…` in
     /// their place. [`Applied::undo`] contains the complete statements.
+    ///
+    /// The list is empty if Yorozu cannot restore a deleted row.
     pub fn undo_preview(&self) -> Vec<String> {
         let writer = self.writer();
-        let plan = self.plan().into_iter().rev();
+        let plan = self.plan();
+        let is_lost = |item: &Planned<'_>| match item {
+            Planned::Delete(row) => !self.can_restore(row),
+            _ => false,
+        };
+        if plan.iter().any(is_lost) {
+            return Vec::new();
+        }
+        let plan = plan.into_iter().rev();
         plan.map(|item| match item {
             Planned::Delete(row) => writer.insert(&writer.stored_cells(row)),
             Planned::Update(row, cells) => {
@@ -516,6 +532,7 @@ impl ChangeSet {
                 let key = self.key.iter().map(|index| {
                     let name = self.engine.quote(&self.table.columns[*index].name);
                     let value = values[*index].as_ref();
+                    let value = value.filter(|value| !self.replaces(*index, value));
                     let value = value.map_or("…".to_owned(), |value| self.engine.literal(value));
                     format!("{name} = {value}")
                 });
@@ -525,16 +542,44 @@ impl ChangeSet {
         .collect()
     }
 
-    /// Returns the references through which the deletions also delete or change
-    /// rows of other tables. Yorozu cannot revert these changes.
+    /// Returns the references through which the deletions and the new keys also
+    /// delete or change rows of other tables. Yorozu cannot revert these changes.
     pub fn side_effects(&self) -> Vec<&ForeignKey> {
-        if self.summary().deleted == 0 {
-            return Vec::new();
-        }
+        let plan = self.plan();
+        let has_deletion = plan.iter().any(|item| matches!(item, Planned::Delete(_)));
+        let updated = plan.iter().filter_map(|item| match item {
+            Planned::Update(_, cells) => Some(cells.keys()),
+            _ => None,
+        });
+        let updated: BTreeSet<usize> = updated.flatten().copied().collect();
+        let has_new_value = |name: &String| {
+            let mut columns = updated.iter().map(|index| &self.table.columns[*index]);
+            // SQLite ignores the case of a name.
+            columns.any(|column| column.name.eq_ignore_ascii_case(name))
+        };
         let references = self.table.referenced_by.iter();
         references
-            .filter(|key| CASCADES.contains(&key.on_delete.as_str()))
+            .filter(|key| {
+                has_deletion && CASCADES.contains(&key.on_delete.as_str())
+                    || REPLACEMENTS.contains(&key.on_update.as_str())
+                        && key.target_columns.iter().any(has_new_value)
+            })
             .collect()
+    }
+
+    /// Returns whether the database creates a number in place of this value of a
+    /// new row. MySQL does so for 0, except with the setting
+    /// `NO_AUTO_VALUE_ON_ZERO`.
+    fn replaces(&self, column: usize, value: &Value) -> bool {
+        self.engine == Engine::MySql
+            && self.table.columns[column].is_auto_increment
+            && *value == Value::Integer(0)
+    }
+
+    /// Returns whether an insertion creates a deleted row with the same values.
+    fn can_restore(&self, row: &Row) -> bool {
+        let mut cells = self.writer().stored_cells(row).into_iter();
+        !cells.any(|(column, value)| self.replaces(column, value))
     }
 
     /// Returns the changes in the order of their execution.

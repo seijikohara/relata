@@ -223,6 +223,7 @@ fn table(schema: &str, columns: &[&str]) -> TableStructure {
         }],
         referenced_by: Vec::new(),
         triggers: Vec::new(),
+        has_conflict_rules: false,
     }
 }
 

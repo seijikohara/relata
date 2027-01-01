@@ -332,6 +332,7 @@ mod tests {
             ],
             referenced_by: vec![key("items", &["order_id"], "orders", &["id"])],
             triggers: Vec::new(),
+            has_conflict_rules: false,
         }
     }
 

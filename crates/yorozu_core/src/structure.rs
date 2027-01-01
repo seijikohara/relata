@@ -118,6 +118,11 @@ pub struct TableStructure {
     pub referenced_by: Vec<ForeignKey>,
     /// The triggers.
     pub triggers: Vec<Trigger>,
+    /// Whether the CREATE statement of a SQLite table names a rule for conflicts.
+    /// With a rule such as `UNIQUE ON CONFLICT REPLACE`, SQLite deletes another
+    /// row during an insertion or a change. The value is always `false` for the
+    /// other databases.
+    pub has_conflict_rules: bool,
 }
 
 impl TableStructure {
@@ -238,6 +243,12 @@ trait Catalog {
     /// the table, and the column of the target, and the two actions. Without a
     /// table, the two answers apply to all tables of the schema.
     fn foreign_keys(&self, schema: &str, table: Option<&str>) -> String;
+
+    /// Returns whether the CREATE statement of a table names a rule for
+    /// conflicts. Only SQLite has the rules.
+    fn conflict_rules(&self, _table: &TableName) -> Option<String> {
+        None
+    }
 
     /// Returns the CREATE statement in the first column of all rows.
     fn create(&self, object: &Object<'_>) -> String;
@@ -394,6 +405,7 @@ impl Session {
             foreign_keys: Vec::new(),
             referenced_by: Vec::new(),
             triggers: triggers(schema, &fetch(catalog.triggers(schema, table))?),
+            has_conflict_rules: false,
         };
         if structure.kind == RelationKind::View {
             return Ok(structure);
@@ -404,6 +416,10 @@ impl Session {
             .map(|row| text(row, 0))
             .collect();
         structure.indexes = indexes(&fetch(catalog.indexes(name))?);
+        if let Some(statement) = catalog.conflict_rules(name) {
+            let answer = fetch(statement)?;
+            structure.has_conflict_rules = answer.rows.iter().any(|row| flag(row, 0));
+        }
         for (is_source, is_target, key) in
             foreign_keys(&fetch(catalog.foreign_keys(schema, table))?)
         {

@@ -550,7 +550,8 @@ impl Review {
     }
 
     fn render_sql(&self, cx: &mut Context<Self>) -> AnyElement {
-        let has_undo = matches!(self.subject, Subject::Apply(_));
+        // The text is empty if Yorozu cannot undo the changes.
+        let has_undo = !self.texts[1].is_empty();
         v_flex()
             .flex_1()
             .min_w_0()
@@ -599,7 +600,7 @@ impl Review {
         }
         if !self.side_effects.is_empty() {
             let text = format!(
-                "The deletion also changes rows of {}. Yorozu cannot undo that.",
+                "The database also changes rows of {}. Yorozu cannot undo that.",
                 self.side_effects.join(", ")
             );
             let icon = IconName::TriangleAlert;

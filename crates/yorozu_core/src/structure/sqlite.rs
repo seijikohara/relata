@@ -131,6 +131,15 @@ impl Catalog for Sqlite {
         )
     }
 
+    fn conflict_rules(&self, table: &TableName) -> Option<String> {
+        // Only the statement of the table contains the rules.
+        Some(format!(
+            "SELECT sql LIKE '%CONFLICT%' FROM {} WHERE type = 'table'{}",
+            objects(&table.schema),
+            and_table("name", Some(&table.name)),
+        ))
+    }
+
     fn create(&self, object: &Object<'_>) -> String {
         let (schema, condition) = match object {
             Object::Relation(table, _) => (

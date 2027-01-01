@@ -583,6 +583,7 @@ mod tests {
             foreign_keys: Vec::new(),
             referenced_by: Vec::new(),
             triggers: Vec::new(),
+            has_conflict_rules: false,
         }
     }
 

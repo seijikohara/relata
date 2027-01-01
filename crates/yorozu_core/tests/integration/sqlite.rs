@@ -9,12 +9,13 @@ use std::{
 
 use tempfile::TempDir;
 use yorozu_core::{
-    Access, Connection, Control, Error, Event, Kind, Object, Password, Profile, RelationKind, Row,
-    Session, Statement, TableName, TableStructure, Target, Value,
+    Access, ChangeSet, Connection, Control, Error, Event, Import, ImportOptions, Kind, Object,
+    Password, Profile, RelationKind, Row, Session, Statement, TableName, TableStructure, Target,
+    Value,
 };
 
 use crate::{
-    changes::{check_conflicts, check_missing_values, check_random_edits},
+    changes::{check_conflicts, check_missing_values, check_random_edits, read},
     compare::check_compare,
     exchange::{check_copy, check_large_files},
     servers::{change, create_numbers, events, rows, rows_of, try_run, value, write},
@@ -374,6 +375,134 @@ fn a_change_of_another_user_stops_the_edits() {
 fn the_database_chooses_the_missing_values() {
     let (_folder, connection) = database();
     check_missing_values(&connection);
+}
+
+#[test]
+fn a_new_key_names_the_tables_that_lose_their_reference() {
+    let (_folder, connection) = database();
+    let session = connection.main();
+    for statement in [
+        "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)",
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, person INTEGER \
+         REFERENCES People (ID) ON UPDATE SET NULL)",
+        "CREATE TABLE visits (id INTEGER PRIMARY KEY, person INTEGER \
+         REFERENCES people ON UPDATE CASCADE)",
+        "INSERT INTO people VALUES (1, 'Ann')",
+        "INSERT INTO orders VALUES (1, 1)",
+        "INSERT INTO visits VALUES (1, 1)",
+    ] {
+        write(session, statement);
+    }
+    let table = structure(session, "people");
+    let mut changes = ChangeSet::new(connection.engine(), &table).unwrap();
+    let ann = vec![Value::Integer(1), text("Ann")];
+    changes.set(&ann, 0, Value::Integer(2)).unwrap();
+    let names: Vec<&str> = changes
+        .side_effects()
+        .iter()
+        .map(|key| key.table.name.as_str())
+        .collect();
+    assert_eq!(names, ["orders"]);
+
+    let person = |table: &str| value(session, &format!("SELECT person FROM {table}"));
+    let applied = session.apply_changes(&changes, &Control::default());
+    assert_eq!(
+        [person("orders"), person("visits")],
+        [Value::Null, Value::Integer(2)]
+    );
+    let undo = applied.unwrap().undo.unwrap();
+    session.apply(undo, &Control::default()).unwrap();
+    // The warning names the only table that stays different.
+    assert_eq!(
+        [person("orders"), person("visits")],
+        [Value::Null, Value::Integer(1)]
+    );
+}
+
+#[test]
+fn a_rule_of_the_table_deletes_no_other_row() {
+    let (folder, connection) = database();
+    let session = connection.main();
+    for statement in [
+        "CREATE TABLE seats (id INTEGER PRIMARY KEY, place TEXT, guest TEXT, \
+         UNIQUE (place) ON CONFLICT REPLACE)",
+        "INSERT INTO seats VALUES (1, 'A1', 'Ann'), (2, 'A2', 'Bob')",
+    ] {
+        write(session, statement);
+    }
+    let table = structure(session, "seats");
+    assert!(table.has_conflict_rules);
+    let start = read(&connection, &table);
+    let control = Control::default();
+    let refused = |result: Result<(), Error>| {
+        let Err(Error::Server(error)) = result else {
+            panic!("the change deletes a row: {result:?}");
+        };
+        assert_eq!(error.message, "UNIQUE constraint failed: seats.place");
+        assert_eq!(read(&connection, &table), start);
+        assert!(!session.is_in_transaction());
+    };
+
+    let mut changes = ChangeSet::new(connection.engine(), &table).unwrap();
+    changes.set(&start[0], 1, text("A2")).unwrap();
+    refused(session.apply_changes(&changes, &control).map(drop));
+    changes.clear();
+    changes.insert([(1, text("A1")), (2, text("Cid"))]);
+    refused(session.apply_changes(&changes, &control).map(drop));
+
+    // A file also adds only new rows.
+    let file = folder.path().join("seats.csv");
+    fs::write(&file, "place,guest\nA3,Cid\nA1,Dan\n").unwrap();
+    let options = ImportOptions::guess(&file, &table).unwrap();
+    let import = Import::new(connection.engine(), &table, &file, options).unwrap();
+    refused(session.import(&import, &control, &mut |_| {}).map(drop));
+
+    // A change without a conflict still works, and goes back.
+    changes.clear();
+    changes.set(&start[0], 1, text("A3")).unwrap();
+    changes.insert([(1, text("A1")), (2, text("Cid"))]);
+    let undo = session.apply_changes(&changes, &control).unwrap().undo;
+    assert_eq!(read(&connection, &table).len(), 3);
+    session.apply(undo.unwrap(), &control).unwrap();
+    assert_eq!(read(&connection, &table), start);
+
+    // The undo also deletes no row that another user added in the meantime.
+    changes.clear();
+    changes.set(&start[0], 1, text("A3")).unwrap();
+    let undo = session.apply_changes(&changes, &control).unwrap().undo;
+    write(session, "INSERT INTO seats VALUES (3, 'A1', 'Dan')");
+    let before = read(&connection, &table);
+    let result = session.apply(undo.unwrap(), &control);
+    assert!(matches!(result, Err(Error::Server(_))), "{result:?}");
+    assert_eq!(read(&connection, &table), before);
+}
+
+#[test]
+fn the_rule_of_a_trigger_keeps_its_effect() {
+    let (_folder, connection) = database();
+    let session = connection.main();
+    for statement in [
+        "CREATE TABLE prices (id INTEGER PRIMARY KEY, price INTEGER)",
+        "CREATE TABLE latest (id INTEGER PRIMARY KEY, price INTEGER)",
+        "CREATE TRIGGER keep_latest AFTER UPDATE ON prices BEGIN \
+         INSERT OR REPLACE INTO latest VALUES (NEW.id, NEW.price); END",
+        "INSERT INTO prices VALUES (1, 10)",
+        "INSERT INTO latest VALUES (1, 10)",
+    ] {
+        write(session, statement);
+    }
+    let table = structure(session, "prices");
+    assert!(!table.has_conflict_rules);
+    let mut changes = ChangeSet::new(connection.engine(), &table).unwrap();
+    let row = vec![Value::Integer(1), Value::Integer(10)];
+    changes.set(&row, 1, Value::Integer(11)).unwrap();
+    session
+        .apply_changes(&changes, &Control::default())
+        .unwrap();
+    assert_eq!(
+        value(session, "SELECT price FROM latest"),
+        Value::Integer(11)
+    );
 }
 
 #[test]
