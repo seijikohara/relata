@@ -1,6 +1,8 @@
 //! The commands that the servers understand. Each server knows only a few commands of its
 //! product.
 
+#[path = "console/cassandra.rs"]
+mod cassandra;
 #[path = "console/documents.rs"]
 mod documents;
 #[path = "console/graph.rs"]
@@ -187,7 +189,8 @@ fn suggest(
     }
 }
 
-/// Hides the texts in quotation marks that follow a word, such as `pwd: "secret"`.
+/// Hides the texts in quotation marks that follow a word, such as `pwd: "secret"` or
+/// `PASSWORD = 'secret'`.
 fn mask_after(text: &str, word: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let mut masked = String::with_capacity(text.len());
@@ -196,7 +199,8 @@ fn mask_after(text: &str, word: &str) -> String {
         let end = position + found + word.len();
         // The word can have quotation marks too.
         let rest = text[end..].trim_start_matches(['"', '\'']);
-        let rest = rest.trim_start_matches(|part: char| part.is_whitespace() || part == ':');
+        let rest =
+            rest.trim_start_matches(|part: char| part.is_whitespace() || matches!(part, ':' | '='));
         let start = text.len() - rest.len();
         masked.push_str(&text[position..start]);
         position = start;

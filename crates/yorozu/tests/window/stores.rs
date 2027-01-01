@@ -1,7 +1,9 @@
 //! The databases without SQL and without a server, and their places in the sidebar.
 
+mod cassandra;
 mod console;
 mod documents;
+mod dynamodb;
 mod graph;
 mod keys;
 mod search;
@@ -11,8 +13,8 @@ use yorozu_core::{Access, Backend, Command, Console, DataStore, Error, Place, Pl
 
 use super::{
     demo::stores::{
-        CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, Request, SEARCH,
-        SESSIONS, Sample, SearchServer, connections,
+        ARCHIVE, ArchiveServer, CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS,
+        Request, SEARCH, SESSIONS, Sample, SearchServer, TIMELINE, TimelineServer, connections,
     },
     *,
 };
@@ -56,6 +58,20 @@ impl Desk<'_> {
     pub(super) fn open_search(&mut self) -> SearchServer {
         let server = SearchServer::new();
         self.show_store(SEARCH, &server);
+        server
+    }
+
+    /// Connects to the account of DynamoDB with the orders of the shop.
+    pub(super) fn open_archive(&mut self) -> ArchiveServer {
+        let server = ArchiveServer::new();
+        self.show_store(ARCHIVE, &server);
+        server
+    }
+
+    /// Connects to the Cassandra server with the orders of the shop.
+    pub(super) fn open_timeline(&mut self) -> TimelineServer {
+        let server = TimelineServer::new();
+        self.show_store(TIMELINE, &server);
         server
     }
 
@@ -121,6 +137,31 @@ impl Desk<'_> {
                 .map(|entry| (entry.place.name().to_owned(), entry.count))
                 .collect()
         })
+    }
+
+    /// Returns the rows below a connection as VoiceOver reads them. `connection` is the
+    /// position of the connection in the sidebar.
+    fn rows_below(&mut self, connection: usize) -> Vec<String> {
+        let rows = self.sidebar_rows().into_iter().skip(connection + 1);
+        rows.take_while(|row| !row.ends_with("connected")).collect()
+    }
+
+    fn opened_place(&mut self) -> Option<Place> {
+        self.cx.update(|cx| {
+            let documents = self.shell.read(cx).documents()?;
+            Some(documents.read(cx).place().clone())
+        })
+    }
+
+    /// Opens a console with an example, runs the example, and returns its text and the number
+    /// of its results.
+    fn run_example(&mut self, id: &str, example: usize) -> (String, usize) {
+        let console = self.open_console(id, "");
+        self.click(("example", example));
+        let editor = self.cx.update(|cx| console.read(cx).editor().clone());
+        let text = self.cx.update(|cx| editor.read(cx).value().to_string());
+        self.press("cmd-enter");
+        (text, self.console_results(&console).len())
     }
 
     fn is_protected(&mut self, id: &str) -> bool {
