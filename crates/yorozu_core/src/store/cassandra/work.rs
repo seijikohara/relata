@@ -1,6 +1,6 @@
 //! Sends the statements of one operation.
 
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc, time::Duration};
 
 use scylla::{
     cluster::metadata::ColumnType,
@@ -8,6 +8,7 @@ use scylla::{
     statement::Statement,
     value::Row,
 };
+use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -18,6 +19,9 @@ use super::{
     value,
 };
 use crate::{Access, Data, Error, connection::lock};
+
+/// The time for a read that settles a change. The user waits for the result of the change.
+const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
 /// The name and the type of a column of an answer.
 pub(super) type Header = (String, ColumnType<'static>);
@@ -133,21 +137,40 @@ impl Work<'_> {
 
     /// Sends a statement that can change something. The statement starts again only if it did
     /// not reach the server.
-    pub async fn write(&self, write: &Write) -> Result<Answer, Error> {
+    ///
+    /// `is_sent` tells whether the server can have received the statement. The value is also
+    /// correct after a cancellation, for example during the sign-in.
+    pub async fn write(&self, write: &Write, is_sent: &Cell<bool>) -> Result<Answer, Error> {
+        is_sent.set(false);
+        let send = async |link: &Link| {
+            is_sent.set(true);
+            let start = PagingState::start();
+            let result = self.send(link, write.statement(), start).await;
+            is_sent.set(!matches!(result, Err(Fault::NotSent(_))));
+            result
+        };
         let link = self.link(None).await?;
-        let result = match self
-            .send(&link, write.statement(), PagingState::start())
-            .await
-        {
+        let result = match send(&link).await {
             Err(Fault::NotSent(reason)) => {
                 log::debug!("The connection ended before the change: {reason}");
-                let link = self.link(Some(&link)).await?;
-                self.send(&link, write.statement(), PagingState::start())
-                    .await
+                send(&*self.link(Some(&link)).await?).await
             }
             result => result,
         };
         result.map_err(|fault| fault.into_error(Access::Write))
+    }
+
+    /// Lets the server complete or discard a change with an unknown result, so the next read
+    /// shows the final state. The function needs a connection that still works. A failure has
+    /// no effect, because the condition of a change also protects the row later.
+    pub async fn settle(&self, row: &Read) {
+        let Some(link) = lock(&self.api.links).get(self.keyspace.as_deref()) else {
+            return;
+        };
+        let read = self.send(&link, row.statement(), PagingState::start());
+        if !matches!(timeout(SETTLE_LIMIT, read).await, Ok(Ok(_))) {
+            log::debug!("The server did not settle the result of the change");
+        }
     }
 
     async fn send(
@@ -172,11 +195,6 @@ impl Work<'_> {
             next,
             warnings,
         })
-    }
-
-    /// Opens the connections before the first statement needs them.
-    pub async fn connect(&self) -> Result<(), Error> {
-        self.link(None).await.map(|_| ())
     }
 
     /// Returns the connections. Signs in if none exist, or if `failed` are the current ones.

@@ -3,7 +3,7 @@
 //! Cassandra has no mode that only reads. The protection of a connection depends on the types
 //! of the module: only [`Write`] can change something, and it needs a [`Permit`].
 
-use scylla::statement::Statement;
+use scylla::statement::{Consistency, Statement};
 
 use super::{
     Permit, Place, PlaceKind,
@@ -19,7 +19,7 @@ pub(super) const PAGE_SIZE: usize = 5_000;
 /// A statement that cannot change anything. Only the functions of the module create the
 /// value. Each one writes a `SELECT` or a `DESCRIBE`, except [`Read::command`], which examines
 /// the statement of the user.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Read {
     text: String,
     page_size: usize,
@@ -27,6 +27,8 @@ pub(super) struct Read {
     condition: usize,
     /// The list that the answer contains, if it is complete.
     list: Option<List>,
+    /// Whether the server first completes or discards the unfinished changes of the rows.
+    is_serial: bool,
 }
 
 /// A list of names, for the suggestions of the console.
@@ -60,6 +62,7 @@ impl Read {
     fn new(text: String) -> Self {
         Self {
             list: None,
+            is_serial: false,
             condition: text.len(),
             text,
             page_size: PAGE_SIZE,
@@ -144,6 +147,19 @@ impl Read {
         }
     }
 
+    /// Reads one row after a change with an unknown result. `key` is the condition of the
+    /// change, and `column` belongs to the primary key.
+    pub fn settled(place: &Place, column: &str, key: &str) -> Self {
+        Self {
+            is_serial: true,
+            ..Self::new(format!(
+                "SELECT {} FROM {} WHERE {key} LIMIT 1",
+                name(column),
+                target(place)
+            ))
+        }
+    }
+
     /// Counts rows of a table.
     pub fn count(place: &Place, condition: &Condition<'_>) -> Self {
         Self::select("COUNT(*)", place, condition, "")
@@ -190,7 +206,11 @@ impl Read {
 
     pub fn statement(&self) -> Statement {
         let page_size = i32::try_from(self.page_size).unwrap_or(i32::MAX);
-        Statement::new(&self.text).with_page_size(page_size.max(1))
+        let mut statement = Statement::new(&self.text).with_page_size(page_size.max(1));
+        if self.is_serial {
+            statement.set_consistency(Consistency::LocalSerial);
+        }
+        statement
     }
 }
 

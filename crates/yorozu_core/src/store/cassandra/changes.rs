@@ -7,7 +7,7 @@ use super::{
     Document, DocumentChange, Place, PlaceKind,
     cql::name,
     literal,
-    request::target,
+    request::{Read, target},
     table::{Column, Role, Table, TableKind},
     value::is_empty,
 };
@@ -33,6 +33,8 @@ pub(super) struct Draft {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Step {
     pub text: String,
+    /// Reads the changed row, or a row of the changed partition.
+    pub row: Read,
     /// The change that restores the state before the whole change, after the server performed
     /// the steps up to the current one.
     pub undo: DocumentChange,
@@ -226,13 +228,21 @@ fn all<'a>(
     Ok(parts?.join(separator))
 }
 
+/// Prepares the read of a row or of a partition.
+fn row(place: &Place, key: &[(&Column, &Data)]) -> Result<Read, Error> {
+    let column = key.first().map_or("", |(column, _)| &column.name);
+    let key = all(key.iter().copied(), " AND ")?;
+    Ok(Read::settled(place, column, &key))
+}
+
 fn subject(key: &[(&Column, &Data)]) -> Result<String, Error> {
     Ok(format!("the row {}", all(key.iter().copied(), ", ")?))
 }
 
 fn insert(place: &Place, table: &Table, value: &Data) -> Result<Draft, Error> {
     let content = Content::read(table, value)?;
-    let subject = subject(&content.key()?)?;
+    let key = content.key()?;
+    let subject = subject(&key)?;
     let present = content.columns().filter(|(_, value)| **value != Data::Null);
     let present: Vec<_> = present.collect();
     // `IF NOT EXISTS` examines only the row, so the server would replace the value of all rows
@@ -258,6 +268,7 @@ fn insert(place: &Place, table: &Table, value: &Data) -> Result<Draft, Error> {
                 names.join(", "),
                 values.join(", ")
             ),
+            row: row(place, &key)?,
             undo: DocumentChange::Delete(content.document()),
         }],
         notes: lifetime_note(table),
@@ -330,6 +341,7 @@ fn replace(
         };
         steps.push(Step {
             text: update(&key, &own, &witness)?,
+            row: row(place, &key)?,
             undo: DocumentChange::Replace {
                 before: before.with(&own).document(),
                 after: before.value(),
@@ -343,6 +355,7 @@ fn replace(
         notes.push(shared_note(first.column));
         steps.push(Step {
             text: update(&partition, &shared, "")?,
+            row: row(place, &partition)?,
             undo: DocumentChange::Replace {
                 before: after.document(),
                 after: before.value(),
@@ -392,6 +405,7 @@ fn delete(place: &Place, table: &Table, document: &Document) -> Result<Draft, Er
                     false => &condition,
                 }
             ),
+            row: row(place, &key)?,
             undo: DocumentChange::Insert(Data::Object(rest.collect())),
         }],
         notes: Vec::new(),

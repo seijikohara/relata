@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 
 use super::{
     CassandraStore, ChangeReport, DocumentChange, Permit,
-    changes::{Draft, Step},
+    changes::Draft,
     request::Write,
     work::{Answer, Work},
 };
@@ -20,8 +20,12 @@ struct Progress {
     applied: Cell<usize>,
     /// The reversal of each change that the server performed.
     undo: RefCell<Vec<DocumentChange>>,
-    /// Whether a statement waits for its answer.
-    is_waiting: Cell<bool>,
+    /// The position of the last statement in its change.
+    step: Cell<usize>,
+    /// Whether the server can have received the last statement.
+    is_sent: Cell<bool>,
+    /// Why the last statement failed.
+    failure: RefCell<Option<Error>>,
 }
 
 impl CassandraStore {
@@ -48,21 +52,61 @@ impl CassandraStore {
                 Ok(())
             }
         };
-        let failure = result.err().map(|error| match error {
-            // Cassandra cannot stop a statement, so its result is unknown.
-            Error::Canceled if progress.is_waiting.get() => Error::Incomplete(CANCELED.to_owned()),
-            Error::Closed if progress.is_waiting.get() => Error::Incomplete(CLOSED.to_owned()),
-            error => error,
+        progress.report(result, drafts)
+    }
+}
+
+impl Progress {
+    /// Describes the end of the work.
+    fn report(
+        self,
+        result: Result<(), Error>,
+        drafts: &[Option<Draft>],
+    ) -> Result<ChangeReport<DocumentChange>, Error> {
+        let applied = self.applied.get();
+        // The user can cancel the read after a failure. The failure is then more important.
+        let error = self.failure.take().or(result.err());
+        let failure = error.map(|error| match drafts.get(applied) {
+            Some(Some(draft)) => self.explain(draft, error),
+            _ => error,
         });
-        let undo = progress.undo.into_inner();
+        let undo = self.undo.into_inner();
         match failure {
-            Some(error) if undo.is_empty() => Err(error),
+            Some(error) if applied == 0 && undo.is_empty() => Err(error),
             failure => Ok(ChangeReport {
-                applied: progress.applied.get(),
-                refused: failure.is_some().then(|| progress.applied.get()),
+                applied,
+                // Without a request, the connection is the cause and not the change.
+                refused: (failure.is_some() && self.is_sent.get()).then_some(applied),
                 failure,
                 undo: undo.into_iter().rev().collect(),
             }),
+        }
+    }
+
+    /// Explains the failure of a change.
+    fn explain(&self, draft: &Draft, error: Error) -> Error {
+        let unknown = match &error {
+            Error::Incomplete(reason) => Some(reason.as_str()),
+            // Cassandra cannot stop a statement.
+            Error::Canceled if self.is_sent.get() => Some(CANCELED),
+            Error::Closed if self.is_sent.get() => Some(CLOSED),
+            _ => None,
+        };
+        let (subject, step) = (&draft.subject, self.step.get());
+        match (step, unknown) {
+            (0, None) => error,
+            // The server performs one statement completely or not at all.
+            (0, Some(reason)) => Error::Unclear(reason.to_owned()),
+            (_, None) => Error::Incomplete(format!(
+                "Yorozu changed {subject}, but not its static columns with the statement {}. \
+                 {error}",
+                draft.steps[step].text
+            )),
+            (_, Some(reason)) => Error::Incomplete(format!(
+                "Yorozu changed {subject}. The result of the statement for its static columns is \
+                 unknown: {}. {reason}",
+                draft.steps[step].text
+            )),
         }
     }
 }
@@ -75,15 +119,15 @@ async fn send(
     progress: &Progress,
 ) -> Result<(), Error> {
     for (index, step) in draft.steps.iter().enumerate() {
-        progress.is_waiting.set(true);
-        let result = work.write(&Write::new(&step.text, permit)).await;
-        progress.is_waiting.set(false);
-        let result = result.and_then(|answer| check(&answer, draft));
-        if let Err(error) = result {
-            return Err(match index {
-                0 => error,
-                _ => half(draft, step, &error),
-            });
+        progress.step.set(index);
+        let write = Write::new(&step.text, permit);
+        let result = work.write(&write, &progress.is_sent).await;
+        if let Err(error) = result.and_then(|answer| check(&answer, draft)) {
+            progress.failure.replace(Some(error.clone()));
+            if matches!(error, Error::Incomplete(_)) {
+                work.settle(&step.row).await;
+            }
+            return Err(error);
         }
         let mut undo = progress.undo.borrow_mut();
         // The reversal of the last statement also reverses the other ones.
@@ -97,7 +141,9 @@ async fn send(
 
 /// Returns an error if the server did not perform a statement because of its condition.
 fn check(answer: &Answer, draft: &Draft) -> Result<(), Error> {
-    let rows = answer.values()?;
+    // The server performed the statement or refused it, but Yorozu cannot tell which.
+    let rows = answer.values();
+    let rows = rows.map_err(|error| Error::Incomplete(error.to_string()))?;
     // The name of the first column is `[applied]`.
     if rows.first().and_then(|row| row.first()) != Some(&Data::Bool(false)) {
         return Ok(());
@@ -111,10 +157,5 @@ fn check(answer: &Answer, draft: &Draft) -> Result<(), Error> {
     })
 }
 
-/// Explains a change that the server performed only in part.
-fn half(draft: &Draft, step: &Step, error: &Error) -> Error {
-    Error::Incomplete(format!(
-        "Yorozu changed {}, but not its static columns with the statement {}. {error}",
-        draft.subject, step.text
-    ))
-}
+#[cfg(test)]
+mod tests;
