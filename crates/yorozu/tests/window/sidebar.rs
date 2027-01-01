@@ -201,7 +201,9 @@ fn the_filter_shows_all_matches_and_keeps_the_selection(cx: &mut TestAppContext)
     let filtered = desk.sidebar_rows();
     assert!(filtered.len() < rows.len(), "{filtered:?}");
     assert!(
-        filtered[1..].iter().all(|row| row.contains("order")),
+        filtered[1..]
+            .iter()
+            .all(|row| row.to_lowercase().contains("order")),
         "{filtered:?}"
     );
     assert_eq!(desk.selected_row(), None);

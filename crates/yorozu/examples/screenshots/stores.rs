@@ -3,6 +3,8 @@
 //! Each database belongs to the invented shop and has the kind of a real product. A clone
 //! is the same server, so a test keeps one to change values like another user.
 
+#[path = "stores/cassandra.rs"]
+mod cassandra;
 #[path = "stores/condition.rs"]
 mod condition;
 #[path = "stores/console.rs"]
@@ -11,10 +13,16 @@ mod console;
 mod cypher;
 #[path = "stores/documents.rs"]
 mod documents;
+#[path = "stores/dynamodb.rs"]
+mod dynamodb;
 #[path = "stores/graph.rs"]
 mod graph;
+#[path = "stores/host.rs"]
+mod host;
 #[path = "stores/keys.rs"]
 mod keys;
+#[path = "stores/remote.rs"]
+mod remote;
 #[path = "stores/search.rs"]
 mod search;
 #[path = "stores/shop.rs"]
@@ -36,6 +44,8 @@ pub const CATALOG: &str = "catalog";
 pub const RECOMMENDATIONS: &str = "recommendations";
 pub const SESSIONS: &str = "sessions";
 pub const SEARCH: &str = "search";
+pub const ARCHIVE: &str = "archive";
+pub const TIMELINE: &str = "timeline";
 
 /// The time that every answer reports. A fixed value keeps the pictures equal.
 const ELAPSED: Duration = Duration::from_millis(4);
@@ -50,11 +60,15 @@ pub type DocumentServer = Sample<documents::Collections>;
 pub type GraphServer = Sample<graph::Graph>;
 /// A Redis server with the sessions and the carts.
 pub type KeyServer = Sample<keys::Databases>;
+/// An account of DynamoDB with the orders and the customers.
+pub type ArchiveServer = Sample<dynamodb::Archive>;
+/// A Cassandra server with the orders and the customers.
+pub type TimelineServer = Sample<cassandra::Keyspaces>;
 /// An OpenSearch server with the products, the orders, and the visits.
 pub type SearchServer = Sample<search::SearchEngine>;
 
 /// Returns the connections to the servers.
-pub fn connections() -> [SavedConnection; 4] {
+pub fn connections() -> [SavedConnection; 6] {
     let cluster = Cluster {
         server: server("catalog.example.com", 27017, documents::DATABASE),
         is_seed_list: false,
@@ -63,6 +77,15 @@ pub fn connections() -> [SavedConnection; 4] {
     let search = Server {
         database: None,
         ..server("search.example.com", 9200, "")
+    };
+    let archive = Server {
+        user: dynamodb::ACCESS_KEY.to_owned(),
+        tunnel: None,
+        ..server(
+            "dynamodb.ap-northeast-1.amazonaws.com",
+            443,
+            dynamodb::REGION,
+        )
     };
     [
         connection(CATALOG, "Shop catalog", 2, Target::MongoDb(cluster)),
@@ -79,6 +102,13 @@ pub fn connections() -> [SavedConnection; 4] {
             Target::Redis(server("sessions.example.com", 6379, "0")),
         ),
         connection(SEARCH, "Shop search", 3, Target::Search(search)),
+        connection(ARCHIVE, "Order archive", 1, Target::DynamoDb(archive)),
+        connection(
+            TIMELINE,
+            "Order timeline",
+            4,
+            Target::Cassandra(server("timeline.example.com", 9042, cassandra::KEYSPACE)),
+        ),
     ]
 }
 

@@ -2,20 +2,12 @@
 
 use yorozu_core::Data;
 
+pub use super::super::host::{Answer, json, number, object};
+
 /// The time in milliseconds that every answer names. A fixed value keeps the pictures equal.
 pub const TOOK: i64 = 4;
 
-/// A status of HTTP with JSON.
-pub struct Answer {
-    pub status: u16,
-    pub body: Data,
-}
-
 impl Answer {
-    pub fn ok(body: Data) -> Self {
-        Self { status: 200, body }
-    }
-
     /// Creates the answer for a failure. `more` contains more fields of the cause.
     pub fn error(status: u16, kind: &str, reason: &str, more: &[(&str, Data)]) -> Self {
         let mut cause = vec![
@@ -77,20 +69,6 @@ impl Answer {
     pub fn acknowledged() -> Self {
         Self::ok(object([("acknowledged", Data::Bool(true))]))
     }
-}
-
-/// Creates an object from names and values.
-pub fn object<const N: usize>(fields: [(&str, Data); N]) -> Data {
-    Data::Object(fields.map(|(name, value)| (name.to_owned(), value)).into())
-}
-
-pub fn number(value: usize) -> Data {
-    Data::Number(value.to_string())
-}
-
-/// Reads JSON of the example itself.
-pub fn json(text: &str) -> Data {
-    Data::parse(text).expect("the example contains valid JSON")
 }
 
 /// Describes the parts of an index that answered.
