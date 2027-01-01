@@ -3,6 +3,7 @@
 mod api;
 mod apply;
 mod changes;
+mod condition;
 mod console;
 mod cql;
 mod documents;
@@ -35,6 +36,8 @@ use api::Api;
 use request::Read;
 use table::{CALCULATED, STORED, Schema, Table};
 use work::{Header, Work};
+
+pub use condition::write_condition;
 
 const PRODUCT: &str = "Apache Cassandra";
 /// The first version that describes its tables itself.

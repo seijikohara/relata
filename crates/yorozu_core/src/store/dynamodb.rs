@@ -4,6 +4,7 @@ mod access;
 mod api;
 mod apply;
 mod changes;
+mod condition;
 mod console;
 mod documents;
 mod failure;
@@ -22,6 +23,8 @@ use super::{
 };
 use crate::{Control, Error, ServerInfo};
 use api::Api;
+
+pub use condition::write_condition;
 
 /// The version of the API. The service has no other version.
 const VERSION: &str = "2012-08-10";
