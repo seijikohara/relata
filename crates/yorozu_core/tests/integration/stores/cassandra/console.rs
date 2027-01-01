@@ -270,7 +270,7 @@ fn several_partitions_can_have_one_order() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
-fn a_search_for_vectors_has_no_warning() {
+fn a_search_for_vectors_has_no_warning_about_pages() {
     let server = TestServer::shared();
     let cql = server.prepare("vectors", "id int PRIMARY KEY, v vector<float, 2>");
     cql.run("CREATE INDEX ON vectors.t (v) USING 'sai'");
@@ -283,7 +283,13 @@ fn a_search_for_vectors_has_no_warning() {
     let replies =
         shell(&store, "vectors").run("SELECT id FROM t ORDER BY v ANN OF [1, 2] LIMIT 25");
     assert_eq!(row_count(&replies), 25);
-    assert_eq!(messages(&replies), Vec::<&str>::new());
+    // The server also warns about the consistency, which has no effect on the pages.
+    let messages = messages(&replies);
+    let mut messages = messages.iter();
+    assert!(
+        messages.all(|message| !message.contains("paging")),
+        "{replies:?}"
+    );
 }
 
 #[test]

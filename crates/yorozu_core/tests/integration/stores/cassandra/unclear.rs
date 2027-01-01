@@ -200,6 +200,8 @@ fn a_read_settles_an_unknown_result() {
     ] {
         // The relay holds the later requests of a slow connection back too.
         let stage = Stage::new(&server, keyspace);
+        let after = r#"{"shop": "a", "id": 1, "city": "c", "total": 6}"#;
+        let changes = [replace(&stage.row(), after)];
         let start = Instant::now();
         let error = stage.apply(&changes, &[rejected("SET total"), reaction], is_canceled);
         assert!(matches!(error, Err(Error::Unclear(_))), "{error:?}");
