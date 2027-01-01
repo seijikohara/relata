@@ -202,6 +202,7 @@ impl Subject for DocumentChanges {
         &self,
         store: &DataStore,
         change: &DocumentChange,
+        is_refused: bool,
         control: &Control,
     ) -> Result<Option<Current>, Error> {
         let (before, after) = match change {
@@ -221,8 +222,12 @@ impl Subject for DocumentChanges {
         let current = align(self.store(), current.value, &before.value);
         let all = differences(&before.value, &current);
         let same = after.map(|after| same_fields(&before.value, after, &current));
-        // A command that replaces the complete document fails after a change of any field.
-        let differences = same.filter(|same| !same.is_empty()).unwrap_or(all);
+        let differences = match same {
+            Some(same) if !same.is_empty() || !is_refused => same,
+            // A deletion and a command that replaces the complete document fail after a change
+            // of any field.
+            _ => all,
+        };
         let values = differences.into_iter().map(|difference| CurrentValue {
             name: difference.name,
             value: difference.after,

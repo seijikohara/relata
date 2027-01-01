@@ -94,6 +94,9 @@ pub trait Subject: Clone + Send + Sync + 'static {
     /// Reads what the server has in place of the content that the user saw. Returns `None`
     /// for new content. The function blocks.
     ///
+    /// `is_refused` tells whether the server refused the change. The reason can then also be a
+    /// part that the change keeps.
+    ///
     /// # Errors
     ///
     /// Returns an error if the server rejects the request.
@@ -101,6 +104,7 @@ pub trait Subject: Clone + Send + Sync + 'static {
         &self,
         store: &DataStore,
         change: &Self::Change,
+        is_refused: bool,
         control: &Control,
     ) -> Result<Option<Current>, Error>;
 }

@@ -212,6 +212,32 @@ fn a_change_of_another_user_stops_all_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_sheet_marks_only_the_items_with_a_conflict(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_items(&table(CUSTOMERS));
+    let ids = [0, 1].map(|row| id_of(&mut desk, row));
+    desk.edit_document(0, "city", "Naha");
+    desk.edit_document(1, "city", "Otaru");
+    // The server would accept the first change, because its condition contains only the city.
+    for (id, action) in [
+        (&ids[0], "SET \"name\" = 'Noor'"),
+        (&ids[1], "SET \"city\" = 'Bergen'"),
+    ] {
+        server.execute(&format!(
+            "UPDATE \"customers\" {action} WHERE \"id\" = {id}"
+        ));
+    }
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    let labels = desk.change_labels();
+    assert!(!labels[0].contains("now."), "{labels:?}");
+    assert!(
+        labels[1].contains("The server has \"Bergen\" now."),
+        "{labels:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn a_change_of_another_attribute_is_not_a_conflict(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let server = desk.open_items(&table(CUSTOMERS));

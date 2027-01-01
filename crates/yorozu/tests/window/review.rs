@@ -149,9 +149,10 @@ impl Subject for Interrupted {
         &self,
         store: &DataStore,
         change: &DocumentChange,
+        is_refused: bool,
         control: &Control,
     ) -> Result<Option<Current>, Error> {
-        self.changes.current(store, change, control)
+        self.changes.current(store, change, is_refused, control)
     }
 }
 

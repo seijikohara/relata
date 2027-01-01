@@ -51,7 +51,7 @@ pub fn send<S: Subject>(
                 }
                 _ => report.applied..report.applied + EXAMINED_CHANGES,
             };
-            find_conflicts(request, positions, control)
+            find_conflicts(request, positions, report.refused, control)
         }
         _ => Vec::new(),
     };
@@ -67,10 +67,12 @@ pub fn is_refusal(error: &Error) -> bool {
     )
 }
 
-/// Reads the present content for the changes at some positions.
+/// Reads the present content for the changes at some positions. `refused` is the position of the
+/// change that the server refused, if the server names it.
 fn find_conflicts<S: Subject>(
     request: &Request<S>,
     positions: Range<usize>,
+    refused: Option<usize>,
     control: &Control,
 ) -> Vec<Conflict> {
     let (store, subject) = (&*request.store, &request.subject);
@@ -86,7 +88,7 @@ fn find_conflicts<S: Subject>(
         if !is_first {
             continue;
         }
-        let current = match subject.current(store, change, control) {
+        let current = match subject.current(store, change, refused == Some(position), control) {
             Ok(None) => continue,
             Ok(Some(Current::Values(values))) if values.is_empty() => continue,
             Ok(Some(current)) => Ok(current),
