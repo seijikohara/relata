@@ -110,3 +110,38 @@ fn an_answer_is_an_object() {
         assert!(host.is_err(), "{body}");
     }
 }
+
+#[test]
+fn an_explanation_contains_no_secret() {
+    const KEY: &str = r#"{"Version": 1, "AccessKeyId": "ASIA1", "SecretAccessKey": "s3cret/+",
+        "SessionToken": "t0ken/+=="}"#;
+    const CANONICAL: &str = "The signature does not match.\n\n\
+        The Canonical String for this request should have been\n\
+        'POST\n/\n\nx-amz-security-token:t0ken/+==\n'";
+    let host = Host::start_with(Password::text(KEY), |request| {
+        let code = |code: &str| format!("com.amazon.coral.service#{code}");
+        match request.operation.as_str() {
+            "ListTables" => ok(json!({"TableNames": []})),
+            "DescribeTable" => Answer::Json(
+                400,
+                json!({"__type": code("InvalidSignatureException"), "message": CANONICAL}),
+            ),
+            _ => Answer::Json(
+                400,
+                json!({"__type": code("TransactionCanceledException"),
+                    "message": "No t0ken/+==, no s3cret/+",
+                    "CancellationReasons": [{"Code": "ValidationError",
+                        "Message": "Bad t0ken/+== and s3cret/+"}]}),
+            ),
+        }
+    })
+    .unwrap();
+    let error = host.store.structure(&orders(), &Control::default());
+    let expected = Error::Authentication("The signature does not match.".to_owned());
+    assert_eq!(error.unwrap_err(), expected);
+
+    let error = send(&host, change().message(), SignedDuration::ZERO).unwrap_err();
+    let rejection = error.unwrap();
+    assert_eq!(rejection.message, "No <hidden>, no <hidden>");
+    assert_eq!(rejection.reasons[0].message, "Bad <hidden> and <hidden>");
+}

@@ -201,7 +201,8 @@ impl Work<'_> {
         let status = response.status;
         let body = response.body.bytes().await?;
         if !status.is_success() {
-            return Ok(Err(Rejection::read(status, &body)));
+            let rejection = Rejection::read(status, &body);
+            return Ok(Err(rejection.without_secrets(credentials)));
         }
         // Every answer of the service is an object, and the callers take its parts.
         let problem = match serde_json::from_slice::<Value>(&body) {
