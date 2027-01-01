@@ -498,6 +498,28 @@ fn a_new_name_of_a_field_keeps_the_expiry(product: Product) {
     assert_eq!(time("other"), -1);
     let hash = KeyItems::Hash(vec![(bytes("other"), bytes("2"))]);
     assert_eq!(elements(&store, "hash"), hash);
+
+    // Each value keeps its own expiry if two fields exchange their names.
+    run(&store, "HSET pair short 1 long 2");
+    run(&store, "HEXPIRE pair 1000 FIELDS 1 short");
+    let take = |to: &str, old: &str, from: &str, value: &str| KeyChange::SetField {
+        name: name("pair"),
+        field: bytes(to),
+        before: Some(bytes(old)),
+        after: Some(bytes(value)),
+        renamed_from: Some(bytes(from)),
+    };
+    let exchange = [
+        take("short", "1", "long", "2"),
+        take("long", "2", "short", "1"),
+    ];
+    assert_eq!(apply(&store, &exchange), []);
+    for (field, text) in [("short", "2"), ("long", "1")] {
+        let answer = value(&store, &format!("HGET pair {field}"));
+        assert_eq!(answer.as_text(), Some(text));
+    }
+    assert_eq!(field_time(&store, "pair", "short"), -1);
+    assert!(is_short(field_time(&store, "pair", "long")));
 }
 
 fn a_change_without_an_exact_undo_gives_none(product: Product) {

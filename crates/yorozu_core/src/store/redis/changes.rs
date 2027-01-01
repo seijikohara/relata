@@ -54,11 +54,13 @@ pub fn write_notes(changes: &[KeyChange]) -> Vec<String> {
                 after: Some(_),
                 renamed_from,
             } => {
-                if before.is_none() && renamed_from.is_none() {
+                // A value with an earlier name brings its expiry into a new field.
+                if renamed_from.is_some() {
+                    new_fields.remove(&(name, field));
+                } else if before.is_none() {
                     new_fields.insert((name, field));
                 }
-                let source = renamed_from.as_ref().unwrap_or(field);
-                let is_new = new_keys.contains(name) || new_fields.contains(&(name, source));
+                let is_new = new_keys.contains(name) || new_fields.contains(&(name, field));
                 (!is_new).then_some(FIELD_NOTE)
             }
             KeyChange::Create { name, .. } => {
@@ -290,17 +292,17 @@ mod tests {
         let new = [field("a", None, Some("1")), update()];
         assert_eq!(write_notes(&new), [""; 0]);
         assert_eq!(write_notes(&[field("a", Some("1"), None)]), [""; 0]);
-        // A new name keeps the expiry of a field, except of a new one.
-        let rename = |source: &str| KeyChange::SetField {
+        // A new name keeps the expiry of a field, also after another value got the earlier name.
+        let rename = || KeyChange::SetField {
             name: name(),
             field: "b".into(),
             before: None,
             after: Some("1".into()),
-            renamed_from: Some(source.into()),
+            renamed_from: Some("a".into()),
         };
-        assert_eq!(write_notes(&[rename("a")]), [FIELD_NOTE]);
-        let new = [field("a", None, Some("1")), rename("a")];
-        assert_eq!(write_notes(&new), [""; 0]);
+        assert_eq!(write_notes(&[rename()]), [FIELD_NOTE]);
+        let new = [field("a", None, Some("1")), rename()];
+        assert_eq!(write_notes(&new), [FIELD_NOTE]);
         let create = KeyChange::Create {
             name: name(),
             items: KeyItems::Hash(vec![("a".into(), "1".into())]),

@@ -112,6 +112,53 @@ fn a_value_remembers_the_name_on_the_server() {
 }
 
 #[test]
+fn a_name_can_belong_to_several_values_in_turn() {
+    let (short, long) = (Some("1"), Some("2"));
+    let list = |steps: &[[KeyChange; 2]]| {
+        let mut changes = Pending::default();
+        for step in steps {
+            changes.add_all(step.clone());
+        }
+        changes.ordered()
+    };
+    // The earlier name is the one on the server, also if another value has the name now.
+    assert_eq!(
+        list(&[rename("long", "new", "2"), rename("short", "long", "1")]),
+        [
+            renamed("long", long, short, Some("short")),
+            renamed("new", None, long, Some("long")),
+            renamed("short", short, None, None),
+        ]
+    );
+    assert_eq!(
+        list(&[rename("short", "new", "1"), rename("long", "short", "2")]),
+        [
+            renamed("short", short, long, Some("long")),
+            renamed("new", None, short, Some("short")),
+            renamed("long", long, None, None),
+        ]
+    );
+    let exchange = [
+        rename("short", "new", "1"),
+        rename("long", "short", "2"),
+        rename("new", "long", "1"),
+    ];
+    assert_eq!(
+        list(&exchange),
+        [
+            renamed("short", short, long, Some("long")),
+            renamed("long", long, short, Some("short")),
+        ]
+    );
+    let back = [
+        rename("short", "new", "2"),
+        rename("long", "short", "1"),
+        rename("new", "long", "2"),
+    ];
+    assert_eq!(list(&[exchange, back].concat()), []);
+}
+
+#[test]
 fn a_kept_field_has_its_expiry_alone() {
     let mut changes = Pending::default();
     changes.add_all(rename("a", "b", "1"));

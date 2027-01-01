@@ -413,8 +413,8 @@ impl<'a> Draft<'a> {
         }))
     }
 
-    /// Returns also a command that keeps the expiry of the field, or of the field with the
-    /// earlier name of the value. The values are the earlier one and the new one.
+    /// Returns also a command that keeps the expiry of the field, or of the field on the server
+    /// that the value is from. The values are the earlier one and the new one.
     async fn set_field(
         &mut self,
         name: &KeyName,
@@ -429,10 +429,12 @@ impl<'a> Draft<'a> {
             Some(_) => self.current_end(state, field).await?,
             None => None,
         };
-        let end = match (after, renamed_from) {
-            (None, _) => None,
-            (Some(_), Some(source)) => self.current_end(state, source).await?,
-            (Some(_), None) => earlier_end,
+        let end = match (after, renamed_from, &state.origin) {
+            (Some(_), None, _) => earlier_end,
+            // An earlier change can have given the same name to another value already, so the
+            // server tells the expiry from before the transaction.
+            (Some(_), Some(source), Some(origin)) => self.field_end(origin, source).await?,
+            (None, _, _) | (_, _, None) => None,
         };
         let current = match (state.fields.get(field), &state.origin) {
             (Some(value), _) => value.clone(),
