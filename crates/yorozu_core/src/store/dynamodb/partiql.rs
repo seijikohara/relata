@@ -1,7 +1,9 @@
 //! Writes the parts of a statement in PartiQL, and checks the condition of the user.
 
-use super::{Place, value::BINARY_SET};
-use crate::{Data, Direction, SyntaxProblem};
+use std::ops::Range;
+
+use super::{Place, failure, value::BINARY_SET};
+use crate::{Data, Direction, Error, ServerError, SyntaxProblem};
 
 /// The sign for a value that a statement cannot contain.
 const PARAMETER: char = '?';
@@ -70,6 +72,42 @@ pub(super) fn condition(attribute: &str, value: Option<&Data>) -> String {
     }
 }
 
+/// A statement that reads the items of a condition.
+#[derive(Debug)]
+pub(super) struct Selection {
+    pub text: String,
+    /// The part of the text that the user wrote.
+    condition: Range<usize>,
+}
+
+impl Selection {
+    /// Explains why the server rejected the statement. A position in the statement becomes a
+    /// position in `filter`, the text of the user. Another position explains nothing to the
+    /// user, who does not see the statement.
+    pub fn explain(&self, error: Error, filter: &str) -> Error {
+        let Error::Server(error) = error else {
+            return error;
+        };
+        let Some((line, column)) = failure::location(&error.message) else {
+            return Error::Server(error);
+        };
+        let message = failure::without_location(&error.message);
+        let position = failure::offset(&self.text, line, column);
+        // The server finds a missing part at the end of the condition.
+        let is_inside = (self.condition.start..=self.condition.end).contains(&position);
+        if self.condition.is_empty() || !is_inside {
+            return Error::Server(ServerError { message, ..error });
+        }
+        let spaces = filter.len() - filter.trim_start().len();
+        let start = position - self.condition.start + spaces;
+        let length = self.text[position..self.condition.end].chars().next();
+        Error::Syntax(SyntaxProblem {
+            message: message.trim_end_matches('.').to_owned(),
+            range: start..start + length.map_or(0, char::len_utf8),
+        })
+    }
+}
+
 /// Writes the statement that reads the items of a condition. Without an attribute, the result
 /// has the complete items.
 pub(super) fn select(
@@ -77,7 +115,7 @@ pub(super) fn select(
     attribute: Option<&str>,
     filter: &str,
     sort: &[(String, Direction)],
-) -> String {
+) -> Selection {
     let attribute = attribute.map_or_else(|| "*".to_owned(), name);
     let mut text = format!("SELECT {attribute} FROM {}", source(place));
     let filter = filter.trim();
@@ -85,6 +123,7 @@ pub(super) fn select(
         text.push_str(" WHERE ");
         text.push_str(filter);
     }
+    let condition = text.len() - filter.len()..text.len();
     let order: Vec<String> = sort
         .iter()
         .map(|(attribute, direction)| match direction {
@@ -96,7 +135,7 @@ pub(super) fn select(
         text.push_str(" ORDER BY ");
         text.push_str(&order.join(", "));
     }
-    text
+    Selection { text, condition }
 }
 
 /// Checks the quotation marks and the brackets of a condition. The server checks the rest.
@@ -194,7 +233,7 @@ mod tests {
         let table = Place::new(PlaceKind::Table, ["my.orders"]);
         let index = Place::new(PlaceKind::SecondaryIndex, ["orders", "by-status"]);
         assert_eq!(
-            select(&table, None, " ", &[]),
+            select(&table, None, " ", &[]).text,
             r#"SELECT * FROM "my.orders""#
         );
         let sort = [
@@ -202,13 +241,51 @@ mod tests {
             ("b".to_owned(), Direction::Ascending),
         ];
         assert_eq!(
-            select(&index, None, " \"id\" = '1'\n", &sort),
+            select(&index, None, " \"id\" = '1'\n", &sort).text,
             r#"SELECT * FROM "orders"."by-status" WHERE "id" = '1' ORDER BY "a" DESC, "b""#
         );
         assert_eq!(
-            select(&table, Some("id"), "total > 1", &[]),
+            select(&table, Some("id"), "total > 1", &[]).text,
             r#"SELECT "id" FROM "my.orders" WHERE total > 1"#
         );
+    }
+
+    #[test]
+    fn a_position_of_the_server_belongs_to_the_text_of_the_user() {
+        let table = Place::new(PlaceKind::Table, ["注文"]);
+        let sort = [("b".to_owned(), Direction::Ascending)];
+        let explain = |filter: &str, sort: &[(String, Direction)], line, column| {
+            let error = Error::Server(ServerError {
+                code: "ValidationException".to_owned(),
+                message: format!("Unexpected word at line {line}, column {column}."),
+                ..ServerError::default()
+            });
+            match select(&table, None, filter, sort).explain(error, filter) {
+                Error::Syntax(problem) => {
+                    assert_eq!(problem.message, "Unexpected word");
+                    Some(problem.range)
+                }
+                Error::Server(error) => {
+                    assert_eq!(error.message, "Unexpected word.");
+                    None
+                }
+                error => panic!("{error:?}"),
+            }
+        };
+        // The condition starts after the 25 characters of `SELECT * FROM "注文" WHERE `.
+        assert_eq!(explain("a = = 1", &[], 1, 30), Some(4..5));
+        assert_eq!(explain("  a = = 1", &[], 1, 30), Some(6..7));
+        assert_eq!(explain("a = 1\nAND = 2", &[], 2, 5), Some(10..11));
+        assert_eq!(explain("a =", &[], 1, 29), Some(3..3));
+        assert_eq!(explain("a = ", &[], 1, 29), Some(3..3));
+        for (filter, sort, column) in [
+            ("a = 1", &[][..], 15),
+            ("a = 1", &sort, 32),
+            (" ", &sort, 20),
+            ("", &[], 19),
+        ] {
+            assert_eq!(explain(filter, sort, 1, column), None, "{filter} {column}");
+        }
     }
 
     #[test]

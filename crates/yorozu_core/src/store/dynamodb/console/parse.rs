@@ -8,7 +8,7 @@ use std::ops::Range;
 use serde_json::{Value, json};
 
 use super::{
-    super::{request::EXECUTE_STATEMENT, table::text_at},
+    super::{failure, request::EXECUTE_STATEMENT, table::text_at},
     scan::{Command, Form, Kind, Token, commands},
     words::OPERATIONS,
 };
@@ -85,13 +85,7 @@ impl Parsed {
     /// Both numbers start at 1, and a column is a character.
     pub fn position(&self, line: usize, column: usize) -> Option<usize> {
         let content = self.content.as_ref()?;
-        let mut lines = content.text.split_inclusive('\n');
-        let skipped = lines.by_ref().take(line.saturating_sub(1));
-        let start: usize = skipped.map(str::len).sum();
-        let line = lines.next().unwrap_or_default().trim_end();
-        let mut characters = line.char_indices().skip(column.saturating_sub(1));
-        let offset = characters.next().map_or(line.len(), |(offset, _)| offset);
-        Some(content.source(start + offset))
+        Some(content.source(failure::offset(&content.text, line, column)))
     }
 }
 
