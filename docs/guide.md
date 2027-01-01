@@ -507,8 +507,11 @@ Type a condition in the field above the table, and press <kbd>Return</kbd>.
 - **Read-only rows:** You cannot edit a materialized view, a virtual table, a table of the system, and a table with a column of the type `counter`.
 - **Lightweight transactions:** Each edit compares the old values with a lightweight transaction. The servers need more time for the edit than for a normal write.
 - **Static columns:** The value of a static column changes for all rows with the same partition key. The review sheet names the column.
+- **Static columns of a new row:** Add the row without the value, and change the column afterwards. A copy of a row contains no static values.
+- **Two statements for one edit:** An edit of a static column and another column of the same row needs two statements. If only the first statement succeeds, the sheet offers **Undo … changes…** for the part.
 - **Other columns in a condition:** The server can require `ALLOW FILTERING` at the end of the condition. The server can then read the complete table.
-- **Time to live:** An undo writes a deleted value without its earlier time to live.
+- **Order of several partitions:** Remove the order if the condition contains `IN` for the partition key. Cassandra cannot divide the sorted rows of several partitions into pages.
+- **Time to live:** Each value that you write gets the default time to live of the table. An undo does not restore the earlier time to live of a value.
 - **Consistency:** Yorozu reads and writes with the consistency `LOCAL_QUORUM`.
 
 ### Limits of Elasticsearch and OpenSearch
@@ -669,6 +672,7 @@ To name another database, write `db.getSiblingDB("name")`. For a collection with
 - **Batches:** The text from `BEGIN BATCH` to `APPLY BATCH` is one statement.
 - **Comments:** A comment starts with `--` or `//`, or stands between `/*` and `*/`.
 - **Large results:** A result stops after 64 MB.
+- **Order of several partitions:** A statement with `IN` for the partition key and `ORDER BY` needs a `LIMIT` of up to 5,000 rows.
 - **Long names:** If the name of a keyspace has more than 48 characters, write the keyspace before the table.
 
 ### Commands of Redis and Valkey
