@@ -223,7 +223,7 @@ fn many_changes_need_several_requests() {
 #[ignore = "needs a server, see docs/development.md"]
 fn a_later_request_keeps_the_earlier_ones() {
     let server = TestServer::shared();
-    let place = server.create("parts");
+    let place = server.create("later");
     let store = server.open();
     insert(&store, &place, parse(r#"{"id": "101", "n": 1}"#));
     let start = contents(&store, &place);
