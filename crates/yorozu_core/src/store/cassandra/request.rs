@@ -3,7 +3,7 @@
 //! Cassandra has no mode that only reads. The protection of a connection depends on the types
 //! of the module: only [`Write`] can change something, and it needs a [`Permit`].
 
-use scylla::statement::Statement;
+use scylla::statement::{Consistency, Statement};
 
 use super::{
     Permit, Place, PlaceKind,
@@ -19,14 +19,17 @@ pub(super) const PAGE_SIZE: usize = 5_000;
 /// A statement that cannot change anything. Only the functions of the module create the
 /// value. Each one writes a `SELECT` or a `DESCRIBE`, except [`Read::command`], which examines
 /// the statement of the user.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Read {
     text: String,
-    page_size: usize,
+    /// The number of rows in one answer. `None` asks for all rows at once.
+    page_size: Option<usize>,
     /// Where the condition of the user starts, in bytes.
     condition: usize,
     /// The list that the answer contains, if it is complete.
     list: Option<List>,
+    /// Whether the server first completes or discards the unfinished changes of the rows.
+    is_serial: bool,
 }
 
 /// A list of names, for the suggestions of the console.
@@ -60,9 +63,10 @@ impl Read {
     fn new(text: String) -> Self {
         Self {
             list: None,
+            is_serial: false,
             condition: text.len(),
             text,
-            page_size: PAGE_SIZE,
+            page_size: Some(PAGE_SIZE),
         }
     }
 
@@ -139,8 +143,21 @@ impl Read {
             false => format!(" ORDER BY {}", sort.join(", ")),
         };
         Self {
-            page_size,
+            page_size: Some(page_size),
             ..Self::select("*", place, condition, &sort)
+        }
+    }
+
+    /// Reads one row after a change with an unknown result. `key` is the condition of the
+    /// change, and `column` belongs to the primary key.
+    pub fn settled(place: &Place, column: &str, key: &str) -> Self {
+        Self {
+            is_serial: true,
+            ..Self::new(format!(
+                "SELECT {} FROM {} WHERE {key} LIMIT 1",
+                name(column),
+                target(place)
+            ))
         }
     }
 
@@ -169,9 +186,21 @@ impl Read {
     /// Returns the statement with another number of rows in one answer.
     pub fn with_page_size(&self, page_size: usize) -> Self {
         Self {
-            page_size,
+            page_size: Some(page_size),
             ..self.clone()
         }
+    }
+
+    /// Returns the statement for one answer with all rows. The statement has to limit them.
+    pub fn without_pages(&self) -> Self {
+        Self {
+            page_size: None,
+            ..self.clone()
+        }
+    }
+
+    pub fn has_pages(&self) -> bool {
+        self.page_size.is_some()
     }
 
     pub fn text(&self) -> &str {
@@ -189,8 +218,14 @@ impl Read {
     }
 
     pub fn statement(&self) -> Statement {
-        let page_size = i32::try_from(self.page_size).unwrap_or(i32::MAX);
-        Statement::new(&self.text).with_page_size(page_size.max(1))
+        let mut statement = Statement::new(&self.text);
+        if let Some(page_size) = self.page_size {
+            statement.set_page_size(i32::try_from(page_size).unwrap_or(i32::MAX).max(1));
+        }
+        if self.is_serial {
+            statement.set_consistency(Consistency::LocalSerial);
+        }
+        statement
     }
 }
 

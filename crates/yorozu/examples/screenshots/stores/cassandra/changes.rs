@@ -7,7 +7,7 @@ use super::{
     Keyspaces, content,
     cql::{self, name},
     is_system, path_of,
-    table::{Column, Table},
+    table::{Column, Role, Table},
 };
 
 const NO_TABLE: &str = "Yorozu does not know the columns of the table. Read its rows first.";
@@ -57,6 +57,17 @@ pub fn settle(content: Data, next: &mut usize) -> Result<Data, Error> {
         (name, value)
     });
     Ok(Data::Object(fields.collect()))
+}
+
+/// Returns the content for a copy of a row, without the values that belong to the partition.
+pub fn copy(table: &Table, row: &Data) -> Data {
+    let fields = row.fields().into_iter().flatten();
+    let is_own = |name: &str| {
+        let column = table.column(name);
+        column.is_none_or(|column| column.role != Role::Static)
+    };
+    let fields = fields.filter(|(name, _)| is_own(name));
+    Data::Object(fields.cloned().collect())
 }
 
 /// Prepares the changes. A change without a difference has no draft.
@@ -155,6 +166,16 @@ impl<'a> Writer<'a> {
         let (key, rest) = self.divide(row)?;
         let present = key.iter().chain(&rest);
         let present: Vec<_> = present.filter(|(_, value)| *value != Data::Null).collect();
+        let shared = present
+            .iter()
+            .find(|(column, _)| column.role == Role::Static);
+        if let Some((column, _)) = shared {
+            return refuse(format!(
+                "The column {} is static, so its value belongs to all rows with the same \
+                 partition key. Add the row without the value, and change the column afterwards.",
+                column.name
+            ));
+        }
         let names: Vec<String> = present
             .iter()
             .map(|(column, _)| name(column.name))
@@ -191,7 +212,14 @@ impl<'a> Writer<'a> {
         if settings.iter().any(|(column, _)| column.is_key()) {
             return refuse(NEW_KEY);
         }
-        let (key, rest) = self.divide(&before.value)?;
+        if settings
+            .iter()
+            .any(|(column, _)| column.role == Role::Static)
+        {
+            return refuse("The sample server does not change a static column.");
+        }
+        let (key, mut rest) = self.divide(&before.value)?;
+        rest.retain(|(column, _)| column.role != Role::Static);
         let (mut witness, mut note) = (String::new(), None);
         if conditions.iter().all(|(_, value)| *value == Data::Null) {
             let present = || rest.iter().filter(|(_, value)| *value != Data::Null);
@@ -220,7 +248,9 @@ impl<'a> Writer<'a> {
     }
 
     fn delete(&self, document: &Document) -> Result<Draft, Error> {
-        let (key, rest) = self.divide(&document.value)?;
+        let (key, mut rest) = self.divide(&document.value)?;
+        // The static values stay in the partition.
+        rest.retain(|(column, _)| column.role != Role::Static);
         let condition = match rest.is_empty() {
             true => "EXISTS".to_owned(),
             false => all(&rest, " AND ")?,
@@ -232,7 +262,7 @@ impl<'a> Writer<'a> {
                 all(&key, " AND ")?,
             ),
             note: None,
-            undo: DocumentChange::Insert(document.value.clone()),
+            undo: DocumentChange::Insert(copy(self.table, &document.value)),
             subject: subject(&key)?,
             is_insert: false,
         })

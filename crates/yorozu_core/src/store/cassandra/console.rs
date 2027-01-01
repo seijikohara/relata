@@ -108,19 +108,14 @@ impl Console for CassandraStore {
         };
         let keyspace = self.keyspace(place);
         let mut results = Results::new(limit, on_reply);
-        let is_waiting = Cell::new(false);
+        let is_sent = Cell::new(false);
         let start = Instant::now();
         let result = self.api.run_in(keyspace, control, async |work| {
             let write = match &request {
                 Request::Read(read) => return results.read(work, read).await,
                 Request::Write(write) => write,
             };
-            // A cancellation before the statement changes nothing.
-            work.connect().await?;
-            is_waiting.set(true);
-            let answer = work.write(write).await;
-            is_waiting.set(false);
-            let answer = answer?;
+            let answer = work.write(write, &is_sent).await?;
             let result = results.add_last(&answer);
             // The server performed the statement, although its result is not readable.
             result.map_err(|error| Error::Incomplete(error.to_string()))
@@ -137,8 +132,8 @@ impl Console for CassandraStore {
                 Ok(time)
             }
             // Cassandra cannot stop a statement, so its result is unknown.
-            Err(Error::Canceled) if is_waiting.get() => Err(Error::Incomplete(CANCELED.to_owned())),
-            Err(Error::Closed) if is_waiting.get() => Err(Error::Incomplete(CLOSED.to_owned())),
+            Err(Error::Canceled) if is_sent.get() => Err(Error::Incomplete(CANCELED.to_owned())),
+            Err(Error::Closed) if is_sent.get() => Err(Error::Incomplete(CLOSED.to_owned())),
             Err(error) => Err(explain(error, &sent, &command.text, &secrets)),
         }
     }

@@ -56,7 +56,10 @@ impl<'a> Results<'a> {
 
     /// Reads the rows of a statement until the limit.
     pub async fn read(&mut self, work: &Work<'_>, read: &Read) -> Result<(), Error> {
-        let mut count = first_rows(read.text());
+        let Some(mut count) = first_rows(read.text()) else {
+            let answer = work.read(&read.without_pages(), None).await?;
+            return self.add(&answer).map(drop);
+        };
         let mut start = None;
         loop {
             // One more row than the limit tells that the result is not complete.
@@ -139,17 +142,39 @@ impl<'a> Results<'a> {
     }
 }
 
-/// Returns the number of rows for the first answer. Some versions of the server also use the
-/// number for the rows that a function such as `COUNT` examines at once.
-fn first_rows(text: &str) -> usize {
+/// Returns the number of rows for the first answer, or `None` for all rows in one answer.
+///
+/// - Some versions of the server also use the number for the rows that a function such as `COUNT`
+///   examines at once.
+/// - A search for similar vectors has no pages. The server warns about a number below the `LIMIT`.
+/// - The server refuses to divide the sorted rows of several partitions into pages.
+fn first_rows(text: &str) -> Option<usize> {
     let words = Words::new(text);
     let end = words.tokens.len();
     let from = words.find(0..end, "from").unwrap_or(end);
     let has_function = (0..from).any(|index| words.is_sign(index, "("));
-    match has_function || words.find(from..end, "group").is_some() {
-        true => PAGE_SIZE,
-        false => FIRST_ROWS,
+    let order = (from..end).find(|index| words.is(*index, "order") && words.is(index + 1, "by"));
+    if let Some(order) = order {
+        let has_partitions = words.find(from..order, "in").is_some();
+        // Without a small limit, one answer could be too large.
+        if has_partitions && limit(&words, order).is_some_and(|limit| limit <= PAGE_SIZE) {
+            return None;
+        }
     }
+    let has_vectors = order.is_some_and(|order| words.find(order..end, "ann").is_some());
+    match has_function || has_vectors || words.find(from..end, "group").is_some() {
+        true => Some(PAGE_SIZE),
+        false => Some(FIRST_ROWS),
+    }
+}
+
+/// Returns the number of rows that the statement asks for after its order.
+fn limit(words: &Words<'_>, order: usize) -> Option<usize> {
+    let mut rest = order..words.tokens.len();
+    let limit =
+        rest.find(|index| words.is(*index, "limit") && !words.is(index - 1, "partition"))?;
+    let token = words.tokens.get(limit + 1)?;
+    words.text[token.range.clone()].parse().ok()
 }
 
 #[cfg(test)]
@@ -162,15 +187,40 @@ mod tests {
             "SELECT COUNT(*) FROM a",
             "SELECT a FROM b GROUP BY c",
             "SELECT \"from\", max(a) FROM b",
+            "SELECT a FROM b ORDER BY c ANN OF [1, 2] LIMIT 10",
         ] {
-            assert_eq!(first_rows(text), PAGE_SIZE, "{text}");
+            assert_eq!(first_rows(text), Some(PAGE_SIZE), "{text}");
         }
         for text in [
             "SELECT * FROM a WHERE b IN (1, 2)",
             "SELECT \"a(\" FROM b /* GROUP */",
+            "SELECT a FROM b WHERE c = 1 ORDER BY d LIMIT 100",
             "DESCRIBE TABLES",
         ] {
-            assert_eq!(first_rows(text), FIRST_ROWS, "{text}");
+            assert_eq!(first_rows(text), Some(FIRST_ROWS), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_sorted_rows_of_several_partitions_have_no_pages() {
+        let start = "SELECT a FROM b WHERE c IN (1, 2)";
+        for end in [
+            "ORDER BY d LIMIT 100",
+            "order /* x */ by d DESC PER PARTITION LIMIT 9000 limit 5000 ALLOW FILTERING",
+        ] {
+            assert_eq!(first_rows(&format!("{start} {end}")), None, "{end}");
+        }
+        for end in [
+            "LIMIT 100",
+            "ORDER BY d",
+            "ORDER BY d LIMIT 5001",
+            "ORDER BY d LIMIT ?",
+            "ORDER BY d PER PARTITION LIMIT 2",
+            "AND e = ' ORDER BY ' AND \"order by\" = 1 LIMIT 5 -- ORDER BY d LIMIT 5",
+            "/* ORDER BY d */ LIMIT 5",
+        ] {
+            let rows = first_rows(&format!("{start} {end}"));
+            assert_eq!(rows, Some(FIRST_ROWS), "{end}");
         }
     }
 }

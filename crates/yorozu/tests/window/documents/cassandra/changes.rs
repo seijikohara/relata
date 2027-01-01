@@ -124,6 +124,48 @@ fn a_copy_needs_another_key(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_copy_has_no_value_of_another_partition(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_timeline();
+    server.add_shelves();
+    desk.open_place(TIMELINE, &table("shelves"));
+    let city = |server: &TimelineServer, store: &str| {
+        let text = format!("SELECT city FROM shop.shelves WHERE store = '{store}' AND number = 1");
+        server.execute(&text)
+    };
+    let row = desk.row_with("store", |store| *store == Data::text("east"));
+    desk.select_document(row, "category");
+    desk.press("cmd-d");
+    assert_eq!(desk.document_count(), 3);
+    assert_eq!(
+        desk.document_value(2, "category"),
+        Some(Data::text("Books"))
+    );
+    let copied = desk.document_value(2, "city");
+    assert!(matches!(copied, None | Some(Data::Null)), "{copied:?}");
+
+    // The user learns the reason before the change is in the list.
+    desk.end_notices();
+    desk.select_document(2, "city");
+    desk.press("enter");
+    desk.write("Kobe");
+    desk.press("enter");
+    assert!(desk.says("The column city is static"));
+    desk.press("escape");
+    desk.edit_document(2, "store", "west");
+    desk.edit_document(2, "number", "2");
+    desk.press("cmd-s");
+    let commands = desk.written_commands();
+    assert!(
+        commands.contains("(store, number, category) VALUES ('west', 2, 'Books')"),
+        "{commands}"
+    );
+    desk.click("apply-changes");
+    assert_eq!(desk.pending_documents(), None);
+    assert_eq!(city(&server, "west"), [[Data::text("Osaka")]]);
+}
+
+#[gpui_kit::test]
 fn the_key_of_a_row_has_a_value(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open_rows(&table(CUSTOMERS));

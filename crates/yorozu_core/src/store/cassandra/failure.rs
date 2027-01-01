@@ -54,6 +54,10 @@ impl Fault {
                 "Yorozu cannot read the answer of the server: {}",
                 sentence(&reason)
             )),
+            // Another part of the cluster can have performed the statement.
+            Self::Rejected(DbError::TruncateError | DbError::ServerError, reason) if is_change => {
+                Error::Incomplete(sentence(&reason))
+            }
             Self::Rejected(error, reason) => rejection(&error, reason),
         }
     }
@@ -214,6 +218,12 @@ mod tests {
         for error in [timeout(), DbError::Other(0x1700), DbError::Other(0x1600)] {
             let error = rejected(error, Access::Write);
             assert_eq!(error, Error::Incomplete("reason.".to_owned()));
+        }
+        for error in [DbError::TruncateError, DbError::ServerError] {
+            let error = |access| rejected(error.clone(), access);
+            let of_change = Error::Incomplete("reason.".to_owned());
+            assert_eq!(error(Access::Write), of_change);
+            assert!(matches!(error(Access::Read), Error::Server(_)));
         }
         for fault in [
             Fault::Lost("x".to_owned()),

@@ -5,6 +5,7 @@ mod console;
 mod documents;
 mod places;
 mod sign_in;
+mod unclear;
 mod values;
 
 use std::{
@@ -252,14 +253,40 @@ impl Cql {
     }
 }
 
+/// What a relay does with a request.
+#[derive(Clone, Copy)]
+enum Reaction {
+    /// The server receives the request after the time.
+    Pass(Duration),
+    /// The connection ends, and the server does not receive the request.
+    End,
+    /// The relay answers with the code of an error, and the server does not receive the request.
+    Reject(i32),
+}
+
+/// The code of a change whose result the server does not know.
+const WRITE_TIMEOUT: i32 = 0x1100;
+/// The time after which a relay asks again what to do with a silent connection.
+const SILENCE: Duration = Duration::from_millis(100);
+
 /// Passes the bytes between Yorozu and a server, and returns the port. `pause` gives the time
 /// that a request waits before it continues. `None` ends the connection instead.
 fn relay(port: u16, pause: impl Fn(&str) -> Option<Duration> + Clone + Send + 'static) -> u16 {
+    intercept(port, move |request| {
+        let pause = pause(&String::from_utf8_lossy(request));
+        pause.map_or(Reaction::End, Reaction::Pass)
+    })
+}
+
+/// Passes the bytes between Yorozu and a server, and returns the port. `react` decides about
+/// each request. An empty request stands for a silent connection.
+fn intercept(port: u16, react: impl Fn(&[u8]) -> Reaction + Clone + Send + 'static) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let entrance = listener.local_addr().unwrap().port();
     thread::spawn(move || {
         for client in listener.incoming() {
-            let (mut client, pause) = (client.unwrap(), pause.clone());
+            let (mut client, react) = (client.unwrap(), react.clone());
+            client.set_read_timeout(Some(SILENCE)).unwrap();
             let mut server = TcpStream::connect(("127.0.0.1", port)).unwrap();
             let (mut answers, mut output) =
                 (server.try_clone().unwrap(), client.try_clone().unwrap());
@@ -269,12 +296,23 @@ fn relay(port: u16, pause: impl Fn(&str) -> Option<Duration> + Clone + Send + 's
             });
             thread::spawn(move || {
                 let mut buffer = vec![0; 1 << 16];
-                while let Ok(length @ 1..) = client.read(&mut buffer) {
-                    match pause(&String::from_utf8_lossy(&buffer[..length])) {
-                        Some(pause) => thread::sleep(pause),
-                        None => break,
-                    }
-                    if server.write_all(&buffer[..length]).is_err() {
+                loop {
+                    let length = match client.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(length) => length,
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => 0,
+                        Err(_) => break,
+                    };
+                    let request = &buffer[..length];
+                    let result = match react(request) {
+                        Reaction::Pass(pause) => {
+                            thread::sleep(pause);
+                            server.write_all(request)
+                        }
+                        Reaction::End => break,
+                        Reaction::Reject(code) => client.write_all(&rejection(request, code)),
+                    };
+                    if result.is_err() {
                         break;
                     }
                 }
@@ -283,6 +321,24 @@ fn relay(port: u16, pause: impl Fn(&str) -> Option<Duration> + Clone + Send + 's
         }
     });
     entrance
+}
+
+/// Writes the answer of a server that rejects a request.
+fn rejection(request: &[u8], code: i32) -> Vec<u8> {
+    let text = |text: &str| {
+        let length = u16::try_from(text.len()).unwrap();
+        [&length.to_be_bytes(), text.as_bytes()].concat()
+    };
+    let mut body = [code.to_be_bytes().to_vec(), text("The relay rejected it")].concat();
+    if code == WRITE_TIMEOUT {
+        // The consistency LOCAL_SERIAL, the numbers of the replicas, and the kind of the change.
+        body.extend([0, 9, 0, 0, 0, 0, 0, 0, 0, 1]);
+        body.extend(text("CAS"));
+    }
+    let length = u32::try_from(body.len()).unwrap();
+    // The version, the flags, the number of the request, and the kind of the answer.
+    let header = [0x84, 0, request[2], request[3], 0];
+    [&header[..], &length.to_be_bytes(), &body].concat()
 }
 
 fn try_open(profile: Profile, password: &str) -> Result<DataStore, Error> {

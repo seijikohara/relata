@@ -205,6 +205,12 @@ impl Documents for CassandraStore {
         settle::settle(content)
     }
 
+    fn copy(&self, place: &Place, content: &Data) -> Data {
+        // Without the description, the plan refuses the values.
+        let table = self.table(place);
+        table.map_or_else(|| content.clone(), |table| changes::copy(&table, content))
+    }
+
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
         let mut plan = ChangePlan::default();
         for draft in self.drafts(place, changes)?.into_iter().flatten() {

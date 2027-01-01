@@ -7,7 +7,7 @@ use super::{
     Document, DocumentChange, Place, PlaceKind,
     cql::name,
     literal,
-    request::target,
+    request::{Read, target},
     table::{Column, Role, Table, TableKind},
     value::is_empty,
 };
@@ -33,9 +33,11 @@ pub(super) struct Draft {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Step {
     pub text: String,
+    /// Reads the changed row, or a row of the changed partition.
+    pub row: Read,
     /// The change that restores the state before the whole change, after the server performed
-    /// the steps up to the current one. `None` if the previous state is unknown.
-    pub undo: Option<DocumentChange>,
+    /// the steps up to the current one.
+    pub undo: DocumentChange,
 }
 
 /// Prepares the changes. A change without a difference has no draft.
@@ -88,6 +90,20 @@ fn check_table(place: &Place, table: &Table) -> Result<(), Error> {
         ));
     }
     Ok(())
+}
+
+fn is_static(column: &Column) -> bool {
+    column.role == Role::Static
+}
+
+/// Returns the content for a copy of a row, without the values that belong to the partition.
+pub(super) fn copy(table: &Table, value: &Data) -> Data {
+    let Data::Object(fields) = value else {
+        return value.clone();
+    };
+    let is_own = |name: &str| !table.column(name).is_some_and(is_static);
+    let fields = fields.iter().filter(|(name, _)| is_own(name));
+    Data::Object(fields.cloned().collect())
 }
 
 /// The columns of a table with the values of a row.
@@ -212,26 +228,38 @@ fn all<'a>(
     Ok(parts?.join(separator))
 }
 
+/// Prepares the read of a row or of a partition.
+fn row(place: &Place, key: &[(&Column, &Data)]) -> Result<Read, Error> {
+    let column = key.first().map_or("", |(column, _)| &column.name);
+    let key = all(key.iter().copied(), " AND ")?;
+    Ok(Read::settled(place, column, &key))
+}
+
 fn subject(key: &[(&Column, &Data)]) -> Result<String, Error> {
     Ok(format!("the row {}", all(key.iter().copied(), ", ")?))
 }
 
 fn insert(place: &Place, table: &Table, value: &Data) -> Result<Draft, Error> {
     let content = Content::read(table, value)?;
-    let subject = subject(&content.key()?)?;
+    let key = content.key()?;
+    let subject = subject(&key)?;
     let present = content.columns().filter(|(_, value)| **value != Data::Null);
     let present: Vec<_> = present.collect();
+    // `IF NOT EXISTS` examines only the row, so the server would replace the value of all rows
+    // without a comparison.
+    if let Some((column, _)) = present.iter().find(|(column, _)| is_static(column)) {
+        return refuse(format!(
+            "The column {} is static, so its value belongs to all rows with the same partition \
+             key. Add the row without the value, and change the column afterwards.",
+            column.name
+        ));
+    }
     let names: Vec<String> = present
         .iter()
         .map(|(column, _)| name(&column.name))
         .collect();
     let values = present.iter().map(|(column, value)| write(column, value));
     let values: Vec<String> = values.collect::<Result<_, _>>()?;
-    let shared = present
-        .iter()
-        .find(|(column, _)| column.role == Role::Static);
-    let mut notes = lifetime_note(table);
-    notes.extend(shared.map(|(column, _)| shared_note(column)));
     Ok(Draft {
         steps: vec![Step {
             text: format!(
@@ -240,13 +268,10 @@ fn insert(place: &Place, table: &Table, value: &Data) -> Result<Draft, Error> {
                 names.join(", "),
                 values.join(", ")
             ),
-            // The server does not return the previous value of a static column.
-            undo: match shared {
-                Some(_) => None,
-                None => Some(DocumentChange::Delete(content.document())),
-            },
+            row: row(place, &key)?,
+            undo: DocumentChange::Delete(content.document()),
         }],
-        notes,
+        notes: lifetime_note(table),
         subject,
         is_insert: true,
     })
@@ -281,17 +306,17 @@ fn replace(
     let (shared, own): (Vec<_>, Vec<_>) = changes
         .iter()
         .copied()
-        .partition(|change| change.column.role == Role::Static);
+        .partition(|change| is_static(change.column));
     let mut notes = match changes.iter().any(|change| *change.after != Data::Null) {
         true => lifetime_note(table),
         false => Vec::new(),
     };
     let mut steps = Vec::new();
-    let update = |key: &[(&Column, &Data)], changes: &[Difference<'_>], witness: &str| {
+    let update = |key: &[(&Column, &Data)], changes: &[Difference<'_>], proof: &str| {
         let values = changes.iter().map(|change| (change.column, change.after));
         let conditions = changes.iter().map(|change| (change.column, change.before));
         let text = format!(
-            "UPDATE {} SET {} WHERE {} IF {}{witness}",
+            "UPDATE {} SET {} WHERE {} IF {}{proof}",
             target(place),
             all(values, ", ")?,
             all(key.iter().copied(), " AND ")?,
@@ -300,26 +325,21 @@ fn replace(
         Ok::<_, Error>(text)
     };
     if !own.is_empty() {
-        let witness = match own.iter().any(|change| *change.before != Data::Null) {
-            true => String::new(),
-            false => match witness(&before) {
-                Some(column) => format!(" AND {} != null", name(&column.name)),
-                None => {
-                    notes.push(
-                        "The row has no values outside its primary key. If another user deletes \
-                         the row first, the change creates it again."
-                            .to_owned(),
-                    );
-                    String::new()
-                }
-            },
-        };
+        let proof = existence(&before, &own, Role::Regular);
+        if proof.is_none() {
+            notes.push(
+                "The row has no values outside its primary key. If another user deletes the row \
+                 first, the change creates it again."
+                    .to_owned(),
+            );
+        }
         steps.push(Step {
-            text: update(&key, &own, &witness)?,
-            undo: Some(DocumentChange::Replace {
+            text: update(&key, &own, &proof.unwrap_or_default())?,
+            row: row(place, &key)?,
+            undo: DocumentChange::Replace {
                 before: before.with(&own).document(),
                 after: before.value(),
-            }),
+            },
         });
     }
     if let Some(first) = shared.first() {
@@ -327,12 +347,22 @@ fn replace(
         let partition = partition.filter(|(column, _)| matches!(column.role, Role::Partition(_)));
         let partition: Vec<_> = partition.collect();
         notes.push(shared_note(first.column));
+        let proof = existence(&before, &shared, Role::Static);
+        // With two statements, the first one refuses a deleted row.
+        if proof.is_none() && own.is_empty() {
+            notes.push(
+                "The partition has no other static values. If another user deletes all its rows \
+                 first, the change creates it again."
+                    .to_owned(),
+            );
+        }
         steps.push(Step {
-            text: update(&partition, &shared, "")?,
-            undo: Some(DocumentChange::Replace {
+            text: update(&partition, &shared, &proof.unwrap_or_default())?,
+            row: row(place, &partition)?,
+            undo: DocumentChange::Replace {
                 before: after.document(),
                 after: before.value(),
-            }),
+            },
         });
     }
     Ok(Some(Draft {
@@ -343,12 +373,23 @@ fn replace(
     }))
 }
 
-/// Returns a column that proves with its value that the row exists. A column with one part is
-/// the shortest condition for the server.
-fn witness<'a>(content: &Content<'a>) -> Option<&'a Column> {
+/// Returns the part of a condition that refuses a change after the deletion of the row. A
+/// comparison with null also accepts a deleted row. The result is `None` if no value proves that
+/// the row exists. `role` is the role of the changed columns.
+fn existence(before: &Content<'_>, changes: &[Difference<'_>], role: Role) -> Option<String> {
+    if changes.iter().any(|change| *change.before != Data::Null) {
+        return Some(String::new());
+    }
+    let column = witness(before, role)?;
+    Some(format!(" AND {} != null", name(&column.name)))
+}
+
+/// Returns a column with a value. A column with one part is the shortest condition for the
+/// server.
+fn witness<'a>(content: &Content<'a>, role: Role) -> Option<&'a Column> {
     let present = || {
         let columns = content.columns();
-        let columns = columns.filter(|(column, _)| column.role == Role::Regular);
+        let columns = columns.filter(|(column, _)| column.role == role);
         columns.filter(|(_, value)| **value != Data::Null)
     };
     let single = present().find(|(column, _)| !column.has_parts);
@@ -365,7 +406,7 @@ fn delete(place: &Place, table: &Table, document: &Document) -> Result<Draft, Er
     let condition = all(own, " AND ")?;
     // The static values stay in the partition.
     let rest = content.columns();
-    let rest = rest.filter(|(column, _)| column.role != Role::Static);
+    let rest = rest.filter(|(column, _)| !is_static(column));
     let rest = rest.map(|(column, value)| (column.name.clone(), value.clone()));
     Ok(Draft {
         steps: vec![Step {
@@ -378,7 +419,8 @@ fn delete(place: &Place, table: &Table, document: &Document) -> Result<Draft, Er
                     false => &condition,
                 }
             ),
-            undo: Some(DocumentChange::Insert(Data::Object(rest.collect()))),
+            row: row(place, &key)?,
+            undo: DocumentChange::Insert(Data::Object(rest.collect())),
         }],
         notes: Vec::new(),
         subject: subject(&key)?,

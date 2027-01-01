@@ -104,6 +104,13 @@ pub trait Documents: Send + Sync {
         Ok(content)
     }
 
+    /// Returns the content for a copy of a document. The copy has no values that the document
+    /// shares with other ones.
+    fn copy(&self, place: &Place, content: &Data) -> Data {
+        let _ = place;
+        content.clone()
+    }
+
     /// Writes the commands of the changes.
     ///
     /// # Errors
