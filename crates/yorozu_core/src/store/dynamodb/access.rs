@@ -7,15 +7,23 @@ use serde::Deserialize;
 use super::sign::Credentials;
 use crate::{Error, Server};
 
+/// The end of the host names of AWS outside China.
+const DOMAIN: &str = ".amazonaws.com";
+/// The end of the host names of AWS in China.
+const CHINA_DOMAIN: &str = ".amazonaws.com.cn";
+/// The start of the names of the regions in China.
+const CHINA_PREFIX: &str = "cn-";
 /// The ends of the host names of AWS.
 const DOMAINS: [&str; 4] = [
-    ".amazonaws.com",
-    ".amazonaws.com.cn",
+    DOMAIN,
+    CHINA_DOMAIN,
     ".api.aws",
     ".api.amazonwebservices.com.cn",
 ];
 /// The parts of a host name before the region.
 const SERVICES: [&str; 3] = ["dynamodb", "dynamodb-fips", "ddb"];
+/// The part of a host name for the change records of the tables. The host has no tables.
+const STREAMS: &str = "streams";
 
 /// The output of a command for AWS, such as `aws configure export-credentials`.
 #[derive(Deserialize)]
@@ -42,9 +50,23 @@ pub(super) fn region(server: &Server) -> Result<String, Error> {
         })
 }
 
-fn region_of_host(host: &str) -> Option<&str> {
+/// Returns the host of DynamoDB in a region.
+pub fn host_of_region(region: &str) -> String {
+    let domain = if region.starts_with(CHINA_PREFIX) {
+        CHINA_DOMAIN
+    } else {
+        DOMAIN
+    };
+    format!("{}.{region}{domain}", SERVICES[0])
+}
+
+/// Returns the region in the name of a host of DynamoDB. Returns `None` for another host.
+pub fn region_of_host(host: &str) -> Option<&str> {
     let host = host.trim_end_matches('.');
     DOMAINS.iter().find(|domain| host.ends_with(*domain))?;
+    if host.split('.').any(|label| label == STREAMS) {
+        return None;
+    }
     let mut labels = host.split('.');
     labels.find(|label| SERVICES.contains(label))?;
     // Every region has the form `ap-northeast-1`.
@@ -123,12 +145,25 @@ mod tests {
                 "vpce-0a1b-2c3d.dynamodb.us-east-1.vpce.amazonaws.com",
                 Some("us-east-1"),
             ),
+            ("streams.dynamodb.us-east-1.amazonaws.com", None),
+            ("streams.dynamodb.us-east-1.api.aws", None),
             ("dynamodb.amazonaws.com", None),
             ("dynamodb.us-east-1.example.com", None),
             ("localhost", None),
             ("127.0.0.1", None),
         ] {
             assert_eq!(region_of_host(host), expected, "{host}");
+        }
+    }
+
+    #[test]
+    fn a_region_has_a_host() {
+        for (region, host) in [
+            ("ap-northeast-1", "dynamodb.ap-northeast-1.amazonaws.com"),
+            ("cn-north-1", "dynamodb.cn-north-1.amazonaws.com.cn"),
+        ] {
+            assert_eq!(host_of_region(region), host);
+            assert_eq!(region_of_host(host), Some(region));
         }
     }
 
