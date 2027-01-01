@@ -48,6 +48,8 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled", 
 rustix = { version = "1", features = ["fs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
+# The driver speaks the binary protocol of Cassandra, and also of ScyllaDB.
+scylla = { version = "1.10.0", default-features = false, features = ["rustls-023"] }
 secrecy = "0.10"
 security-framework = "3"
 serde = { version = "1", features = ["derive"] }

@@ -185,7 +185,8 @@ fn is_decimal(text: &str) -> bool {
         || (text.parse::<f64>().is_ok() && text.contains(|digit: char| digit.is_ascii_digit()))
 }
 
-fn is_uuid(text: &str) -> bool {
+/// Returns whether a text has the form of a UUID.
+pub(crate) fn is_uuid(text: &str) -> bool {
     let groups: Vec<&str> = text.split('-').collect();
     let lengths: Vec<usize> = groups.iter().map(|group| group.len()).collect();
     lengths == [8, 4, 4, 4, 12]
