@@ -296,7 +296,8 @@ Yorozu collects your changes, and sends nothing to the database before your revi
 Each command contains the values that you saw. If another user changed a value in the meantime, the server refuses the change.
 
 - **Changed value:** The sheet shows **The database has … now.** or **The server has … now.** below the change.
-- **Deleted row:** The sheet shows **The database does not have this row any more.**
+- **Deleted row:** The sheet shows **The database does not have this row any more.** or **The server does not have it any more.**
+- **Other failures:** The message of the server is above the changes. **The server refused the change.** marks the change that caused the failure, if the server names it.
 - **Next step:** Close the sheet, press <kbd>⌘R</kbd> to read the rows again, and correct your changes.
 
 ### Undo applied changes
@@ -309,7 +310,7 @@ After the success, a message offers **Undo…** for 8 seconds. The button opens 
 
 ### Handle an interrupted answer
 
-If the connection ends while the server applies changes, Yorozu cannot know the result. The sheet then says that the server can have the changes, or possibly has the changes.
+If the connection ends, or if you click **Stop**, while the server applies changes, Yorozu sometimes does not know the result. The sheet then says that the server possibly has the changes, or can have performed a part of them.
 
 1. Close the sheet.
 2. Press <kbd>⌘R</kbd>, and check the data.
@@ -493,6 +494,8 @@ Type a condition in the field above the table, and press <kbd>Return</kbd>.
 - **Pages:** Without a condition, Yorozu reads only one page when you open a table.
 - **Conditions:** A condition with `=` or `IN` for the partition key reads only the items with the key. Another condition can read the complete table.
 - **Key:** You cannot change the key of an item. Add an item with the new key, and delete the old item.
+- **Deletions:** Before a deletion, Yorozu reads the items again. Yorozu refuses to delete an item with an attribute that you did not see. The reading needs the permission `dynamodb:BatchGetItem`.
+- **Short gap before a deletion:** If another program adds an attribute between the reading and the deletion, DynamoDB deletes the attribute too. A condition of DynamoDB cannot name an unknown attribute.
 - **Indexes:** The items of a secondary index are read-only. Change the items in the table.
 - **Sets and binary values:** Yorozu writes the values as `StringSet(["a"])`, `NumberSet([1, 2])`, and `Binary("AAEC")`. A binary value has the form Base64.
 - **Large items:** DynamoDB stores up to 400 KB in an item, with the names of the attributes.
@@ -707,7 +710,7 @@ Press <kbd>⌘,</kbd> to open the settings. Each change has an effect at once.
 - **Access:** Only your account can read the three files in the folder `Yorozu`.
 - **Open editors:** Yorozu opens the texts again at the next start.
 - **Values in the history:** Yorozu hides passwords after known words. All other values stay in the command, for example a password in the values of an `INSERT`.
-- **History of requests:** In a request to a search engine, Yorozu also hides the values of fields such as `password` and `api_key`. In a request to DynamoDB, Yorozu hides the values of `SecretAccessKey` and `SessionToken`.
+- **History of requests:** In a request to a search engine, Yorozu also hides the values of fields such as `password` and `api_key`. In a request to DynamoDB, Yorozu hides the values of `SecretAccessKey` and `SessionToken`, unless `ExpressionAttributeNames` replaces the names.
 - **Addresses in the history:** Yorozu also hides the password in an address such as `https://user:password@host`, except in a command for Redis or Valkey.
 - **Damaged file:** If Yorozu cannot read a file, Yorozu renames the file to a name such as `connections-damaged-20270101-120000.json`.
 
