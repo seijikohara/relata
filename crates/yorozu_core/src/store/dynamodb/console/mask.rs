@@ -38,32 +38,108 @@ fn next_name(lower: &str, start: usize) -> Option<usize> {
 /// Returns the position of the value after a name.
 fn value(text: &str, name_end: usize) -> Option<Range<usize>> {
     let is_quote = |character: char| matches!(character, '"' | '\'' | '\\');
-    let rest = text[name_end..].trim_start_matches(is_quote).trim_start();
-    let rest = rest.strip_prefix([':', '='])?.trim_start();
+    let rest = skip_space(text[name_end..].trim_start_matches(is_quote));
+    let rest = skip_space(rest.strip_prefix([':', '='])?);
     let start = text.len() - rest.len();
-    // A text in a text has a backslash before its quotation marks.
-    let inner = rest.trim_start_matches('\\');
-    let is_nested = inner.len() < rest.len();
-    let quote = inner
-        .chars()
-        .next()
-        .filter(|first| matches!(first, '"' | '\''));
-    let Some(quote) = quote else {
-        let is_end = |character: char| character.is_whitespace() || ",}]".contains(character);
-        let length = rest.find(is_end).unwrap_or(rest.len());
-        return (length > 0).then_some(start..start + length);
+    let length = match rest.chars().find(|character| *character != '\\') {
+        Some('"' | '\'') => text_length(rest),
+        Some('{' | '[' | '(' | '<') => group_length(rest),
+        _ => rest.find(|character: char| character.is_whitespace() || ",}]".contains(character)),
     };
-    let content = text.len() - inner.len() + 1;
-    let mut is_escaped = false;
-    for (index, character) in text[content..].char_indices() {
-        match character {
-            _ if is_escaped => is_escaped = false,
-            '\\' if !is_nested => is_escaped = true,
-            _ if character == quote => return Some(start..content + index + 1),
-            _ => {}
+    // A value without an end continues until the end of the command.
+    let length = length.unwrap_or(rest.len());
+    (length > 0).then_some(start..start + length)
+}
+
+/// Returns the text after its spaces and its comments. A text in a text has a backslash and a
+/// letter in place of the end of a line.
+fn skip_space(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    loop {
+        let unescaped = rest.trim_start_matches('\\');
+        let next = match comment_length(rest) {
+            Some(length) => &rest[length..],
+            None if unescaped.len() < rest.len() => match unescaped.strip_prefix(['n', 'r', 't']) {
+                Some(next) => next,
+                None => return rest,
+            },
+            None => return rest,
+        };
+        rest = next.trim_start();
+    }
+}
+
+/// Returns the length of the comment at the start of a text.
+fn comment_length(text: &str) -> Option<usize> {
+    let (content, end) = match text.strip_prefix("--") {
+        Some(content) => (content, "\n"),
+        None => (text.strip_prefix("/*")?, "*/"),
+    };
+    let rest = content.split_once(end).map_or("", |(_, rest)| rest);
+    Some(text.len() - rest.len())
+}
+
+/// Returns the length of the brackets at the start of a text with their content. Returns `None`
+/// if the last bracket is missing.
+fn group_length(text: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    let mut rest = text;
+    while let Some(character) = rest.chars().next() {
+        let length = if let Some(length) = comment_length(rest) {
+            length
+        } else if rest.trim_start_matches('\\').starts_with(['"', '\'']) {
+            text_length(rest)?
+        } else {
+            match character {
+                '{' | '[' | '(' | '<' => depth += 1,
+                '}' | ']' | ')' | '>' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            character.len_utf8()
+        };
+        rest = &rest[length..];
+        if depth == 0 {
+            return Some(text.len() - rest.len());
         }
     }
-    Some(start..text.len())
+    None
+}
+
+/// Returns the length of a text with its quotation marks. Returns `None` if the last quotation
+/// mark is missing.
+///
+/// A JSON text in another one has a backslash before its quotation marks. A third text has three
+/// of them, because each text doubles the backslashes and adds one.
+fn text_length(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let level = bytes.iter().take_while(|byte| **byte == b'\\').count();
+    let quote = *bytes.get(level)?;
+    let mut backslashes = 0;
+    let mut index = level + 1;
+    while let Some(&byte) = bytes.get(index) {
+        index += 1;
+        if byte == b'\\' {
+            backslashes += 1;
+            continue;
+        }
+        let run = std::mem::take(&mut backslashes);
+        // PartiQL gives no meaning to a backslash, and JSON has no single quotation marks.
+        let is_mark = match (quote, level) {
+            (b'\'', 0) => true,
+            // An odd number of backslashes belongs to the text and makes the mark a part of it.
+            _ => run >= level && (run - level).is_multiple_of(2 * (level + 1)),
+        };
+        if byte != quote || !is_mark {
+            continue;
+        }
+        // PartiQL writes two quotation marks for one in a text.
+        if level == 0 && bytes.get(index) == Some(&quote) {
+            index += 1;
+            continue;
+        }
+        return Some(index);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -97,6 +173,89 @@ mod tests {
             ("SecretAccessKey=abc}", "SecretAccessKey=<hidden>}"),
         ] {
             assert_eq!(mask_secrets(text), expected);
+        }
+    }
+
+    #[test]
+    fn a_value_ends_with_its_last_bracket() {
+        for (text, expected) in [
+            (
+                r#"X {"SecretAccessKey": {"S": "REAL"}, "b": {"S": "c"}}"#,
+                r#"X {"SecretAccessKey": <hidden>, "b": {"S": "c"}}"#,
+            ),
+            (
+                r#"{"SessionToken" : [ {"S": "a]b"}, "{" ], "b": 1}"#,
+                r#"{"SessionToken" : <hidden>, "b": 1}"#,
+            ),
+            (
+                r#"{"SessionToken": {"S": "a\"}REAL"}, "b": 1}"#,
+                r#"{"SessionToken": <hidden>, "b": 1}"#,
+            ),
+            (
+                r#"{"SessionToken": {"S": "a\\"}, "b": "}"}"#,
+                r#"{"SessionToken": <hidden>, "b": "}"}"#,
+            ),
+            // A text in a text.
+            (
+                r#"{"S": "{\"SessionToken\":\n {\"S\": \"a\\\"}REAL\"}, \"b\": 1}"}"#,
+                r#"{"S": "{\"SessionToken\":\n <hidden>, \"b\": 1}"}"#,
+            ),
+            (
+                "{'SessionToken': {'S': 'a''}REAL'}, 'b': 1}",
+                "{'SessionToken': <hidden>, 'b': 1}",
+            ),
+            (
+                "{'SessionToken': <<'a', '>REAL'>>, 'b': 1}",
+                "{'SessionToken': <hidden>, 'b': 1}",
+            ),
+            (
+                "{\"SessionToken\": /* a */ {\"S\": /* it's } */ -- }\n \"REAL\"}, \"b\": 1}",
+                "{\"SessionToken\": /* a */ <hidden>, \"b\": 1}",
+            ),
+            // The value has no end.
+            (
+                r#"X {"SessionToken": {"S": "REAL"#,
+                r#"X {"SessionToken": <hidden>"#,
+            ),
+            (
+                r#"X {"SessionToken": [{"S": "é"}, "b""#,
+                r#"X {"SessionToken": <hidden>"#,
+            ),
+        ] {
+            assert_eq!(mask_secrets(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_text_can_contain_its_quotation_mark() {
+        for (text, expected) in [
+            (
+                "UPDATE a SET \"SecretAccessKey\" = 'ab''REAL' WHERE id = '1'",
+                "UPDATE a SET \"SecretAccessKey\" = <hidden> WHERE id = '1'",
+            ),
+            (
+                "{'SecretAccessKey': '''REAL''', 'b': ''}",
+                "{'SecretAccessKey': <hidden>, 'b': ''}",
+            ),
+            // PartiQL gives no meaning to a backslash.
+            (
+                r"{'SecretAccessKey': 'a\''REAL', 'b': 1}",
+                "{'SecretAccessKey': <hidden>, 'b': 1}",
+            ),
+            (
+                r"{'SecretAccessKey': 'a\', 'b': 1}",
+                "{'SecretAccessKey': <hidden>, 'b': 1}",
+            ),
+            (
+                r#"{"SecretAccessKey": "", "b": "c"}"#,
+                r#"{"SecretAccessKey": <hidden>, "b": "c"}"#,
+            ),
+            (
+                r#"{"S": "{\"SecretAccessKey\": \"a\\\"REAL\", \"b\": \"\"}"}"#,
+                r#"{"S": "{\"SecretAccessKey\": <hidden>, \"b\": \"\"}"}"#,
+            ),
+        ] {
+            assert_eq!(mask_secrets(text), expected, "{text}");
         }
     }
 
