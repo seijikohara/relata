@@ -25,19 +25,20 @@ Yorozu is a client for databases and search engines, for Macs with Apple silicon
 | Kind of database | Products |
 | --- | --- |
 | Relational | MySQL, MariaDB, PostgreSQL, SQLite, and SQL Server |
-| Document | MongoDB |
+| Document | MongoDB and DynamoDB |
+| Wide-column | Cassandra |
 | Graph | Neo4j |
 | Key-value | Redis and Valkey |
 | Search engine | Elasticsearch and OpenSearch |
 
-- **Review before you write:** Yorozu collects your edits of rows, documents, nodes, relationships, and keys. A sheet lists the old and the new values, and shows the commands that apply the edits.
+- **Review before you write:** Yorozu collects your edits of rows, documents, items, nodes, relationships, and keys. A sheet lists the old and the new values, and shows the commands that apply the edits.
 - **Conflicts:** Each command contains the values that you saw. If another user changed a value in the meantime, the server refuses the edit, and Yorozu shows the difference.
 - **Protected connections:** A protected connection starts read-only. To change data, you type the name of the connection, and Yorozu allows changes for 15 minutes.
 - **Tables:** Follow a foreign key in both directions. A trail above the rows shows your path and leads back.
-- **Documents:** See the documents of a collection or an index as a table, a tree, or text. The filter uses the syntax of the database.
+- **Documents:** See the documents of a collection or an index as a table, a tree, or text. The items of DynamoDB and the rows of Cassandra have the same views. The filter uses the syntax of the database.
 - **Graphs:** Edit nodes and relationships. A result of Cypher appears as a diagram, and you can add the neighbors of a node.
 - **Keys:** See the keys as a list or as a tree. Yorozu shows the type, the expiry, and the size of each key.
-- **Editor for commands:** Run SQL, Cypher, commands of `mongosh`, commands of Redis, and requests to a search engine. The editor offers completion, several results, and a searchable history.
+- **Editor for commands:** Run SQL, Cypher, CQL, PartiQL, commands of `mongosh`, commands of Redis, and requests to DynamoDB or a search engine. The editor offers completion, several results, and a searchable history.
 - **Comparison:** Compare the rows of two tables or two SQL results, also from different connections. Yorozu marks each value that differs.
 - **Files:** Export rows, documents, and keys. Import CSV and TSV files into a table after a check of all values.
 
@@ -154,6 +155,8 @@ The menus list the other functions with their keyboard shortcuts.
 | SQLite | 3 | The version in the app |
 | SQL Server | 2016 or later | Not tested with a server |
 | MongoDB | 4.4 or later | 8.3. Most tests also ran with 4.4.30. |
+| DynamoDB | The service of Amazon | Not tested with the service. The tests use Moto 5.2.7, which imitates the service. |
+| Cassandra | 4.0 or later | 5.0.9 with one server |
 | Neo4j | 5.25 or later. Edits of nodes and relationships need 5.26 or later. | 2026.11, 5.26, and 5.25 |
 | Redis | 6.0 or later | 8.12.2. Most tests also ran with 7.2.17 and 6.0.20. |
 | Valkey | No fixed minimum | 9.2.2 |
@@ -162,6 +165,8 @@ The menus list the other functions with their keyboard shortcuts.
 
 - **Neo4j:** Yorozu uses the HTTP interface of the server, with the port 7474 or 7473. If you paste a `bolt://` or `neo4j://` address, Yorozu replaces the port 7687.
 - **MongoDB:** The forms `mongodb://` and `mongodb+srv://` work. Yorozu signs in with a user name and a password (SCRAM), or without a user.
+- **DynamoDB:** Yorozu signs each request with an access key. A command such as `aws configure export-credentials` can supply a [temporary key](docs/guide.md#connect-to-dynamodb).
+- **Cassandra:** Yorozu uses the native protocol, with the port 9042 by default. Yorozu signs in with a user name and a password, or without a user.
 - **Elasticsearch and OpenSearch:** Yorozu uses the REST API, with the port 9200 by default. Yorozu signs in with a user name and a password, with an API key, or without a user.
 - **Amazon Aurora:** Aurora uses the protocols of MySQL and PostgreSQL. Nobody has tested Yorozu with Aurora.
 - **Cloud services:** Nobody has tested Yorozu with MongoDB Atlas, Neo4j AuraDB, Elastic Cloud, and Amazon OpenSearch Service.
@@ -173,8 +178,8 @@ Yorozu opens network connections only to your databases and SSH servers.
 
 The guide lists [all files with your data](docs/guide.md#what-yorozu-stores), and explains how to delete the data.
 
-- **Passwords:** The macOS Keychain stores the passwords and the API keys. The files, the history, and the log of Yorozu do not contain the passwords that you enter in the password field.
-- **Connections:** `~/Library/Application Support/Yorozu/` contains the addresses, the user names, the startup SQL, and the password commands.
+- **Passwords:** The macOS Keychain stores the passwords, the API keys, and the secret access keys. The files, the history, and the log of Yorozu do not contain the passwords that you enter in the password field.
+- **Connections:** `~/Library/Application Support/Yorozu/` contains the addresses, the user names, the IDs of the access keys, the startup SQL, and the password commands.
 - **History:** The same folder contains the last 1,000 commands from the editors. Yorozu replaces a password after words such as `IDENTIFIED BY`, `PASSWORD`, and `AUTH` with `<hidden>`. All other values stay in the command, for example a password in the values of an `INSERT`.
 - **History of requests:** In a request to a search engine, Yorozu also replaces the values of fields such as `password` and `api_key`.
 - **Addresses in the history:** The password in an address such as `https://user:password@host` also becomes `<hidden>`, except in a command for Redis or Valkey.
@@ -183,7 +188,7 @@ The guide lists [all files with your data](docs/guide.md#what-yorozu-stores), an
 - **Links:** The link **Yorozu on GitHub** opens your browser.
 
 > [!WARNING]
-> Redis, Valkey, Neo4j, Elasticsearch, and OpenSearch receive your password or your API key as readable text if the encryption is off. Turn on the encryption, or use an SSH tunnel, unless the server runs on your Mac.
+> Redis, Valkey, Neo4j, Cassandra, Elasticsearch, and OpenSearch receive your password or your API key as readable text if the encryption is off. Turn on the encryption, or use an SSH tunnel, unless the server runs on your Mac.
 
 ## Performance
 
@@ -210,23 +215,26 @@ The guide lists [all files with your data](docs/guide.md#what-yorozu-stores), an
 
 - **Tables without a key:** You cannot edit a table that has no primary key and no unique index without `NULL`, because Yorozu cannot identify a row.
 - **Undo:** Yorozu offers to [undo applied edits](docs/guide.md#undo-applied-changes) for 8 seconds. The offer is missing if the server cannot restore the earlier state exactly.
-- **Servers without transactions:** Elasticsearch, OpenSearch, and a single server of MongoDB have no transactions. If an edit fails, the earlier edits of the sheet [stay](docs/guide.md#review-and-apply-the-changes).
+- **Servers without transactions:** Cassandra, Elasticsearch, OpenSearch, and a single server of MongoDB have no transaction for several edits. If an edit fails, the earlier edits of the sheet [stay](docs/guide.md#review-and-apply-the-changes).
 - **Search engines:** Some documents are [read-only, or you cannot undo their deletion](docs/guide.md#limits-of-elasticsearch-and-opensearch).
+- **DynamoDB and Cassandra:** Some [items](docs/guide.md#limits-of-dynamodb) and [rows](docs/guide.md#limits-of-cassandra) are read-only.
 - **Commands in an editor:** Yorozu runs a command directly. You see no review, and you cannot undo the command.
 - **Large imports:** You cannot undo the [import of a file](docs/guide.md#import-a-csv-or-tsv-file) with more than 1,000 rows.
 
 ### Protection
 
 - **Purpose:** A protected connection prevents mistakes, and does not replace the permissions of the database. For production, also use a database user that can only read.
-- **Method:** The [method of the protection](docs/guide.md#differences-between-the-products) depends on the product. SQL Server, MongoDB, Redis, Valkey, Elasticsearch, and OpenSearch have no read-only mode, so Yorozu examines each command.
+- **Method:** The [method of the protection](docs/guide.md#differences-between-the-products) depends on the product. SQL Server, MongoDB, DynamoDB, Cassandra, Redis, Valkey, Elasticsearch, and OpenSearch have no read-only mode, so Yorozu examines each command.
 
 ### Servers
 
 - **SQL Server, Aurora, and Elasticsearch:** Nobody has tested Yorozu with the three servers. The tests for SQL Server and Elasticsearch cover only the parts that need no server.
+- **DynamoDB:** Nobody has tested Yorozu with the service of Amazon.
+- **Price of DynamoDB:** Amazon bills each reading. Some functions [read a complete table](docs/guide.md#limits-of-dynamodb).
 - **Window and servers:** The tests of the window use SQLite and invented servers. The tests with real servers cover only the database engine.
 - **Clusters of Redis and Valkey:** Yorozu shows the keys of the connected server, not the keys of the complete cluster.
 - **Path in the address:** Yorozu uses only the host and the port of a search engine. A reverse proxy with a path, such as `/search`, does not work.
-- **Clusters of MongoDB and Neo4j:** Nobody has tested a sharded cluster of MongoDB or a cluster of Neo4j.
+- **Clusters of MongoDB, Neo4j, and Cassandra:** Nobody has tested a sharded cluster of MongoDB, a cluster of Neo4j, or a cluster of Cassandra with several servers.
 - **Sign-in to MongoDB:** Yorozu does not support X.509 certificates, AWS, OIDC, and Kerberos.
 - **`mongosh`:** The editor accepts [certain operations](docs/guide.md#commands-of-mongodb), not JavaScript.
 
@@ -234,7 +242,7 @@ The guide lists [all files with your data](docs/guide.md#what-yorozu-stores), an
 
 - **Comparison:** Yorozu compares only SQL databases, and up to 100,000 rows of each side.
 - **Not included:** Yorozu has no diagrams of the tables, no backups, and no management of database users.
-- **Earlier versions:** Yorozu 2026.12.31-3 and earlier versions cannot read the connections to MongoDB, Neo4j, and Redis. Yorozu 2026.12.31-4 and earlier versions cannot read the connections to Elasticsearch and OpenSearch.
+- **Earlier versions:** Yorozu 2026.12.31-3 and earlier versions cannot read the connections to MongoDB, Neo4j, and Redis. Yorozu 2026.12.31-4 and earlier versions cannot read the connections to Elasticsearch and OpenSearch. Yorozu 2027.01.01-5 and earlier versions cannot read the connections to DynamoDB and Cassandra.
 - **Connections in an earlier version:** An earlier version moves the connections that it cannot read to a file with the name `connections-damaged-…json`.
 - **Language:** The app is available only in English.
 

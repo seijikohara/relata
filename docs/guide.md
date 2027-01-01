@@ -34,23 +34,40 @@ The guide is for people who installed Yorozu. For the installation, read the [RE
 | **Database** | The product. **MySQL** also works for MariaDB, **Redis** for Valkey, and **Elasticsearch** for OpenSearch. |
 | **Name** | The name in the sidebar. Without a name, Yorozu uses the database and the host. |
 | Color buttons | The color that marks the connection in the window: **Blue**, **Teal**, **Green**, **Gold**, **Rose**, or **Slate**. |
-| **Host** and **Port** | The address of the server. An empty host means `127.0.0.1`, and an empty port means the default port of the product. |
-| **User** | The name for the sign-in. SQL databases need a user. |
-| **Database name** | The database that Yorozu opens first. Redis has a **Database number** instead, such as `0`. |
+| **Host** and **Port** | The address of the server. An empty host means `127.0.0.1`, and an empty port means the default port of the product. For DynamoDB, the region selects the host. |
+| **User** | The name for the sign-in. SQL databases need a user. DynamoDB has an **Access key ID** instead. |
+| **Database name** | The database that Yorozu opens first. Redis has a **Database number** instead, such as `0`. Cassandra has a **Keyspace**, and DynamoDB has a **Region**. |
 | **Options** | Options of a MongoDB address, such as `replicaSet=rs0&authSource=admin`. |
-| **Password** | The [source of the password](#select-the-source-of-the-password). |
+| **Password** | The [source of the password](#select-the-source-of-the-password). DynamoDB has a **Secret access key** instead. |
 | **Encryption** | The [encryption](#encrypt-a-connection) of the connection. |
 | **SSH tunnel** | A host of `~/.ssh/config`, or `user@host`. |
 | **Arguments of ssh** | More options for the tunnel, such as `-p 2222`. |
 | **Startup SQL** | SQL that runs after each connection, such as `SET TIME ZONE 'UTC'`. Only SQL databases have the field. |
 | **Protection** | The [protection](#protect-a-connection) against accidental changes. |
 
-- **Accepted URLs:** Yorozu reads the addresses of all supported databases, also with the prefix `jdbc:`. Examples are `mysql://`, `sqlserver://`, `mongodb+srv://`, `rediss://`, `neo4j+s://`, and `https://`.
+- **Accepted URLs:** Yorozu reads the addresses of all supported databases, also with the prefix `jdbc:`. Examples are `mysql://`, `sqlserver://`, `mongodb+srv://`, `rediss://`, `neo4j+s://`, `cassandra://`, and `https://`.
 - **Path in a URL:** Yorozu uses only the host and the port of a web address. A reverse proxy with a path, such as `/search`, does not work.
 - **MongoDB with a DNS list:** For an address with `mongodb+srv://`, Yorozu selects **Read the servers of the cluster from the DNS**. The connection then has no port.
 - **Neo4j:** Yorozu uses the HTTP port, which is 7474, or 7473 with encryption. In a `bolt://` or `neo4j://` address, Yorozu replaces the port 7687.
+- **Cassandra:** Enter one server of the cluster. Yorozu sends all requests to the server, and the server asks the other ones.
 - **SSH tunnel:** Yorozu uses the program `ssh` of macOS. The tunnel cannot ask a question, so `ssh` must sign in without a password or a passphrase.
 - **Time limit:** Yorozu stops an attempt if the server does not answer within 10 seconds.
+
+### Connect to DynamoDB
+
+1. Select **DynamoDB** under **Database**.
+2. Enter the **Region**, such as `ap-northeast-1`. Leave **Host** empty, unless you use another endpoint.
+3. Enter the **Access key ID** and the **Secret access key**.
+
+For a temporary key, a command supplies all parts of the key:
+
+1. Leave **Access key ID** empty.
+2. Under **Secret access key**, select **Run a command**.
+3. Enter `aws configure export-credentials --profile <name>`.
+
+- **Output of the command:** Yorozu reads the JSON with `AccessKeyId`, `SecretAccessKey`, and `SessionToken`. Another command can print only the secret access key.
+- **End of a temporary key:** Yorozu runs the command again after the server rejects the key.
+- **Files of AWS:** Yorozu does not read the folder `~/.aws`. Only the command reads the folder.
 
 ### Open a SQLite file
 
@@ -69,6 +86,7 @@ Yorozu adds a connection for the file. If the sidebar already contains the file,
 | **No password** | Yorozu signs in without a password. |
 
 - **API key:** For Elasticsearch and OpenSearch, the field is **Password or API key**. For an API key, leave the user empty.
+- **DynamoDB:** The command can also print a [temporary key](#connect-to-dynamodb) as JSON.
 - **Repeated command:** Yorozu runs the command again only after the server rejects the password.
 - **Time limit:** The command has 120 seconds.
 - **Secrets in the command:** Do not write a password into the command, because Yorozu stores the command as readable text.
@@ -84,7 +102,7 @@ Yorozu adds a connection for the file. If the sidebar already contains the file,
 To trust your own certificate authority, select the file of the certificate below **Check the certificate**. Without a file, Yorozu uses the certificates of macOS.
 
 > [!WARNING]
-> Redis, Valkey, Neo4j, Elasticsearch, and OpenSearch receive your password or your API key as readable text if the encryption is off. Turn on the encryption, or use an SSH tunnel, unless the server runs on your Mac.
+> Redis, Valkey, Neo4j, Cassandra, Elasticsearch, and OpenSearch receive your password or your API key as readable text if the encryption is off. Turn on the encryption, or use an SSH tunnel, unless the server runs on your Mac.
 
 ### Use and change connections
 
@@ -129,6 +147,8 @@ A lock in the sidebar and a colored line at the top of the window mark a protect
 | MySQL, MariaDB, PostgreSQL, and SQLite | Yorozu refuses statements that can change data. The sessions of the database are also read-only. |
 | SQL Server | SQL Server has no read-only transactions. Yorozu rejects a change by the text of the statement, and rolls back a change that Yorozu did not recognize. |
 | MongoDB | MongoDB has no read-only sessions. Yorozu sends only commands from a list of reading commands. |
+| DynamoDB | The service has no read-only sessions. Yorozu sends only operations from a list of reading operations, and PartiQL that starts with `SELECT`. |
+| Cassandra | The servers have no read-only sessions. Yorozu sends only statements that start with `SELECT`, `DESCRIBE`, or `LIST`. |
 | Neo4j | Yorozu sends statements in read-only transactions. |
 | Redis and Valkey | The servers have no read-only mode. Yorozu uses the list of commands that the server reports, and refuses unknown commands and scripts. |
 | Elasticsearch and OpenSearch | The servers have no read-only sessions. Yorozu sends only requests from a list of reading requests, and SQL that starts with `SELECT`, `SHOW`, `DESCRIBE`, or `EXPLAIN`. |
@@ -153,6 +173,8 @@ In a protected SQL connection, Yorozu also refuses `COMMIT` and the other statem
 - **Later tables:** Yorozu reads the names when you connect. To see a table that appeared later, disconnect, and connect again.
 - **Many schemas:** At first, Yorozu reads only the first 20 schemas. Yorozu reads another schema when you open the schema.
 - **Groups of a search engine:** The groups are **Indexes**, **Aliases**, **Data streams**, and **System**. **System** is closed at first.
+- **DynamoDB:** The secondary indexes of a table stand below the table. Amazon updates the number of items about every six hours. From the 201st table, the sidebar shows no number and no indexes.
+- **Cassandra:** The sidebar shows the keyspaces like schemas. Cassandra supplies no number of rows.
 
 ### Search for everything
 
@@ -263,7 +285,8 @@ Yorozu collects your changes, and sends nothing to the database before your revi
 - **Length:** The sheet shows the first 300 changes, and applies all of them.
 - **SQL databases:** The database applies all changes in one transaction, or none.
 - **MongoDB without a replica set:** A single server has no transactions. If an edit fails, the earlier edits of the sheet stay, and Yorozu shows how many edits the server applied.
-- **Elasticsearch and OpenSearch:** The servers have no transactions. If an edit fails, the earlier edits of the sheet stay, and Yorozu shows how many edits the server applied.
+- **Cassandra, Elasticsearch, and OpenSearch:** The servers have no transaction for several edits. If an edit fails, the earlier edits of the sheet stay, and Yorozu shows how many edits the server applied.
+- **DynamoDB:** One transaction contains up to 100 changes or 4 MB. Yorozu divides a longer list into several transactions. If one transaction fails, the earlier ones stay.
 - **Stop:** To stop during the work, click **Stop**.
 
 ### Solve a conflict with another user
@@ -422,6 +445,8 @@ An export of a table contains all rows that meet your conditions, and not only t
 
 To open a collection, an index, an alias, or a data stream, click the name in the sidebar. The table and the changes work as described in [Work with the rows of a table](#work-with-the-rows-of-a-table) and [Edit, review, and apply changes](#edit-review-and-apply-changes).
 
+The items of DynamoDB and the rows of Cassandra work like documents. The buttons and the messages then say "item" or "row".
+
 ### Filter documents
 
 Type a condition in the field above the table, and press <kbd>Return</kbd>.
@@ -431,8 +456,11 @@ Type a condition in the field above the table, and press <kbd>Return</kbd>.
 | MongoDB | Query of MongoDB | `{price: {$gt: 20}}` |
 | Elasticsearch and OpenSearch | Lucene | `status:open AND total:>100` |
 | Elasticsearch and OpenSearch | Query in JSON | `{"term": {"status": "open"}}` |
+| DynamoDB | Condition of PartiQL | `"customer" = 'a-42' AND "total" > 100` |
+| Cassandra | Condition of CQL | `customer = 'a-42' AND placed_at > '2027-01-01'` |
 
 - **Order:** Type the fields in the second field, such as `name, created desc`. You can also click the arrows in the header.
+- **Order of DynamoDB and Cassandra:** DynamoDB orders only by the keys of the table or the index. Cassandra orders only by the clustering columns, and needs a condition for the partition key.
 - **Value of a cell:** Right-click the cell, and select **Filter by this value**.
 - **Columns:** The table shows up to 200 fields. The panel shows all fields of the selected document.
 
@@ -454,6 +482,29 @@ Type a condition in the field above the table, and press <kbd>Return</kbd>.
 ### Limits of MongoDB
 
 - **Views and time series:** The documents of a view or a time series are read-only, because MongoDB does not change single documents of either.
+
+### Limits of DynamoDB
+
+> [!IMPORTANT]
+> Amazon bills each reading. **Count all items**, and an export without a condition, read the complete table.
+
+- **Pages:** Without a condition, Yorozu reads only one page when you open a table.
+- **Conditions:** A condition with `=` or `IN` for the partition key reads only the items with the key. Another condition can read the complete table.
+- **Key:** You cannot change the key of an item. Add an item with the new key, and delete the old item.
+- **Indexes:** The items of a secondary index are read-only. Change the items in the table.
+- **Sets and binary values:** Yorozu writes the values as `StringSet(["a"])`, `NumberSet([1, 2])`, and `Binary("AAEC")`. A binary value has the form Base64.
+- **Large items:** DynamoDB stores up to 400 KB in an item, with the names of the attributes.
+- **Many attributes:** In the table, you cannot delete an item with more than about 150 attributes, because one request cannot compare all of them. The message contains a statement for a console.
+
+### Limits of Cassandra
+
+- **Primary key:** You cannot change the primary key of a row. Add a row with the new key, and delete the old row.
+- **Read-only rows:** You cannot edit a materialized view, a virtual table, a table of the system, and a table with a column of the type `counter`.
+- **Lightweight transactions:** Each edit compares the old values with a lightweight transaction. The servers need more time for the edit than for a normal write.
+- **Static columns:** The value of a static column changes for all rows with the same partition key. The review sheet names the column.
+- **Other columns in a condition:** The server can require `ALLOW FILTERING` at the end of the condition. The server can then read the complete table.
+- **Time to live:** An undo writes a deleted value without its earlier time to live.
+- **Consistency:** Yorozu reads and writes with the consistency `LOCAL_QUORUM`.
 
 ### Limits of Elasticsearch and OpenSearch
 
@@ -559,14 +610,17 @@ For a database without SQL, <kbd>⌘T</kbd> opens a console. Click an example in
 | --- | --- | --- |
 | MongoDB | Commands of `mongosh` | `db.orders.find({status: "open"})` |
 | Neo4j | Cypher, with a semicolon between two statements | `MATCH (n) RETURN n LIMIT 25` |
+| DynamoDB | PartiQL, or the name of an operation with JSON | `DescribeTable {"TableName": "orders"}` |
+| Cassandra | CQL, with a semicolon between two statements | `SELECT * FROM shop.orders LIMIT 25;` |
 | Redis and Valkey | One command in each line | `HGETALL user:1` |
 | Elasticsearch and OpenSearch | A method and a path. The JSON of a request starts on the next line. | `GET /_cat/indices` |
 
-The buttons and the shortcuts are the same as in the [SQL editor](#write-sql). A console has no function to format the text, and Redis has no plans.
+The buttons and the shortcuts are the same as in the [SQL editor](#write-sql).
 
-- **Database:** The button beside the connection selects the database for the commands. A search engine has no button for the database.
+- **Missing functions:** A console cannot format the text. Redis, DynamoDB, and Cassandra have no plans.
+- **Database:** The button beside the connection selects the database or the keyspace for the commands. A search engine and DynamoDB have no button for the database.
 - **Number of results:** **Limit** sets the largest number of documents or rows in a result. The SQL editors use the same number.
-- **Dangerous commands:** Yorozu asks a question before a command that removes or replaces much data, such as `FLUSHALL`, `dropDatabase`, or the `DELETE` of an index.
+- **Dangerous commands:** Yorozu asks a question before a command that removes or replaces much data, such as `FLUSHALL`, `dropDatabase`, `DeleteTable`, or the `DELETE` of an index.
 - **No review:** Yorozu runs a command directly. You see no review, and you cannot undo the command.
 
 ### Read the results of a command
@@ -594,6 +648,23 @@ Yorozu accepts the operations in the table. Yorozu runs no JavaScript, so variab
 | Server | `show dbs` and `show collections` |
 
 To name another database, write `db.getSiblingDB("name")`. For a collection with other characters in the name, write `db.getCollection("name")`.
+
+### Commands of DynamoDB
+
+- **PartiQL:** Write a semicolon between two statements. An example is `SELECT * FROM "orders" WHERE "id" = '42'`.
+- **Operations:** Write the name of an operation of the DynamoDB API, and the body as JSON. Operations without a body need only the name, such as `ListTables`.
+- **Price:** Yorozu shows the read units that the command used.
+- **Placeholders:** Write the value in place of `?`. For a binary value, use `ExecuteStatement` with the field `Parameters`.
+- **Protected connections:** Yorozu refuses `SearchVectors`, `GetResourcePolicy`, `ExecuteTransaction`, and `BatchExecuteStatement`, also for a reading.
+
+### Commands of Cassandra
+
+- **Keyspace:** Select the keyspace with the button above the text, or write the keyspace before the table. The editor refuses `USE`.
+- **Commands of `cqlsh`:** The editor refuses commands that belong to `cqlsh`, such as `COPY` and `CONSISTENCY`. `DESCRIBE` works, because the server knows the statement.
+- **Batches:** The text from `BEGIN BATCH` to `APPLY BATCH` is one statement.
+- **Comments:** A comment starts with `--` or `//`, or stands between `/*` and `*/`.
+- **Large results:** A result stops after 64 MB.
+- **Long names:** If the name of a keyspace has more than 48 characters, write the keyspace before the table.
 
 ### Commands of Redis and Valkey
 
@@ -624,17 +695,17 @@ Press <kbd>⌘,</kbd> to open the settings. Each change has an effect at once.
 
 | Content | Location |
 | --- | --- |
-| The connections: names, colors, addresses, user names, startup SQL, and password commands | `~/Library/Application Support/Yorozu/connections.json` |
+| The connections: names, colors, addresses, user names, IDs of access keys, startup SQL, and password commands | `~/Library/Application Support/Yorozu/connections.json` |
 | The last 1,000 commands from the editors | `~/Library/Application Support/Yorozu/history.json` |
 | The texts of the open editors, including the passwords in the text | `~/Library/Application Support/Yorozu/editors.json` |
-| The passwords and the API keys | The macOS Keychain, with the service `io.github.seijikohara.yorozu` |
+| The passwords, the API keys, and the secret access keys | The macOS Keychain, with the service `io.github.seijikohara.yorozu` |
 | The settings and the position of the window | `~/Library/Preferences/io.github.seijikohara.yorozu.plist` |
 | The process ID of the running app. Yorozu locks the file, and therefore runs only once. | `io.github.seijikohara.yorozu.lock` in the temporary folder of your account (`$TMPDIR`) |
 
 - **Access:** Only your account can read the three files in the folder `Yorozu`.
 - **Open editors:** Yorozu opens the texts again at the next start.
 - **Values in the history:** Yorozu hides passwords after known words. All other values stay in the command, for example a password in the values of an `INSERT`.
-- **History of requests:** In a request to a search engine, Yorozu also hides the values of fields such as `password` and `api_key`.
+- **History of requests:** In a request to a search engine, Yorozu also hides the values of fields such as `password` and `api_key`. In a request to DynamoDB, Yorozu hides the values of `SecretAccessKey` and `SessionToken`.
 - **Addresses in the history:** Yorozu also hides the password in an address such as `https://user:password@host`, except in a command for Redis or Valkey.
 - **Damaged file:** If Yorozu cannot read a file, Yorozu renames the file to a name such as `connections-damaged-20270101-120000.json`.
 
@@ -654,6 +725,10 @@ Press <kbd>⌘,</kbd> to open the settings. Each change has an effect at once.
 | **Cannot connect to …** | Check the host and the port. If the server is in another network, add an SSH tunnel. |
 | **The server did not answer within 10 seconds.** | Check the network, a firewall, and the address. |
 | **The server rejected the sign-in: …** | Check the user and the password in the settings of the connection. |
+| **The temporary access key ended at …** | Sign in to AWS again, for example with `aws sso login`. Then connect again. |
+| **… Check the date and the time of your Mac.** | DynamoDB rejects a request with a wrong time. Turn on the automatic time in **System Settings**. |
+| **Yorozu needs Apache Cassandra 4.0 or later. …** | Update the server. |
+| **… add ALLOW FILTERING to the end of the condition. …** | Use a condition for the partition key. To read the complete table, add `ALLOW FILTERING`. |
 | **The server asks for the password as plain text. …** | Select **Check the certificate** in the settings of the connection. |
 | **Cannot encrypt the connection: …** | Select the file of your certificate authority below **Check the certificate**. |
 | **The SSH tunnel failed: …** | Run `ssh` with the same host in a terminal. Load your key into the agent, because the tunnel cannot ask for a passphrase. |

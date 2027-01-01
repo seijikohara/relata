@@ -51,9 +51,15 @@ flowchart LR
     store --> console["Console"]
     documents --> mongo["MongoDB"]
     documents --> neo4j["Neo4j"]
+    documents --> search["Elasticsearch and OpenSearch"]
+    documents --> dynamodb["DynamoDB"]
+    documents --> cassandra["Cassandra"]
     keys --> redis["Redis and Valkey"]
     console --> mongo
     console --> neo4j
+    console --> search
+    console --> dynamodb
+    console --> cassandra
     console --> redis
 ```
 
@@ -90,6 +96,9 @@ flowchart TD
 | `yorozu_core/src/store/mongo` | MongoDB |
 | `yorozu_core/src/store/neo4j` | Neo4j, with the HTTP interface of the server |
 | `yorozu_core/src/store/redis` | Redis and Valkey |
+| `yorozu_core/src/store/search` | Elasticsearch and OpenSearch |
+| `yorozu_core/src/store/dynamodb` | DynamoDB, with its HTTP interface and the signature of the requests |
+| `yorozu_core/src/store/cassandra` | Cassandra, with the driver `scylla` |
 | `yorozu_core/src/data.rs` | The values of the databases without SQL |
 | `yorozu_core/src/http.rs` | Sends requests with HTTP/1.1 through the tunnel and the encryption of a connection |
 | `yorozu/src/secrets.rs` | Separates the window from the Keychain. The tests replace the Keychain. |
@@ -98,7 +107,7 @@ flowchart TD
 | `yorozu/src/ui/repeats.rs` | Ends the repetitions of a key, and keeps the keys of an open menu away from the rows |
 | `yorozu/src/ui/table` | The rows and the structure of a table |
 | `yorozu/src/ui/sql` | The editor for SQL |
-| `yorozu/src/ui/documents` | The documents of a collection, and the nodes and relationships of a graph |
+| `yorozu/src/ui/documents` | The documents of a collection, the items of DynamoDB, the rows of Cassandra, and the nodes and relationships of a graph |
 | `yorozu/src/ui/keys` | The keys of a key-value database |
 | `yorozu/src/ui/console` | The editor for the commands of the databases without SQL |
 | `yorozu/src/ui/graph` | The diagram of nodes and relationships |
