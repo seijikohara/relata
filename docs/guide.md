@@ -8,6 +8,10 @@ The guide is for people who installed Yorozu. For the installation, read the [RE
 - [Work with the rows of a table](#work-with-the-rows-of-a-table)
 - [Edit, review, and apply changes](#edit-review-and-apply-changes)
 - [Write SQL](#write-sql)
+- [Compare two tables](#compare-two-tables)
+- [Exchange rows with files](#exchange-rows-with-files)
+- [Work with documents](#work-with-documents)
+- [Explore a graph](#explore-a-graph)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 
 ## Connect to a database
@@ -349,6 +353,153 @@ Yorozu opens the command in an editor, and does not run the command. The history
 - **Passwords:** Yorozu replaces a password after words such as `IDENTIFIED BY`, `PASSWORD`, and `AUTH` with `<hidden>`.
 - **Repeated commands:** A repeated command replaces the earlier entry.
 - **Long commands:** The history does not contain commands with more than 64 KiB.
+
+## Compare two tables
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/compare-dark.png">
+  <img src="images/compare-light.png" alt="A comparison of the table products in two databases. The list contains three changed rows, two rows of the first database, and one row of the second database.">
+</picture>
+
+1. Press <kbd>⇧⌘D</kbd>.
+2. Select the connection and the table of each side. For the result of a statement, select **SQL**.
+3. Click **Compare**, or press <kbd>⌘Return</kbd>.
+4. If the key is wrong, select the columns that identify a row under **Key**.
+
+- **Start:** The table or the editor of the open tab becomes the left side.
+- **Key:** At first, Yorozu uses the primary key of a table, or the first column that both sides have.
+- **Rows:** The list shows only rows that differ. To limit the list, select **Changed** or **Only in …**. In a changed cell, the value of the left side is above the value of the right side.
+- **Structure:** **Structure** compares the columns, the primary key, the indexes, and the foreign keys of two tables.
+- **Columns of one side:** Yorozu does not compare a column that only one side has. The line **Not compared** lists the columns.
+- **Export:** <kbd>⇧⌘E</kbd> writes the visible differences to a file, with a column for each side.
+- **Limits:** Yorozu compares up to 100,000 rows of each side, and compares only SQL databases. A statement must return rows, and must not change data.
+
+## Exchange rows with files
+
+### Export rows
+
+1. Press <kbd>⇧⌘E</kbd>.
+2. Select the format.
+3. Click **Choose a file…**, and select the place.
+
+| Format | Content |
+| --- | --- |
+| **CSV** | Commas separate the values. `NULL` is nothing between two commas, and an empty text is `""`. |
+| **TSV** | Tabs separate the values. `NULL` is nothing between two tabs, and an empty text is `""`. |
+| **JSON** | An array with an object for each row |
+| **Markdown** | A table for a document or a pull request |
+| **INSERT** | SQL statements that add the rows to a table |
+
+An export of a table contains all rows that meet your conditions, and not only the rows on the screen.
+
+### Import a CSV or TSV file
+
+1. Click **Import…** above the rows, and select the file.
+2. Check **Delimiter** and **Encoding**. If the first line has no names, turn off **The first line has names**.
+3. Select the column of the table for each column of the file. **Not imported** leaves out a column.
+4. Read the result of the check. If Yorozu finds problems, correct the file or the columns.
+5. Click **Add … to the changes** or **Import …**.
+
+- **Small files:** Yorozu adds up to 1,000 rows to your changes. The database gets the rows after your [review](#review-and-apply-the-changes).
+- **Large files:** Yorozu writes a file with more than 1,000 rows directly, in one transaction. You cannot undo the import.
+- **Delimiters:** Comma, tab, semicolon, and vertical bar
+- **Encodings:** UTF-8, UTF-16 LE, UTF-16 BE, and Shift_JIS
+- **Names:** Yorozu connects columns with the same name. Capital letters, spaces, hyphens, and underscores make no difference.
+- **Missing values:** An empty field becomes `NULL`. If the column does not accept `NULL`, the column gets its default value, or an empty text.
+- **Problems:** The sheet lists the first 100 problems with the line and the column. The database can still refuse a row, for example because of a duplicate key.
+
+## Work with documents
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/documents-dark.png">
+  <img src="images/documents-light.png" alt="The documents of the collection orders as a table. The panel on the right shows the selected document as a tree.">
+</picture>
+
+To open a collection, an index, an alias, or a data stream, click the name in the sidebar. The table and the changes work as described in [Work with the rows of a table](#work-with-the-rows-of-a-table) and [Edit, review, and apply changes](#edit-review-and-apply-changes).
+
+### Filter documents
+
+Type a condition in the field above the table, and press <kbd>Return</kbd>.
+
+| Database | Syntax | Example |
+| --- | --- | --- |
+| MongoDB | Query of MongoDB | `{price: {$gt: 20}}` |
+| Elasticsearch and OpenSearch | Lucene | `status:open AND total:>100` |
+| Elasticsearch and OpenSearch | Query in JSON | `{"term": {"status": "open"}}` |
+
+- **Order:** Type the fields in the second field, such as `name, created desc`. You can also click the arrows in the header.
+- **Value of a cell:** Right-click the cell, and select **Filter by this value**.
+- **Columns:** The table shows up to 200 fields. The panel shows all fields of the selected document.
+
+### Edit documents
+
+| Goal | Action |
+| --- | --- |
+| Edit one value | Double-click the cell. |
+| Edit the complete document | Click **Edit** in the panel, change the text, and press <kbd>⌘Return</kbd>. |
+| Add a document | Press <kbd>⇧⌘N</kbd>. |
+| Set a value to `null` | Press <kbd>⌥⌘⌫</kbd>. |
+| Duplicate or delete the selected documents | Press <kbd>⌘D</kbd> or <kbd>⌘⌫</kbd>. |
+| See the fields, the indexes, and the options or the settings | Select **Structure**. |
+| Write the documents to a file | Press <kbd>⇧⌘E</kbd>. Yorozu writes JSON, NDJSON, or CSV. |
+
+- **Long values:** A value with several lines or with more than 1,000 bytes opens the text of the document.
+- **Numbers of MongoDB:** To keep the type of each number in a JSON or NDJSON file, turn on **Keep the types of the numbers**.
+
+### Limits of MongoDB
+
+- **Views and time series:** The documents of a view or a time series are read-only, because MongoDB does not change single documents of either.
+
+### Limits of Elasticsearch and OpenSearch
+
+- **Address of a document:** You cannot edit `_index`, `_id`, and `_routing`, because the three fields identify the document.
+- **Incomplete documents:** Yorozu refuses to edit a document if the index does not store the complete `_source`. The edit would delete the missing fields.
+- **Hidden fields:** Yorozu cannot detect fields that the permissions of a search engine hide from you. An edit of the document deletes the hidden fields.
+- **Data streams:** You cannot undo the deletion of a document from an earlier index of the stream, because only the newest index accepts new documents. The limit applies to all indexes while a rollover waits for the next document.
+- **Indexes of a data stream:** If you open an index of a data stream directly or through an alias, you cannot undo a deletion. The server accepts new documents only through the stream.
+- **Delay of a search:** The servers find a changed document only after the refresh interval of the index. Yorozu refreshes the index after your edits from the sheet.
+- **Long lists of OpenSearch:** Before version 3.3, a list ends after 10,000 documents, because the server has no unique order for more documents.
+- **Order by a text field:** A search engine cannot order the documents by a field of the type `text`, unless the field has a `keyword` form or `fielddata`.
+
+## Explore a graph
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/graph-dark.png">
+  <img src="images/graph-light.png" alt="A diagram with a customer, products, and categories. The panel on the right shows the properties of the selected node.">
+</picture>
+
+Neo4j stores a graph. In the sidebar, click a label to see its nodes, or click a type to see its relationships.
+
+### Use the diagram
+
+| Goal | Action |
+| --- | --- |
+| See a node with the neighbors as a diagram | Right-click the node in the table, and select **Show in graph**. |
+| See a result of Cypher as a diagram | Return nodes and relationships, for example `MATCH p = (a)-[]->(b) RETURN p LIMIT 50`. |
+| See the properties of a node or a relationship | Click the node or the name of the relationship. |
+| Add the neighbors of a node to the diagram | Select the node, and click **Expand**. |
+| Move a node or the picture | Drag the node or the background. |
+| Change the zoom | Pinch on the trackpad, or hold <kbd>⌘</kbd> and scroll. |
+| See the complete picture | Click **Fit**. |
+| Select the next node | Press an arrow key. |
+
+- **Size:** A diagram shows up to 500 nodes and 2,000 relationships. The view **Elements** lists all of them in a table.
+- **Expand:** One step adds up to 50 relationships.
+
+### Edit nodes and relationships
+
+| Goal | Action |
+| --- | --- |
+| Filter the nodes or the relationships | Type a condition of Cypher, such as `n.total > 100` for nodes or `r.total > 100` for relationships. |
+| Edit a property | Double-click the cell. |
+| Remove a property | Press <kbd>⌥⌘⌫</kbd>. |
+| Add a node | Click **New node**, and write the properties. |
+| Add a relationship | Click **New relationship**, and enter the `elementId` of both nodes in **From** and **To**. |
+
+- **Labels:** You cannot edit the labels of a node in the table. Use `SET` and `REMOVE` in a console.
+- **Ends of a relationship:** A relationship keeps its two nodes. Add another relationship, and delete the old one.
+- **Identifier:** Neo4j assigns the `elementId`, so you cannot change the identifier.
+- **Version:** Edits of nodes and relationships need Neo4j 5.26 or later.
 
 ## Keyboard shortcuts
 
