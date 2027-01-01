@@ -280,7 +280,8 @@ impl Form {
         let url = field(String::new(), "postgres://user@host:5432/database", window);
         let name = field(saved.name.to_string(), "Name in the sidebar", window);
         let file = field(file, "~/shop.sqlite", window);
-        let host = server.map(|server| shown_host(kind, server));
+        let host =
+            server.map(|server| shown_host(kind, server.host.clone(), server.database.as_deref()));
         let host = field(host.unwrap_or_default(), texts.host_hint, window);
         let port = field(
             port.map(|port| port.to_string()).unwrap_or_default(),
@@ -452,7 +453,8 @@ impl Form {
         if let Some(file) = address.file {
             set(&self.file, file.to_string_lossy().into_owned());
         }
-        set(&self.host, address.host);
+        let host = shown_host(address.kind, address.host, address.database.as_deref());
+        set(&self.host, host);
         let port = address.port.map(|port| port.to_string());
         set(&self.port, port.unwrap_or_default());
         let has_user = !address.user.is_empty();

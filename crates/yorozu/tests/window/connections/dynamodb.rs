@@ -176,6 +176,29 @@ fn a_url_fills_the_region_and_the_key(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_region_of_a_url_can_change(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    // The URL has no separate region. The name of its host contains the region.
+    desk.paste_url("https://dynamodb.us-east-1.amazonaws.com");
+    assert_eq!(desk.field_text("Region"), "us-east-1");
+    assert_eq!(desk.field_text("Host"), "");
+    desk.fill_field("Region", "eu-west-1");
+    desk.click("perform");
+    let saved = desk.last_connection();
+    assert_eq!(saved.name, "DynamoDB in eu-west-1");
+    assert_eq!(server(&saved).host, "dynamodb.eu-west-1.amazonaws.com");
+    assert_eq!(server(&saved).database.as_deref(), Some("eu-west-1"));
+
+    // The region alone does not select the host with FIPS.
+    let host = "dynamodb-fips.us-east-1.amazonaws.com";
+    desk.paste_url(&format!("https://{host}"));
+    assert_eq!(desk.field_text("Region"), "us-east-1");
+    assert_eq!(desk.field_text("Host"), host);
+    desk.click("perform");
+    assert_eq!(server(&desk.last_connection()).host, host);
+}
+
+#[gpui_kit::test]
 fn the_kind_ends_the_automatic_choice_of_no_password(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.paste_url("redis://localhost");
