@@ -281,15 +281,17 @@ fn a_canceled_search_ends_on_the_server() {
     server.send("PUT", "/slow", settings);
     server.fill(
         "slow",
-        (0..20_000).map(|n| (n.to_string(), "{}".to_owned())),
+        (0..50_000).map(|n| (n.to_string(), "{}".to_owned())),
     );
     let running = || {
         let tasks = server
             .send("GET", "/_tasks?actions=*search*&detailed", "")
             .to_text();
-        tasks.contains("x < 900000")
+        tasks.contains("i < 200000")
     };
-    let filter = r#"{"script": {"script": "int x = 0; while (x < 900000) { x++ } return x == 0"}}"#;
+    // Each step needs the result of the step before it, so the compiler of the server cannot
+    // remove the loop.
+    let filter = r#"{"script": {"script": "int x = 1; for (int i = 0; i < 200000; i++) { x = (x ^ i) * 16777619 } return x == 0"}}"#;
     let control = Control::default();
     let start = Instant::now();
     let error = thread::scope(|scope| {
@@ -298,7 +300,11 @@ fn a_canceled_search_ends_on_the_server() {
         let control = &control;
         let count = scope.spawn(move || documents.count(&place, filter, control));
         while !running() {
-            assert!(!count.is_finished(), "the search is too fast");
+            assert!(
+                !count.is_finished(),
+                "the search ended before the cancellation: {:?}",
+                count.join()
+            );
             assert!(
                 start.elapsed() < Duration::from_secs(10),
                 "no search started"

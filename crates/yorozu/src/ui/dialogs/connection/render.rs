@@ -44,13 +44,11 @@ impl Render for Form {
                 self.render_server(cx)
             })
             .child(field("Startup SQL").child(startup).visible(has_sql))
-            .child(
-                Field::new()
-                    .label("Protection")
-                    .items_start()
-                    .child(protected)
-                    .description("The title bar can allow changes for some minutes."),
-            );
+            .child(explain(
+                named_field("Protection").items_start().child(protected),
+                "protection-explanation",
+                "The title bar can allow changes for some minutes.",
+            ));
         v_flex().gap_2p5().child(fields).child(self.render_test(cx))
     }
 }
@@ -77,14 +75,7 @@ impl Form {
         field("Database")
             .child(kinds.py_1())
             .when_some(other_product, |field, text| {
-                field.description_fn(move |_, _| {
-                    div()
-                        .id("other-product")
-                        .role(Role::Label)
-                        .aria_label(text)
-                        .test_support()
-                        .child(text)
-                })
+                explain(field, "other-product", text)
             })
     }
 
@@ -141,17 +132,7 @@ impl Form {
         let is_cluster = self.kind == DatabaseKind::Store(StoreKind::MongoDb);
         // The DNS contains the ports of the servers.
         let has_port = !is_cluster || !self.is_seed_list;
-        let is_search = self.kind == DatabaseKind::Store(StoreKind::Search);
-        let (user, password) = if is_search {
-            ("User name", "Password or API key")
-        } else {
-            ("User", "Password")
-        };
-        let database = match self.kind {
-            _ if is_search => None,
-            DatabaseKind::Store(StoreKind::Redis) => Some("Database number"),
-            _ => Some("Database name"),
-        };
+        let texts = Texts::of(self.kind);
         let port = has_port.then(|| {
             div()
                 .id("port")
@@ -186,31 +167,35 @@ impl Form {
             );
         let mut fields = vec![
             field("Host").child(v_flex().gap_1p5().child(host).children(seed_list)),
-            field(user).child(wide(&self.user, user)),
+            field(texts.user).child(wide(&self.user, texts.user)),
         ];
-        fields.extend(database.map(|name| field(name).child(wide(&self.database, name))));
+        fields.extend(
+            texts
+                .database
+                .map(|name| field(name).child(wide(&self.database, name))),
+        );
         if is_cluster {
             fields.push(field("Options").child(wide(&self.options, "Options")));
         }
         fields.extend([
-            self.render_password(password, cx),
+            self.render_password(&texts, cx),
             self.render_encryption(cx),
             field("SSH tunnel").child(tunnel),
         ]);
         fields
     }
 
-    fn render_password(&self, name: &'static str, cx: &mut Context<Self>) -> Field {
-        let selected = SOURCES
-            .iter()
-            .position(|(source, _)| *source == self.source);
-        let sources = choice(
+    fn render_password(&self, texts: &Texts, cx: &mut Context<Self>) -> Field {
+        let name = texts.password;
+        let sources = sources(self.kind);
+        let selected = sources.iter().position(|source| *source == self.source);
+        let choices = choice(
             "source",
             name,
-            SOURCES.map(|(_, label)| label),
+            sources.clone().into_iter().map(Source::label),
             selected,
-            cx.listener(|this, index: &usize, _, cx| {
-                this.source = SOURCES[*index].0;
+            cx.listener(move |this, index: &usize, _, cx| {
+                this.source = sources[*index];
                 this.has_automatic_source = false;
                 this.forget_results(cx);
             }),
@@ -229,14 +214,11 @@ impl Form {
             .child(
                 v_flex()
                     .gap_1p5()
-                    .child(sources.py_1())
+                    .child(choices.py_1())
                     .children(detail.map(|input| input.small())),
             )
             .when(self.source == Source::Command, |field| {
-                field.description(
-                    "The complete output of the command is the password. Yorozu runs the command \
-                     again only after the server rejects the password.",
-                )
+                explain(field, "command-explanation", texts.command)
             })
     }
 
@@ -251,6 +233,7 @@ impl Form {
             selected,
             cx.listener(|this, index: &usize, _, cx| {
                 this.encryption = ENCRYPTIONS[*index].0;
+                this.earlier_encryption = None;
                 this.forget_results(cx);
             }),
         );
@@ -269,6 +252,10 @@ impl Form {
                 ),
             ),
             Encryption::Off if is_readable => (Some(password_warning(cx)), None),
+            // DynamoDB gets a signature, and no secret key.
+            Encryption::Off if self.kind == DYNAMO_DB => {
+                (None, Some("The network can read the data."))
+            }
             Encryption::Off => (
                 None,
                 Some("The network can read the password and the data."),
@@ -276,7 +263,9 @@ impl Form {
         };
         field("Encryption")
             .child(v_flex().gap_1p5().child(choices.py_1()).children(detail))
-            .when_some(explanation, Field::description)
+            .when_some(explanation, |field, text| {
+                explain(field, "encryption-explanation", text)
+            })
     }
 
     /// Shows the test of the settings, and the problem that prevents a change.
@@ -335,7 +324,7 @@ fn field(name: &'static str) -> Field {
     Field::new()
         .items_start()
         // The name is in the middle of the first line of the content.
-        .label_fn(move |_, _| div().pt_1().child(name))
+        .label_fn(move |_, _| div().pt_1().child(readable(name)))
 }
 
 /// Shows a field that fills the line.

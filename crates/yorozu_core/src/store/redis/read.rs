@@ -224,5 +224,22 @@ pub(super) fn document(answer: &Value) -> Result<Data, Error> {
     })
 }
 
+/// Reads the answer of `JSON.GET` before a change. The app replaces the bytes that are not
+/// UTF-8, so a change would write other bytes.
+///
+/// # Errors
+///
+/// Returns [`Error::NotPossible`] if the document contains such bytes.
+pub(super) fn exact_document(answer: &Value) -> Result<Data, Error> {
+    if matches!(answer, Value::BulkString(bytes) if std::str::from_utf8(bytes).is_err()) {
+        return Err(Error::NotPossible(
+            "The document contains a text that is not UTF-8, and the change would damage the \
+             text. Yorozu changed nothing."
+                .to_owned(),
+        ));
+    }
+    document(answer)
+}
+
 #[cfg(test)]
 mod tests;

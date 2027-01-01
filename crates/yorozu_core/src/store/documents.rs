@@ -104,6 +104,20 @@ pub trait Documents: Send + Sync {
         Ok(content)
     }
 
+    /// Returns the content for a copy of a document. The copy has no values that the document
+    /// shares with other ones.
+    fn copy(&self, place: &Place, content: &Data) -> Data {
+        let _ = place;
+        content.clone()
+    }
+
+    /// Returns whether the server compares the complete document before an update. By default, the
+    /// server compares only the fields that differ.
+    fn compares_document(&self, before: &Document, after: &Data) -> bool {
+        let _ = (before, after);
+        false
+    }
+
     /// Writes the commands of the changes.
     ///
     /// # Errors
@@ -112,12 +126,13 @@ pub trait Documents: Send + Sync {
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error>;
 
     /// Performs the changes. A change of a document fails if another user changed the
-    /// same fields after the user read them.
+    /// same fields after the user read them. If [`Self::compares_document`] returns `true`, the
+    /// change also fails after a change of another field.
     ///
     /// # Errors
     ///
-    /// Returns an error if no change reached the server. A failure after the first change
-    /// is a part of the report.
+    /// Returns an error if the server performed nothing. If the plan is not atomic, the error
+    /// belongs to the first change. All other failures are a part of the report.
     fn apply(
         &self,
         place: &Place,

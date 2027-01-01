@@ -124,6 +124,13 @@ impl Scene<'_> {
         let row = 3;
         let column = self.select_value(row, "name")?;
         let cell = ("table-cell", ((row as u64) << 32) | column as u64);
+        if !self.update(|window, _| window.try_find(cell).is_some())? {
+            // In a narrow window, the identifiers leave no space for the other columns. The
+            // panel gives its space to the table.
+            self.update(|window, cx| window.dispatch_action(Box::new(ToggleInspector), cx))?;
+            self.update(|_, _| {})?;
+            self.select_document(row, "name")?;
+        }
         self.update(|window, cx| window.right_click(cell, cx))
     }
 

@@ -103,9 +103,9 @@ impl Sheet {
         h_flex()
             .gap_2()
             .text_size(BODY)
-            .child("Delimiter")
+            .child(readable("Delimiter"))
             .child(delimiter)
-            .child(div().pl_3().child("Encoding"))
+            .child(div().pl_3().child(readable("Encoding")))
             .child(encoding)
             .child(div().flex_1())
             .child(
@@ -126,10 +126,12 @@ impl Sheet {
             .map(|column| {
                 let target = self.render_target(column, cx);
                 let examples = self.plan.examples[column].clone();
-                let example = readable(examples.clone())
+                let example = div()
+                    .id("first-values")
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .child(readable(examples.clone()))
                     .tooltip(move |window, cx| Tooltip::new(examples.clone()).build(window, cx));
                 TableRow::new()
                     .child(fact(self.plan.import.columns()[column].clone(), 1.).font_medium())
@@ -149,7 +151,7 @@ impl Sheet {
             .collect();
         let titles = ["In the file", "First values", "In the table"];
         let header = TableRow::new().children(titles.map(|title| {
-            let title = readable(title).font_medium();
+            let title = div().font_medium().child(readable(title));
             TableHead::new().min_w_0().text_size(CAPTION).child(title)
         }));
         let mut body = TableBody::new().max_h(px(COLUMNS_HEIGHT)).children(rows);
@@ -233,7 +235,7 @@ impl Sheet {
                 .gap_2()
                 .text_size(BODY)
                 .child(Spinner::new().small())
-                .child("Checking the values…")
+                .child(readable("Checking the values…"))
                 .into_any_element(),
             Check::Failed(error) => problem(error.to_string()).into_any_element(),
             Check::Done(check) if check.rows == 0 => {
@@ -274,7 +276,7 @@ impl Sheet {
             let progress = format!("{} written", format::count(*count as usize, "row"));
             return buttons
                 .child(Spinner::new().small())
-                .child(div().flex_1().text_size(BODY).child(progress))
+                .child(div().flex_1().text_size(BODY).child(readable(progress)))
                 .child(
                     Button::new("stop-import")
                         .outline()
@@ -326,12 +328,13 @@ fn render_problems(check: &ImportCheck, cx: &App) -> impl IntoElement + use<> {
         .max_h(px(PROBLEMS_HEIGHT))
         .overflow_y_scroll()
         .pl_6()
-        .children(
-            check
-                .problems
-                .iter()
-                .map(|problem| div().py_0p5().text_size(CAPTION).child(problem.to_string())),
-        )
+        .children(check.problems.iter().enumerate().map(|(index, problem)| {
+            div()
+                .id(("problem", index))
+                .py_0p5()
+                .text_size(CAPTION)
+                .child(readable(problem.to_string()))
+        }))
         .when(hidden > 0, |this| {
             this.child(caption(
                 format!("and {}", format::count(hidden, "more problem")),

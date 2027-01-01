@@ -1,5 +1,6 @@
 //! A tab with the documents of a collection, or with the parts of a graph.
 
+mod aligned;
 mod bar;
 mod cells;
 pub mod columns;
@@ -114,6 +115,17 @@ fn documents(store: &DataStore) -> Result<&dyn Documents, Error> {
     store.documents().ok_or_else(missing)
 }
 
+/// Returns the text of an empty field for the condition.
+fn placeholder(store: &DataStore, place: &Place) -> String {
+    let example = store.documents().map(|all| all.example(place));
+    // A search engine has two languages for a condition.
+    let other = match store.kind() {
+        StoreKind::Search => ", or a query in JSON",
+        _ => "",
+    };
+    format!("Condition, such as {}{other}", example.unwrap_or_default())
+}
+
 impl DocumentsTab {
     pub fn new(
         connections: Entity<Connections>,
@@ -123,17 +135,9 @@ impl DocumentsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let words = Words::of(place.kind);
-        let example = store.documents().map(|all| all.example(&place));
-        let example = example.unwrap_or_default();
-        // A search engine has two languages for a condition.
-        let other = match store.kind() {
-            StoreKind::Search => ", or a query in JSON",
-            _ => "",
-        };
-        let condition = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(format!("Condition, such as {example}{other}"))
-        });
+        let words = Words::of(store.kind(), place.kind);
+        let placeholder = placeholder(&store, &place);
+        let condition = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let sorting = cx
             .new(|cx| InputState::new(window, cx).placeholder("Order, such as name, created desc"));
         let grid = cx.new(|cx| Grid::new(place.name().to_owned(), window, cx));
@@ -153,7 +157,7 @@ impl DocumentsTab {
         grid.update(cx, |grid, cx| grid.set_menu(menu, cx));
         let tree = cx.new(|cx| DataTree::new(title(words.one), Data::Null, cx));
         let mut tab = Self {
-            content: Content::new(place.kind),
+            content: Content::new(store.kind(), place.kind),
             connections,
             id,
             store,
@@ -244,8 +248,8 @@ impl DocumentsTab {
         }
         self.panel.has_changes().then(|| {
             format!(
-                "The text of a {} in {} is not a change yet.",
-                self.words.one,
+                "The text of {} in {} is not a change yet.",
+                self.words.an,
                 self.place.name()
             )
         })

@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Rems, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         button::Button,
@@ -27,7 +28,7 @@ use crate::{
     format,
     theme::{BODY, CAPTION, pending_color},
     ui::{
-        elements::{caption, code, copy, icon_button},
+        elements::{Described as _, button_caption, caption, code, copy, icon_button, readable},
         grid::{RowMark, cell_text, tabular_figures},
     },
 };
@@ -183,7 +184,7 @@ impl TableTab {
         let values = columns.iter().zip(&content.values).enumerate();
         let values = values.map(|(index, (column, value))| {
             let is_changed = content.mark == RowMark::Added || content.changed.contains(&index);
-            pair(&column.name, value, is_changed, cx)
+            pair(index, &column.name, value, is_changed, cx)
         });
         let values = DescriptionList::horizontal()
             .columns(1)
@@ -229,7 +230,7 @@ impl TableTab {
                             .truncate()
                             .text_size(BODY)
                             .font_semibold()
-                            .child(name.clone()),
+                            .child(readable(name.clone())),
                     )
                     .child(
                         icon_button("copy-value", IconName::Copy, "Copy the value")
@@ -255,7 +256,7 @@ impl TableTab {
                             .italic()
                             .text_size(BODY)
                             .text_color(theme.muted_foreground)
-                            .child("NULL")
+                            .child(readable("NULL"))
                     } else if text.is_empty() {
                         caption("Empty text", cx)
                     } else {
@@ -288,11 +289,16 @@ impl TableTab {
                     .collect::<Vec<_>>()
                     .join(", ");
                 let is_empty = referrer.count == Some(0);
+                let description = match referrer.count {
+                    Some(count) => format!("{column}, {}", format::count(count as usize, "row")),
+                    None => column.clone(),
+                };
                 Button::new(("referrer", index))
                     .ghost()
                     .small()
                     .w_full()
                     .accessibility_label(format!("Show the rows of {}", link.target.name))
+                    .accessibility_description(description)
                     .child(
                         h_flex()
                             .w_full()
@@ -307,7 +313,7 @@ impl TableTab {
                                     .truncate()
                                     .child(SharedString::from(link.target.name.clone())),
                             )
-                            .child(caption(column, cx).flex_1().min_w_0().truncate())
+                            .child(button_caption(column, cx).flex_1().min_w_0().truncate())
                             .child(match referrer.count {
                                 Some(count) => div()
                                     .flex_none()
@@ -332,9 +338,20 @@ impl TableTab {
 }
 
 /// Returns the name of a column and its value in one line.
-fn pair(name: &SharedString, value: &Value, is_changed: bool, cx: &App) -> DescriptionItem {
-    let name = div().truncate().text_size(BODY).child(name.clone());
+fn pair(
+    index: usize,
+    name: &SharedString,
+    value: &Value,
+    is_changed: bool,
+    cx: &App,
+) -> DescriptionItem {
+    let name = div()
+        .id(("name", index))
+        .truncate()
+        .text_size(BODY)
+        .child(readable(name.clone()));
     let value = div()
+        .id(("value", index))
         .truncate()
         .text_size(BODY)
         .font_features(tabular_figures())
@@ -342,13 +359,16 @@ fn pair(name: &SharedString, value: &Value, is_changed: bool, cx: &App) -> Descr
         .when(value.is_null(), |this| {
             this.italic().text_color(cx.theme().muted_foreground)
         })
-        .child(cell_text(value));
+        .child(readable(cell_text(value)));
     DescriptionItem::new(name.into_any_element()).value(value.into_any_element())
 }
 
 /// Shows the title of a part of the panel.
 fn section(title: &'static str, cx: &App) -> impl IntoElement {
     div()
+        .id(title)
+        .role(Role::Heading)
+        .aria_label(title)
         .px_4()
         .pt_3()
         .pb_1()

@@ -2,7 +2,8 @@
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Window,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Text, Window,
     component::{
         ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -17,7 +18,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use yorozu_core::PlaceKind;
+use yorozu_core::{PlaceKind, StoreKind};
 
 use super::{Count, DocumentsTab, Reading, View};
 use crate::{
@@ -29,8 +30,8 @@ use crate::{
     format,
     settings::Settings,
     ui::elements::{
-        banner, bar_end, caption, changes_bar, empty, empty_rows, note, place_name, reading,
-        status_bar, tag, top_bar,
+        banner, bar_end, caption, changes_bar, empty, empty_rows, note, place_name, readable,
+        reading, status_bar, tag, top_bar,
     },
 };
 
@@ -38,8 +39,46 @@ use crate::{
 const PANEL_WIDTH: f32 = 340.;
 const PANEL_WIDTHS: (f32, f32) = (240., 640.);
 const HEADER_HEIGHT: f32 = 44.;
+/// The height that the largest text needs for the parts around a problem and for some rows. A
+/// problem can use the rest of the window.
+const HEIGHT_AROUND_PROBLEM: Pixels = px(500.);
+/// The height of a note, or of the band with the changes of the user.
+const NOTE_HEIGHT: Pixels = px(45.);
+const TABLE_PRICE: &str = "DynamoDB bills the reading of the complete table. Only a condition for \
+                           the partition key reads less.";
+const INDEX_PRICE: &str = "DynamoDB bills the reading of the complete index. Only a condition for \
+                           the partition key reads less.";
+
+/// Shows the explanation of a problem. The user scrolls a long text in its frame, so the table
+/// keeps its space.
+pub(super) fn problem_text(
+    id: &'static str,
+    text: Text,
+    height: Pixels,
+) -> impl IntoElement + use<> {
+    let content = div()
+        .id(SharedString::from(format!("{id}-text")))
+        .test_support()
+        .child(text);
+    div()
+        .id(id)
+        .min_w_0()
+        .max_h(height)
+        .overflow_y_scroll()
+        .test_support()
+        .child(content)
+}
 
 impl DocumentsTab {
+    /// Returns the largest height for a problem above the table.
+    pub(super) fn problem_height(&self, window: &Window) -> Pixels {
+        let has_note = self.refusals.change.is_some()
+            || self.content.columns.hidden() > 0
+            || !self.pending.is_empty();
+        let height = window.viewport_size().height - HEIGHT_AROUND_PROBLEM;
+        height - if has_note { NOTE_HEIGHT } else { px(0.) }
+    }
+
     /// Returns the number of documents that the sidebar shows.
     fn estimate(&self, cx: &App) -> Option<u64> {
         let open = self.connections.read(cx).store(&self.id)?;
@@ -58,10 +97,14 @@ impl DocumentsTab {
         };
         let is_special = matches!(
             self.place.kind,
-            PlaceKind::View | PlaceKind::TimeSeries | PlaceKind::Alias | PlaceKind::DataStream
+            PlaceKind::View
+                | PlaceKind::TimeSeries
+                | PlaceKind::Alias
+                | PlaceKind::DataStream
+                | PlaceKind::SecondaryIndex
         );
         let words = self.words;
-        // An index of a search engine belongs to no database.
+        // An index of a search engine and a table of DynamoDB belong to no database.
         let root = (self.place.path.len() > 1).then(|| self.place.root());
         top_bar(HEADER_HEIGHT, cx)
             .gap_x_3()
@@ -173,16 +216,7 @@ impl DocumentsTab {
         if !self.query.filter.trim().is_empty() {
             return format!("No {one}s meet the condition. Change or clear it above.");
         }
-        let place = match self.place.kind {
-            PlaceKind::Label => "No node has this label.",
-            PlaceKind::RelationshipType => "No relationship has this type.",
-            PlaceKind::View => "This view has no documents.",
-            PlaceKind::TimeSeries => "This time series has no documents.",
-            PlaceKind::Index => "This index has no documents.",
-            PlaceKind::Alias => "This alias has no documents.",
-            PlaceKind::DataStream => "This data stream has no documents.",
-            _ => "This collection has no documents.",
-        };
+        let place = self.words.empty;
         if self.refusals.insert.is_none() {
             format!("{place} Select {} to add the first one.", self.words.new)
         } else {
@@ -228,8 +262,9 @@ impl DocumentsTab {
     }
 
     /// Returns the states of the table that the user has to know.
-    fn render_banners(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_banners(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut banners = Vec::new();
+        let height = self.problem_height(window);
         if self.content.query.is_some() {
             let (red, yellow) = (cx.theme().red, cx.theme().yellow);
             let state = match &self.reading {
@@ -245,13 +280,13 @@ impl DocumentsTab {
                 }
                 _ => None,
             };
-            banners.extend(state.map(|(icon, color, text)| {
+            banners.extend(state.map(|(icon, color, text): (_, _, SharedString)| {
                 let content = h_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_2()
                     .justify_between()
-                    .child(div().min_w_0().child(text))
+                    .child(problem_text("reading-problem", readable(text), height))
                     .child(self.read_again(cx).flex_none());
                 banner(icon, color, content, cx).into_any_element()
             }));
@@ -291,6 +326,15 @@ impl DocumentsTab {
         Some(changes_bar(text, hint, discard, review, cx))
     }
 
+    /// Explains the price of the number, which can be high for a large table.
+    fn count_hint(&self) -> Option<&'static str> {
+        match (self.store.kind(), self.place.kind) {
+            (StoreKind::DynamoDb, PlaceKind::SecondaryIndex) => Some(INDEX_PRICE),
+            (StoreKind::DynamoDb, _) => Some(TABLE_PRICE),
+            _ => None,
+        }
+    }
+
     fn render_count(&self, cx: &mut Context<Self>) -> AnyElement {
         let one = self.words.one;
         match &self.count {
@@ -298,6 +342,7 @@ impl DocumentsTab {
                 .ghost()
                 .xsmall()
                 .label(format!("Count all {one}s"))
+                .when_some(self.count_hint(), Button::tooltip)
                 .on_click(cx.listener(|this, _, window, cx| this.count(window, cx)))
                 .into_any_element(),
             Count::Counting(control) => {
@@ -379,13 +424,13 @@ impl DocumentsTab {
             .into_any_element()
     }
 
-    fn render_documents(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_documents(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let table = self.render_table(cx);
         let documents = v_flex()
             .size_full()
             .min_w_0()
-            .child(self.render_bar(cx))
-            .children(self.render_banners(cx))
+            .child(self.render_bar(window, cx))
+            .children(self.render_banners(window, cx))
             .child(self.with_commands(table, cx))
             .child(self.render_footer(cx));
         if !Settings::get(cx).shows_inspector && !self.panel.is_editing() {
@@ -408,7 +453,7 @@ impl Render for DocumentsTab {
         let shows_grid = self.view == View::Documents && self.has_table(cx);
         let content = match self.view {
             View::Structure => self.render_structure(window, cx),
-            View::Documents => self.render_documents(cx),
+            View::Documents => self.render_documents(window, cx),
         };
         v_flex()
             .id("documents")

@@ -16,7 +16,10 @@ pub mod store;
 pub mod theme;
 pub mod ui;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use futures_channel::mpsc;
 use gpui_kit::{
@@ -53,18 +56,30 @@ pub fn run() {
     let app = gpui_kit::application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit);
-    // The Dock and the Finder send files, also at the start of the app.
-    app.on_open_urls(move |urls| {
-        for file in urls
-            .iter()
-            .filter_map(|url| yorozu_macos::file_from_url(url))
-        {
-            // The receiver exists until the window closes.
-            let _ = sender.unbounded_send(file);
-        }
-    });
     let question = QuitQuestion::default();
     question.install();
+    // The Dock and the Finder send files, also at the start of the app.
+    app.on_open_urls({
+        let question = question.clone();
+        move |urls| {
+            for file in urls
+                .iter()
+                .filter_map(|url| yorozu_macos::file_from_url(url))
+            {
+                // The receiver exists until the window closes.
+                let _ = sender.unbounded_send(file);
+            }
+            question.start_again();
+        }
+    });
+    app.on_reopen({
+        let question = question.clone();
+        move |cx| {
+            if cx.app_path().is_ok_and(|path| is_bundle(&path)) {
+                question.start_again();
+            }
+        }
+    });
     app.run(move |cx| {
         gpui_kit::init(cx);
         theme::init(cx);
@@ -86,6 +101,12 @@ pub fn run() {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+}
+
+/// Returns whether the path of the app is a bundle. macOS returns the folder of an executable
+/// outside a bundle, for example during the development.
+fn is_bundle(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "app")
 }
 
 /// Shows the window at its previous position, and saves all later positions.
@@ -144,5 +165,16 @@ fn window_options(cx: &App) -> WindowOptions {
             ..TitleBar::title_bar_options()
         }),
         ..TitleBar::window_options()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_bundle_starts_again() {
+        assert!(is_bundle(Path::new("/Applications/Yorozu.app")));
+        assert!(!is_bundle(Path::new("/src/yorozu/target/debug")));
     }
 }

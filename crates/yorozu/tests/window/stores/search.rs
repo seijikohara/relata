@@ -8,20 +8,13 @@ const CONNECTION: usize = FIRST_STORE + 3;
 impl Desk<'_> {
     /// Returns the rows below the connection as VoiceOver reads them.
     fn search_rows(&mut self) -> Vec<String> {
-        self.sidebar_rows().split_off(CONNECTION + 1)
+        self.rows_below(CONNECTION)
     }
 
     /// Clicks a row below the connection. The first one has the number 0.
     fn click_name(&mut self, row: usize) {
         let row = CONNECTION + 1 + row;
         self.click_row(row);
-    }
-
-    fn opened_place(&mut self) -> Option<Place> {
-        self.cx.update(|cx| {
-            let documents = self.shell.read(cx).documents()?;
-            Some(documents.read(cx).place().clone())
-        })
     }
 }
 

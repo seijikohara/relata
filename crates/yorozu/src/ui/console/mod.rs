@@ -427,7 +427,8 @@ impl ConsoleTab {
             .collect();
         texts.dedup();
         if let Some(place) = question.place.as_ref().filter(|_| !texts.is_empty()) {
-            texts.push(format!("The selected database is {}.", place.name()));
+            let kind = place.kind.name().to_lowercase();
+            texts.push(format!("The selected {kind} is {}.", place.name()));
         }
         texts
     }
@@ -495,5 +496,7 @@ fn language(kind: StoreKind) -> &'static str {
         StoreKind::Neo4j => highlight::CYPHER,
         StoreKind::Redis => highlight::REDIS,
         StoreKind::Search => highlight::SEARCH,
+        StoreKind::DynamoDb => highlight::PARTIQL,
+        StoreKind::Cassandra => highlight::CQL,
     }
 }

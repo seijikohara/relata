@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    AnyElement, App, Entity, Hsla, IntoElement as _, ParentElement as _, SharedString, Styled as _,
-    Window,
+    AnyElement, App, Entity, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         button::Button,
@@ -22,7 +22,7 @@ use crate::{
     assets::IconName,
     format,
     theme::{BODY, CAPTION},
-    ui::elements::{caption, code},
+    ui::elements::{caption, code, readable},
 };
 
 /// The part of a statement that identifies it in the list.
@@ -155,6 +155,7 @@ pub(in crate::ui) fn render_line(
             .on_click(move |_, window, cx| go_to(&editor, position, window, cx))
     });
     h_flex()
+        .id(("line", index))
         .items_start()
         .gap_3()
         .px_4()
@@ -177,7 +178,7 @@ pub(in crate::ui) fn render_line(
                         .text_size(BODY)
                         .font_medium()
                         .when(line.tone == Tone::Bad, |this| this.text_color(color))
-                        .child(line.title.clone()),
+                        .child(readable(line.title.clone())),
                 )
                 .when(!line.detail.is_empty(), |this| {
                     this.child(

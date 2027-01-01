@@ -6,7 +6,10 @@ use gpui_kit::{Context, Focusable as _, SharedString, Window};
 use yorozu_core::{Data, Document, DocumentChange};
 
 use super::{
-    DocumentsTab, View, documents,
+    DocumentsTab, View,
+    aligned::aligned,
+    columns::{Column, has_key_fields},
+    documents,
     grid::{Body, Row},
     panel::Subject,
     pending::{Change, Key, copy_of, with_value},
@@ -17,6 +20,9 @@ use crate::ui::{
     notices,
 };
 
+const COPIED_KEY: &str = "Change the key before you apply the changes. The server refuses a second \
+                          one with the same key.";
+
 /// A document as the user saw it at the start of an edit. The tab can read the documents again
 /// before the edit ends, so the edit keeps the content that the user saw.
 #[derive(Clone)]
@@ -26,6 +32,48 @@ pub(super) struct Origin {
     pub value: Body,
     /// The document in the database, or `None` for a new one.
     pub before: Option<Arc<Document>>,
+    /// The names of the values that the server stored in another way than the user wrote them, such
+    /// as the parts of the address and the static values of the partition. The list is empty
+    /// unless the server stored a new document while its text was open.
+    pub server_values: Vec<String>,
+}
+
+impl Origin {
+    /// Follows a new document that the server has now.
+    pub fn follow(&mut self, new: &Data, stored: Arc<Document>) {
+        // The server can store a field without a value as the null.
+        let filled = |value: Option<&Data>| value.filter(|value| **value != Data::Null).cloned();
+        let fields = stored.fields().iter();
+        let fields = fields.filter(|(name, value)| filled(Some(value)) != filled(new.get(name)));
+        self.server_values = fields.map(|(name, _)| name.clone()).collect();
+        self.before = Some(stored);
+    }
+
+    /// Puts the values of the server into the text of a new document, unless the user changed
+    /// them in the text. The text does not have them, because the user opened it before the server
+    /// had the document.
+    pub fn with_server_values(&self, mut value: Data) -> Data {
+        let (Some(before), Data::Object(fields)) = (&self.before, &mut value) else {
+            return value;
+        };
+        for (position, (name, stored)) in before.fields().iter().enumerate() {
+            let written = fields.iter().position(|(other, _)| other == name);
+            let opened = self.value.get(name);
+            let is_changed = match written.map(|index| &fields[index].1) {
+                // The user can remove a null, because the field has no value.
+                None => opened.is_some_and(|value| *value != Data::Null),
+                own => own != opened,
+            };
+            if is_changed || !self.server_values.contains(name) {
+                continue;
+            }
+            match written {
+                Some(index) => fields[index].1 = stored.clone(),
+                None => fields.insert(position.min(fields.len()), (name.clone(), stored.clone())),
+            }
+        }
+        value
+    }
 }
 
 impl DocumentsTab {
@@ -35,6 +83,7 @@ impl DocumentsTab {
             key: row.key.clone(),
             value: row.value.clone(),
             before: self.stored(&row.key),
+            server_values: Vec::new(),
         }
     }
 
@@ -130,7 +179,11 @@ impl DocumentsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let value = Arc::new(self.settled(value, matches!(origin.key, Key::New(_)))?);
+        let value = self.settled(value, matches!(origin.key, Key::New(_)))?;
+        let value = Arc::new(match &origin.before {
+            Some(before) => aligned(&self.store, &self.place, before, value),
+            None => value,
+        });
         let change = match (&origin.key, &origin.before) {
             (Key::New(number), _) => Change::Added {
                 number: *number,
@@ -231,7 +284,7 @@ impl DocumentsTab {
     /// Opens the text of a new document.
     pub fn insert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(reason) = self.refusals.insert.clone() {
-            let title = format!("Cannot add a {}", self.words.one);
+            let title = format!("Cannot add {}", self.words.an);
             notices::inform(title, reason, window, cx);
         } else if self.settle(window, cx) {
             self.view = View::Documents;
@@ -240,22 +293,35 @@ impl DocumentsTab {
         }
     }
 
-    /// Adds a copy of each selected document.
+    /// Adds a copy of each selected document. The user writes the key of a copy if the database
+    /// does not assign one.
     pub(super) fn duplicate_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settle(window, cx) {
             return;
         }
-        let copies: Vec<Data> = self
-            .selected_rows(cx)
-            .iter()
-            .map(|row| copy_of(&row.value))
-            .collect();
-        if copies.is_empty() {
+        let keeps_key = has_key_fields(self.store.kind());
+        let rows = self.selected_rows(cx);
+        if rows.is_empty() {
             return;
         }
-        if let Err(reason) = self.add(copies, window, cx) {
-            let title = format!("Cannot copy the {}s", self.words.one);
-            notices::inform(title, reason, window, cx);
+        let copy = |row: &Row| match keeps_key {
+            // The rows of a partition can share a value, which the copy must not change.
+            true => documents(&self.store)
+                .map(|all| all.copy(&self.place, &row.value))
+                .map_err(|error| error.to_string()),
+            false => Ok(copy_of(&row.value)),
+        };
+        let copies: Result<Vec<Data>, String> = rows.iter().map(copy).collect();
+        match copies.and_then(|copies| self.add(copies, window, cx)) {
+            Ok(()) if keeps_key => {
+                let title = format!("Each new {} has the key of its original", self.words.one);
+                notices::inform(title, COPIED_KEY, window, cx);
+            }
+            Ok(()) => {}
+            Err(reason) => {
+                let title = format!("Cannot copy the {}s", self.words.one);
+                notices::inform(title, reason, window, cx);
+            }
         }
     }
 
@@ -303,6 +369,11 @@ impl DocumentsTab {
         }
     }
 
+    /// Returns whether a value of a column can be null. A part of a key always has a value.
+    pub(super) fn accepts_null(&self, column: &Column) -> bool {
+        !(has_key_fields(self.store.kind()) && column.is_key())
+    }
+
     /// Replaces the selected values with `null`. Neo4j has no such value, so a property
     /// disappears.
     pub(super) fn set_null(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -322,6 +393,9 @@ impl DocumentsTab {
                 for column in &columns {
                     if let Some(reason) = self.refusal(&row, Some(column)) {
                         return Err(reason);
+                    }
+                    if !self.accepts_null(column) {
+                        return Err(format!("The key of {} needs a value.", self.words.an).into());
                     }
                     let name = column.sort_name().unwrap_or_default();
                     value = with_value(&value, name, null.clone());
@@ -417,5 +491,118 @@ impl DocumentsTab {
             ReviewEvent::Discarded => self.discard_pending(window, cx),
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(text: &str) -> Data {
+        Data::parse(text).unwrap()
+    }
+
+    /// Opens the text of a new document, and edits it after the server has the document.
+    fn edit(opened: &str, stored: &str, text: &str) -> Data {
+        let new = data(opened);
+        let mut origin = Origin {
+            key: Key::New(1),
+            value: Body::Changed(new.clone().into()),
+            before: None,
+            server_values: Vec::new(),
+        };
+        let stored = Document {
+            id: data("1"),
+            value: data(stored),
+            version: None,
+        };
+        origin.follow(&new, stored.into());
+        origin.with_server_values(data(text))
+    }
+
+    #[test]
+    fn a_text_gets_the_values_of_the_server() {
+        const STORED: &str = r#"{"id": 1, "city": "Osaka", "note": null, "name": "Books"}"#;
+        for (opened, text, edited) in [
+            (
+                r#"{"id": 1, "note": null, "name": "Books"}"#,
+                r#"{"id": 1, "note": null, "name": "Maps"}"#,
+                r#"{"id": 1, "city": "Osaka", "note": null, "name": "Maps"}"#,
+            ),
+            // The user removed a field and a null.
+            (
+                r#"{"id": 1, "note": null, "name": "Books"}"#,
+                r#"{"id": 1}"#,
+                r#"{"id": 1, "city": "Osaka"}"#,
+            ),
+            // The user wrote another value.
+            (
+                r#"{"id": 1, "name": "Books"}"#,
+                r#"{"id": 1, "name": "Books", "city": "Nara"}"#,
+                r#"{"id": 1, "name": "Books", "city": "Nara"}"#,
+            ),
+            (
+                r#"{"id": 1, "name": "Books"}"#,
+                r#"{"id": 1, "name": "Books", "city": null}"#,
+                r#"{"id": 1, "name": "Books", "city": null}"#,
+            ),
+            // The null of the new document was no value.
+            (
+                r#"{"id": 1, "city": null, "name": "Books"}"#,
+                r#"{"id": 1, "city": null, "name": "Maps"}"#,
+                r#"{"id": 1, "city": "Osaka", "name": "Maps"}"#,
+            ),
+            (
+                r#"{"id": 1, "city": null, "name": "Books"}"#,
+                r#"{"id": 1}"#,
+                r#"{"id": 1, "city": "Osaka"}"#,
+            ),
+            (
+                r#"{"id": 1, "city": null, "name": "Books"}"#,
+                r#"{"id": 1, "city": "Nara"}"#,
+                r#"{"id": 1, "city": "Nara"}"#,
+            ),
+        ] {
+            assert_eq!(edit(opened, STORED, text), data(edited), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_text_gets_the_values_that_the_server_changed() {
+        const OPENED: &str = r#"{"_index": "old", "_id": "a", "path": "/", "time": 1}"#;
+        const STORED: &str = r#"{"_index": "new", "_id": "a", "path": "/", "time": 2}"#;
+        for (text, edited) in [
+            (OPENED, STORED),
+            (
+                r#"{"_index": "old", "_id": "a", "path": "/help", "time": 3}"#,
+                r#"{"_index": "new", "_id": "a", "path": "/help", "time": 3}"#,
+            ),
+            // The user removed the values of the server and another one.
+            (r#"{"_id": "a"}"#, r#"{"_id": "a"}"#),
+            (
+                r#"{"_index": "other", "_id": "a"}"#,
+                r#"{"_index": "other", "_id": "a"}"#,
+            ),
+        ] {
+            assert_eq!(edit(OPENED, STORED, text), data(edited), "{text}");
+        }
+    }
+
+    /// The text of a document that the server had before contains the earlier changes of the user.
+    #[test]
+    fn a_text_keeps_the_earlier_changes() {
+        let stored = Document {
+            id: data("1"),
+            value: data(r#"{"id": 1, "name": "Books", "city": "Osaka"}"#),
+            version: None,
+        };
+        let origin = Origin {
+            key: Key::New(1),
+            value: Body::Changed(data(r#"{"id": 1, "name": "Maps"}"#).into()),
+            before: Some(stored.into()),
+            server_values: Vec::new(),
+        };
+        let text = data(r#"{"id": 1, "name": "Maps", "note": "a"}"#);
+        assert_eq!(origin.with_server_values(text.clone()), text);
     }
 }

@@ -162,8 +162,8 @@ pub use store::{
     PlaceKind, Reply, StoreKind, StreamEntry, Structure, TypeName,
 };
 pub use structure::{
-    ColumnDefinition, ForeignKey, Index, Object, Relation, RelationKind, Routine, RoutineKind,
-    Schema, TableName, TableStructure, Trigger,
+    ColumnDefinition, DistantReference, ForeignKey, Index, Object, Relation, RelationKind, Routine,
+    RoutineKind, Schema, TableName, TableStructure, Trigger,
 };
 pub use suggest::{Candidate, CandidateKind, Catalog, Suggestions};
 pub use value::{Column, Kind, Row, Value};

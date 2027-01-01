@@ -28,6 +28,10 @@ pub enum Error {
          the command again."
     )]
     Incomplete(String),
+    /// The answer to a change is missing. The server performs the change completely or not at
+    /// all.
+    #[error("{0} Yorozu does not know whether the server performed the change.")]
+    Unclear(String),
     /// The connection does not accept changes.
     #[error("This connection is protected. Allow changes before you run this statement.")]
     Protected,
@@ -56,8 +60,10 @@ pub enum Error {
     /// The SSH tunnel did not start, or it ended.
     #[error("The SSH tunnel failed: {0}")]
     Tunnel(String),
-    /// The command that prints the password failed.
-    #[error("The password command failed: {0} Run the command in a terminal to see the details.")]
+    /// The command that prints the password or the secret access key failed.
+    #[error(
+        "The command for the sign-in failed: {0} Run the command in a terminal to see the details."
+    )]
     PasswordCommand(String),
     /// A statement of the connection settings failed.
     #[error("The startup SQL failed: {0}")]

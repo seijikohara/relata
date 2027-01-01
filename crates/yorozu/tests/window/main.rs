@@ -29,6 +29,7 @@ mod sql;
 mod stage;
 mod stores;
 mod structure;
+mod voiceover;
 
 use std::{sync::Arc, time::Duration};
 

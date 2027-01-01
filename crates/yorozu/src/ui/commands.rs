@@ -28,6 +28,7 @@ impl Shell {
             self.names(cx),
             self.place_entries(cx),
             self.connection_entries(cx),
+            self.reading_entries(cx),
             self.commands(),
             self.history_entries(RECENT_STATEMENTS, cx),
         ]
@@ -156,6 +157,24 @@ impl Shell {
                 )
                 .detail(entry.saved.address())
                 .checked(is_current)
+            })
+            .collect()
+    }
+
+    /// Returns the command that reads the names again for each open connection.
+    fn reading_entries(&self, cx: &Context<Self>) -> Vec<Entry> {
+        let shell = cx.weak_entity();
+        let entries = self.connections().read(cx).entries().iter();
+        entries
+            .filter(|entry| entry.is_open())
+            .map(|entry| {
+                let (shell, id) = (shell.clone(), entry.saved.id.clone());
+                let label = format!("Read the names again in {}", entry.saved.name);
+                let run = move |_: &mut Window, cx: &mut gpui_kit::App| {
+                    let _ = shell.update(cx, |shell, cx| shell.read_names(&id, cx));
+                };
+                Entry::call("Connections", IconName::RefreshCw, label, run)
+                    .detail(entry.saved.address())
             })
             .collect()
     }

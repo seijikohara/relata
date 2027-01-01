@@ -1,5 +1,6 @@
 //! The consoles of the databases without SQL.
 
+mod products;
 mod search;
 
 use yorozu::ui::console::{ConsoleTab, View, open_and_run};

@@ -52,7 +52,14 @@ pub fn key_of(change: &KeyChange) -> &KeyName {
 fn is_useless(change: &KeyChange) -> bool {
     match change {
         KeyChange::SetText { before, after, .. } => before == after,
-        KeyChange::SetField { before, after, .. } => before == after,
+        // The same value from another field can have another expiry.
+        KeyChange::SetField {
+            field,
+            before,
+            after,
+            source,
+            ..
+        } => before == after && (after.is_none() || source.as_ref() == Some(field)),
         KeyChange::SetItem { before, after, .. } => after.as_ref() == Some(before),
         KeyChange::SetScore { before, after, .. } => before == after,
         KeyChange::SetJson { before, after, .. } => before == after,
@@ -76,10 +83,24 @@ fn merge(old: &KeyChange, new: &KeyChange) -> Option<KeyChange> {
             KeyChange::SetField {
                 field: old,
                 before: first,
+                after: last,
+                source: origin,
                 ..
             },
-            KeyChange::SetField { field, before, .. },
-        ) if old == field => before.clone_from(first),
+            KeyChange::SetField {
+                field,
+                before,
+                source,
+                ..
+            },
+        ) if old == field => {
+            before.clone_from(first);
+            // The value of an edit is still from the same field. After a removal, the field
+            // itself returns.
+            if source.as_ref() == Some(field) && last.is_some() {
+                source.clone_from(origin);
+            }
+        }
         (
             KeyChange::SetItem {
                 index: old,
@@ -103,6 +124,47 @@ fn merge(old: &KeyChange, new: &KeyChange) -> Option<KeyChange> {
         _ => return None,
     }
     Some(merged)
+}
+
+/// Replaces the earlier name of a value with the field on the server, because the user can
+/// change a name several times. `list` contains the changes before the new name.
+fn find_source(list: &Changes, change: &mut KeyChange) {
+    let KeyChange::SetField {
+        name,
+        field,
+        source,
+        ..
+    } = change
+    else {
+        return;
+    };
+    let Some(from) = source.as_ref().filter(|from| *from != field) else {
+        return;
+    };
+    let origin = list.iter().find_map(|other| match &**other {
+        KeyChange::SetField {
+            name: key,
+            field,
+            source,
+            ..
+        } if key == name && field == from => Some(source.clone()),
+        _ => None,
+    });
+    if let Some(origin) = origin {
+        *source = origin;
+    }
+}
+
+/// Separates the other fields from a field that stays. A value with a new name then is another
+/// value, without the expiry of the field.
+fn separate(list: &mut Changes, key: &KeyName, kept: &[u8]) {
+    for change in list.iter_mut().filter(|change| key_of(change) == key) {
+        if matches!(&**change, KeyChange::SetField { source: Some(from), .. } if from == kept)
+            && let KeyChange::SetField { source, .. } = Rc::make_mut(change)
+        {
+            *source = None;
+        }
+    }
 }
 
 /// Returns the position among the changes of a key. The changes of a list need the
@@ -256,7 +318,10 @@ impl Pending {
         self.step(|list| {
             let mut names: HashSet<KeyName> =
                 list.iter().map(|change| key_of(change).clone()).collect();
-            for change in changes {
+            // The first change of a new name removes the earlier name.
+            let earlier = list.clone();
+            for mut change in changes {
+                find_source(&earlier, &mut change);
                 if let KeyChange::Rename { to, .. } = &change {
                     names.insert(to.clone());
                 }
@@ -524,6 +589,9 @@ fn combine(list: &mut Changes, change: KeyChange) {
     match merged {
         Some((position, merged)) if is_useless(&merged) => {
             list.remove(position);
+            if let KeyChange::SetField { field, .. } = &merged {
+                separate(list, &name, field);
+            }
         }
         Some((position, merged)) => list[position] = Rc::new(merged),
         None if is_useless(&change) => {}

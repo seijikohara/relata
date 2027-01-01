@@ -24,7 +24,7 @@ use super::TableTab;
 use crate::{
     actions::{AcceptCell, CancelCell, EditNextCell, EditPreviousCell, LINES_CONTEXT},
     theme::{BODY, CAPTION},
-    ui::{grid::RowMark, notices},
+    ui::{elements::readable, grid::RowMark, notices},
 };
 
 const LINES_HEIGHT: f32 = 220.;
@@ -374,7 +374,7 @@ impl TableTab {
                     .truncate()
                     .text_size(BODY)
                     .font_semibold()
-                    .child(name.clone()),
+                    .child(readable(name.clone())),
             )
             .child(
                 Textarea::new(&lines.input)
@@ -383,6 +383,7 @@ impl TableTab {
                     .aria_label("Value"),
             )
             .when_some(lines.problem.clone(), |this, problem| {
+                let problem = readable(problem);
                 this.child(div().text_size(CAPTION).text_color(red).child(problem))
             })
             .child(

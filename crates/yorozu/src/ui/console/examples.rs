@@ -61,6 +61,35 @@ pub(super) fn examples(kind: StoreKind, collection: Option<&str>) -> [Example; 3
                 example("Show the state of the cluster", "GET /_cluster/health"),
             ]
         }
+        StoreKind::DynamoDb => {
+            let table = collection.unwrap_or("orders");
+            // A name of a table has only letters, digits, and the signs `_`, `-`, and `.`.
+            [
+                Example {
+                    title: "Read the items of a table",
+                    text: format!("SELECT * FROM \"{table}\""),
+                },
+                Example {
+                    title: "Describe a table",
+                    text: format!("DescribeTable {{\"TableName\": \"{table}\"}}"),
+                },
+                example("List the tables", "ListTables"),
+            ]
+        }
+        StoreKind::Cassandra => {
+            let table = collection.unwrap_or("orders").replace('"', "\"\"");
+            [
+                Example {
+                    title: "Read some rows of a table",
+                    text: format!("SELECT * FROM \"{table}\" LIMIT 25;"),
+                },
+                Example {
+                    title: "Show the statement that creates a table",
+                    text: format!("DESCRIBE TABLE \"{table}\";"),
+                },
+                example("List the keyspaces", "DESCRIBE KEYSPACES;"),
+            ]
+        }
     }
 }
 
@@ -103,6 +132,8 @@ mod tests {
             StoreKind::Neo4j,
             StoreKind::Redis,
             StoreKind::Search,
+            StoreKind::DynamoDb,
+            StoreKind::Cassandra,
         ];
         for kind in kinds {
             let examples = examples(kind, Some("orders"));

@@ -19,6 +19,9 @@ objc2-foundation.workspace = true
 raw-window-handle.workspace = true
 security-framework.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [[test]]
 name = "termination"
 harness = false

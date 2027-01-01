@@ -8,7 +8,7 @@ use std::{
 
 use gpui_kit::{
     AppContext as _, Context, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window,
+    Styled as _, Text, Window,
     component::{
         Disableable as _, WindowExt as _,
         alert::AlertVariant,
@@ -31,7 +31,7 @@ use crate::{
     ui::{
         dialogs::{Explanation, choice, form},
         documents::json,
-        elements::boxed_alert,
+        elements::{boxed_alert, readable},
         exchange::export::{self, Insert, Request, Source},
         notices,
     },
@@ -148,7 +148,7 @@ impl ConsoleTab {
 
 /// Explains what the file contains.
 fn explanation(answer: &Answer) -> SharedString {
-    let content = match (answer.view, answer.content.count_text()) {
+    let content = match (answer.view, answer.content.count_text(answer.words)) {
         (View::Graph | View::Elements, _) => "The nodes and the relationships of the graph.".into(),
         (_, Some(count)) if !matches!(answer.content, Content::Plan(_)) => {
             format!("The {count} of the result.")
@@ -289,15 +289,21 @@ impl Render for Export {
             )
         });
         let problem = self.problem.clone();
+        let has_choice = formats.is_some();
+        let explanation = self.kind.explanation(self.store);
         v_flex()
             .gap_4()
             .child(Explanation(self.explanation.clone()))
             .child(
                 form().child(
                     Field::new()
-                        .label("Format")
+                        // The choice has the same name for VoiceOver.
+                        .label_fn(move |_, _| match has_choice {
+                            true => Text::new_inaccessible("Format".into()),
+                            false => readable("Format"),
+                        })
                         .children(formats)
-                        .description(self.kind.explanation(self.store)),
+                        .description_fn(move |_, _| readable(explanation)),
                 ),
             )
             .when_some(problem, |this, problem| {

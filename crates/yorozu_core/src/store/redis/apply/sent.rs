@@ -35,7 +35,7 @@ fn read_commands(buffer: &mut String) -> Vec<Vec<String>> {
 }
 
 /// Answers a question about the key `json`, `hash`, `text`, `list`, or `set`. Every key and
-/// every field expires.
+/// every field expires, except of the field `long`.
 fn answer(command: &[String]) -> String {
     let bulk = |text: &str| format!("${}\r\n{text}\r\n", text.len());
     let key = command.get(1).map_or("", String::as_str);
@@ -46,6 +46,7 @@ fn answer(command: &[String]) -> String {
         ("TYPE", key) => format!("+{key}\r\n"),
         ("PEXPIRETIME", _) => END.to_owned(),
         ("TIME", _) => format!("*2\r\n{}{}", bulk("4102444000"), bulk("0")),
+        ("HPEXPIRETIME", _) if command[4] == "long" => "*1\r\n:-1\r\n".to_owned(),
         ("HPEXPIRETIME", _) => format!("*1\r\n{END}"),
         ("HGET", _) if command[2] == "new" => "$-1\r\n".to_owned(),
         ("JSON.GET" | "HGET" | "GET" | "LINDEX", _) => bulk("1"),
@@ -76,8 +77,8 @@ async fn connect() -> Arc<Wire> {
     Arc::new(Wire::start(client).await.unwrap())
 }
 
-/// Returns the names of the commands of the transaction.
-async fn sent(changes: &[KeyChange]) -> BTreeSet<String> {
+/// Returns the commands of the transaction.
+async fn transaction(changes: &[KeyChange]) -> Vec<Vec<String>> {
     let table = CommandTable::read(None);
     let (wire, reader) = (connect().await, connect().await);
     let mut draft = Draft::new(&wire, reader, &table, false);
@@ -85,9 +86,16 @@ async fn sent(changes: &[KeyChange]) -> BTreeSet<String> {
         draft.add(change).await.unwrap();
     }
     let commands = draft.finish().commands.into_iter();
+    let text = |word| String::from_utf8(word).unwrap();
     commands
-        .map(|words| String::from_utf8(words[0].clone()).unwrap())
+        .map(|words| words.into_iter().map(text).collect())
         .collect()
+}
+
+/// Returns the names of the commands of the transaction.
+async fn sent(changes: &[KeyChange]) -> BTreeSet<String> {
+    let commands = transaction(changes).await.into_iter();
+    commands.map(|words| words[0].clone()).collect()
 }
 
 /// Returns the names of the commands that the user sees: the first word of each command, and
@@ -115,6 +123,29 @@ fn field(key: &str, field: &str, before: Option<&str>) -> KeyChange {
         field: field.into(),
         before: before.map(Into::into),
         after: Some("2".into()),
+        source: before.map(|_| field.into()),
+    }
+}
+
+/// Gives a field of the key `hash` the value 1 from another field, or from the user. The
+/// server has the value 1 for every field except of `new`.
+fn take(field: &str, source: Option<&str>) -> KeyChange {
+    KeyChange::SetField {
+        name: name("hash"),
+        field: field.into(),
+        before: (field != "new").then(|| "1".into()),
+        after: Some("1".into()),
+        source: source.map(Into::into),
+    }
+}
+
+fn remove(field: &str) -> KeyChange {
+    KeyChange::SetField {
+        name: name("hash"),
+        field: field.into(),
+        before: Some("1".into()),
+        after: None,
+        source: None,
     }
 }
 
@@ -140,6 +171,7 @@ async fn the_review_names_every_command_of_a_transaction() {
         vec![json("json")],
         vec![field("hash", "old", Some("1"))],
         vec![field("hash", "new", None), field("hash", "new", Some("2"))],
+        vec![take("new", Some("old")), remove("old")],
         vec![
             create("new hash", KeyItems::Hash(vec![("a".into(), "1".into())])),
             field("new hash", "a", Some("1")),
@@ -189,6 +221,41 @@ async fn a_transaction_keeps_the_expiry_of_a_document_and_of_a_field() {
     assert_eq!(sent(&[json("json")]).await, document);
     let changed: BTreeSet<String> = names(&["HSET", "HPEXPIREAT"]);
     assert_eq!(sent(&[field("hash", "old", Some("1"))]).await, changed);
+    let renamed: BTreeSet<String> = names(&["HSET", "HPEXPIREAT", "HDEL"]);
+    let rename = [take("new", Some("old")), remove("old")];
+    assert_eq!(sent(&rename).await, renamed);
     let added: BTreeSet<String> = names(&["HSET"]);
     assert_eq!(sent(&[field("hash", "new", None)]).await, added);
+    assert_eq!(sent(&[take("old", None)]).await, added);
+}
+
+#[tokio::test]
+async fn the_expiry_stays_with_its_value_after_several_new_names() {
+    // The changes have the order of the review. Only the field `short` has an expiry.
+    let long_became_new = vec![
+        take("long", Some("short")),
+        take("new", Some("long")),
+        remove("short"),
+    ];
+    let short_became_new = vec![
+        take("short", Some("long")),
+        take("new", Some("short")),
+        remove("long"),
+    ];
+    let exchange = vec![take("short", Some("long")), take("long", Some("short"))];
+    // The user added another value with the name `short`.
+    let replaced = vec![take("short", None), take("new", Some("short"))];
+    for (changes, expiring) in [
+        (long_became_new, "long"),
+        (short_became_new, "new"),
+        (exchange, "long"),
+        (replaced, "new"),
+    ] {
+        let commands = transaction(&changes).await.into_iter();
+        let fields: Vec<String> = commands
+            .filter(|words| words[0] == "HPEXPIREAT")
+            .map(|words| words[5].clone())
+            .collect();
+        assert_eq!(fields, [expiring], "{changes:?}");
+    }
 }

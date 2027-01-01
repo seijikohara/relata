@@ -81,8 +81,24 @@ impl Desk<'_> {
 struct Interrupted {
     changes: DocumentChanges,
     applied: usize,
+    /// Whether the server also performs a part of the next change.
+    has_part: bool,
+    refused: Option<usize>,
     is_atomic: bool,
     error: Error,
+}
+
+impl Interrupted {
+    fn new(applied: usize, error: Error) -> Self {
+        Self {
+            changes: DocumentChanges(products()),
+            applied,
+            has_part: false,
+            refused: None,
+            is_atomic: false,
+            error,
+        }
+    }
 }
 
 impl Subject for Interrupted {
@@ -114,10 +130,17 @@ impl Subject for Interrupted {
         permit: Permit,
         control: &Control,
     ) -> Result<ChangeReport<DocumentChange>, Error> {
-        let first = &changes[..self.applied.min(changes.len())];
+        let end = self.applied + usize::from(self.has_part);
+        let first = &changes[..end.min(changes.len())];
         let report = self.changes.apply(store, first, permit, control)?;
+        if self.has_part && first.len() == changes.len() {
+            // The server reverses the complete changes and the part.
+            return Ok(report);
+        }
         Ok(ChangeReport {
+            applied: report.applied - usize::from(self.has_part),
             failure: Some(self.error.clone()),
+            refused: self.refused,
             ..report
         })
     }
@@ -126,9 +149,10 @@ impl Subject for Interrupted {
         &self,
         store: &DataStore,
         change: &DocumentChange,
+        is_refused: bool,
         control: &Control,
     ) -> Result<Option<Current>, Error> {
-        self.changes.current(store, change, control)
+        self.changes.current(store, change, is_refused, control)
     }
 }
 
@@ -178,6 +202,25 @@ fn stock(product: &Document, number: i64) -> DocumentChange {
     DocumentChange::Replace {
         before: product.clone(),
         after: Data::Object(fields),
+    }
+}
+
+/// Changes the order of the fields of a product. Only a replacement of the complete document gives
+/// the result.
+fn swap(product: &Document) -> DocumentChange {
+    let mut fields = product.fields().to_vec();
+    fields.swap(1, 2);
+    DocumentChange::Replace {
+        before: product.clone(),
+        after: Data::Object(fields),
+    }
+}
+
+/// Refuses all changes, and does not name the change with the conflict.
+fn refused_transaction() -> Interrupted {
+    Interrupted {
+        is_atomic: true,
+        ..Interrupted::new(0, Error::Conflict("a document".to_owned()))
     }
 }
 
@@ -327,13 +370,7 @@ fn a_change_of_the_order_conflicts_with_every_field(cx: &mut TestAppContext) {
     let server = desk.open_catalog();
     let old = read(&server).remove(0);
     server.change(&products(), &old.id, "stock", Data::integer(77));
-    let mut fields = old.fields().to_vec();
-    fields.swap(1, 2);
-    let change = DocumentChange::Replace {
-        before: old,
-        after: Data::Object(fields),
-    };
-    desk.review(CATALOG, DocumentChanges(products()), vec![change]);
+    desk.review(CATALOG, DocumentChanges(products()), vec![swap(&old)]);
     let order = desk.change(0).unwrap();
     assert!(
         order.contains("Order of the fields, before: _id, "),
@@ -341,6 +378,46 @@ fn a_change_of_the_order_conflicts_with_every_field(cx: &mut TestAppContext) {
     );
     desk.click("apply-changes");
     let conflict = desk.change(0).unwrap();
+    assert!(
+        conflict.ends_with("\nstock. The server has 77 now."),
+        "{conflict}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_transaction_without_the_refused_position_marks_the_conflict(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let old = read(&server);
+    // The server accepts the first change, because another user changed another field.
+    server.change(&products(), &old[0].id, "sku", Data::text("other"));
+    server.change(&products(), &old[1].id, "stock", Data::integer(77));
+    let changes = vec![stock(&old[0], 1), stock(&old[1], 2)];
+    desk.review(CATALOG, refused_transaction(), changes);
+    desk.click("apply-changes");
+    let accepted = desk.change(0).unwrap();
+    assert!(!accepted.contains("now."), "{accepted}");
+    let conflict = desk.change(1).unwrap();
+    assert!(
+        conflict.contains("after: 2. The server has 77 now."),
+        "{conflict}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_change_of_the_order_in_a_transaction_shows_the_conflict(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let old = read(&server);
+    // The server accepts the first change, because another user changed another field.
+    server.change(&products(), &old[0].id, "sku", Data::text("other"));
+    server.change(&products(), &old[1].id, "stock", Data::integer(77));
+    let changes = vec![stock(&old[0], 1), swap(&old[1])];
+    desk.review(CATALOG, refused_transaction(), changes);
+    desk.click("apply-changes");
+    let accepted = desk.change(0).unwrap();
+    assert!(!accepted.contains("now."), "{accepted}");
+    let conflict = desk.change(1).unwrap();
     assert!(
         conflict.ends_with("\nstock. The server has 77 now."),
         "{conflict}"
@@ -452,6 +529,7 @@ fn a_conflict_of_a_key_shows_the_present_value(cx: &mut TestAppContext) {
         field: b"f".into(),
         before: Some(b"old".into()),
         after: None,
+        source: None,
     };
     // The second change of the key expects the result of the first one.
     let changes = vec![set_text("a", "1", "2"), set_text("a", "2", "3"), field];
@@ -590,11 +668,10 @@ fn a_warning_after_all_changes_is_not_a_failure(cx: &mut TestAppContext) {
     let server = desk.open_catalog();
     let before = numbers(&server);
     let products = read(&server);
+    let error = Error::ConnectionLost("Only one server has the changes.".to_owned());
     let subject = Interrupted {
-        changes: DocumentChanges(self::products()),
-        applied: 2,
         is_atomic: true,
-        error: Error::ConnectionLost("Only one server has the changes.".to_owned()),
+        ..Interrupted::new(2, error)
     };
     let changes = vec![stock(&products[0], 900), stock(&products[1], 901)];
     let events = desk.review(CATALOG, subject, changes);
@@ -615,11 +692,10 @@ fn incomplete_changes_do_not_reach_the_server_again(cx: &mut TestAppContext) {
     let server = desk.open_catalog();
     let mut attempt = |applied, is_atomic| {
         let products = read(&server);
+        let error = Error::Incomplete("The server did not answer.".to_owned());
         let subject = Interrupted {
-            changes: DocumentChanges(self::products()),
-            applied,
             is_atomic,
-            error: Error::Incomplete("The server did not answer.".to_owned()),
+            ..Interrupted::new(applied, error)
         };
         let number = |position: usize| numbers(&server)[position] + 1;
         let changes = (0..3).map(|index| stock(&products[index], number(index)));
@@ -649,9 +725,142 @@ fn incomplete_changes_do_not_reach_the_server_again(cx: &mut TestAppContext) {
     assert!(desk.shows("close-changes"));
 }
 
+#[gpui_kit::test]
+fn a_part_of_the_first_change_goes_back(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let before = numbers(&server);
+    let old = read(&server);
+    for (applied, progress, title) in [
+        (
+            0,
+            "The server applied only a part of the first change.",
+            "Applied a part of a change",
+        ),
+        (
+            1,
+            "The server applied 1 of 3 changes and a part of the next one. The sheet shows the \
+             remaining 2 changes.",
+            "Applied 1 change and a part of another one",
+        ),
+    ] {
+        let error = Error::Incomplete("The second statement failed.".to_owned());
+        let subject = Interrupted {
+            has_part: true,
+            ..Interrupted::new(applied, error)
+        };
+        let changes = || (0..3).map(|index| stock(&old[index], 900)).collect();
+        let events = desk.review(CATALOG, subject.clone(), changes());
+        desk.click("apply-changes");
+        // The tab forgets the change that the server has in part.
+        assert_eq!(results(&events), [ReviewEvent::Incomplete(applied + 1)]);
+        let shown = desk.act(|window, _| window.find("progress").label().unwrap().to_string());
+        assert_eq!(shown, progress);
+        desk.click("undo-changes");
+        desk.click("apply-changes");
+        assert_eq!(results(&events), [ReviewEvent::Reverted]);
+        assert_eq!(numbers(&server), before);
+
+        // The notice also offers to undo the part.
+        desk.review(CATALOG, subject, changes());
+        desk.click("apply-changes");
+        desk.click("close-changes");
+        desk.expect_spoken(&[title]);
+        desk.click("continue");
+        desk.click("apply-changes");
+        assert_eq!(numbers(&server), before);
+    }
+}
+
+#[gpui_kit::test]
+fn a_request_with_many_changes_names_the_refused_one(cx: &mut TestAppContext) {
+    const NOW: &str = "The server has 77 now.";
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let old = read(&server);
+    // Another user changes the second and the third product.
+    for product in &old[1..] {
+        server.change(&products(), &product.id, "stock", Data::integer(77));
+    }
+    for (applied, refused, marked) in [
+        (0, Some(2), vec![false, false, true]),
+        (0, None, vec![false, true, true]),
+        // The list does not show the first change any more.
+        (1, Some(2), vec![false, true]),
+    ] {
+        let subject = Interrupted {
+            refused,
+            ..Interrupted::new(applied, Error::Conflict("the product".to_owned()))
+        };
+        let changes = old.iter().map(|product| stock(product, 900)).collect();
+        desk.review(CATALOG, subject, changes);
+        desk.click("apply-changes");
+        let rows = (0..3).map_while(|index| desk.change(index));
+        let rows: Vec<bool> = rows.map(|row| row.contains(NOW)).collect();
+        assert_eq!(rows, marked, "{applied} {refused:?}");
+        desk.click("close-changes");
+    }
+}
+
+#[gpui_kit::test]
+fn the_list_explains_a_failure_without_a_conflict(cx: &mut TestAppContext) {
+    const REFUSED: &str = "The server refused the change.";
+    const STOPPED: &str = "The server stopped during the change.";
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let old = read(&server);
+    let failures = [
+        (Some(1), Error::NotPossible("No.".to_owned()), Some(REFUSED)),
+        (Some(1), Error::Incomplete("No.".to_owned()), Some(STOPPED)),
+        (None, Error::NotPossible("No.".to_owned()), None),
+        // The server did not receive the change.
+        (
+            Some(1),
+            Error::Connect {
+                address: "localhost".to_owned(),
+                reason: "No.".to_owned(),
+            },
+            None,
+        ),
+    ];
+    for (refused, error, explanation) in failures {
+        let subject = Interrupted {
+            refused,
+            ..Interrupted::new(0, error)
+        };
+        let changes = old.iter().map(|product| stock(product, 900)).collect();
+        desk.review(CATALOG, subject, changes);
+        desk.click("apply-changes");
+        for index in 0..3 {
+            let row = desk.change(index).unwrap();
+            let found = [REFUSED, STOPPED]
+                .into_iter()
+                .find(|text| row.ends_with(text));
+            let expected = explanation.filter(|_| index == 1);
+            assert_eq!(found, expected, "{index} {row}");
+        }
+        desk.click("close-changes");
+    }
+    // The server received no change before a rejected sign-in.
+    for (error, explains) in [
+        (Error::NotPossible("No.".to_owned()), true),
+        (Error::Authentication("No.".to_owned()), false),
+    ] {
+        server.fail_next(Request::Apply, error);
+        let subject = Interrupted::new(3, Error::Canceled);
+        let changes = old.iter().map(|product| stock(product, 900)).collect();
+        desk.review(CATALOG, subject, changes);
+        desk.click("apply-changes");
+        let row = desk.change(0).unwrap();
+        assert_eq!(row.ends_with(REFUSED), explains, "{row}");
+        desk.click("close-changes");
+    }
+}
+
 /// The failures after which the server possibly has the changes.
-fn unclear_ends() -> [Error; 3] {
+fn unclear_ends() -> [Error; 4] {
     [
+        Error::Unclear("The server did not answer.".to_owned()),
         Error::CommitUnknown,
         Error::ConnectionLost("The server closed the connection.".to_owned()),
         Error::CancelFailed("The server did not answer.".to_owned()),

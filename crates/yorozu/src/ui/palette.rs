@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Rems, Render,
-    SharedString, Styled as _, WeakEntity, Window,
+    Action, App, AppContext as _, Context, Entity, IntoElement, KeyContext, Keystroke,
+    ParentElement as _, Rems, Render, SharedString, Styled as _, WeakEntity, Window,
     component::{
         ActiveTheme as _, Icon, IndexPath, Sizable as _, WindowExt as _,
         command::{Command, CommandGroup, CommandItem, CommandState},
@@ -17,7 +17,7 @@ use gpui_kit::{
     px, rems,
 };
 
-use super::elements::caption;
+use super::elements::{button_caption, caption};
 use crate::{actions::WINDOW_CONTEXT, assets::IconName, theme::BODY};
 
 /// The library measures every row of a palette, so a list with thousands of
@@ -223,13 +223,40 @@ fn rank(entry: &Entry, query: &str) -> Option<u8> {
     }
 }
 
-fn row(entry: &Entry, window: &Window, cx: &App) -> impl IntoElement + use<> {
-    let binding = match &entry.run {
-        Run::Action(action) => {
-            Kbd::binding_for_action(action.as_ref(), Some(WINDOW_CONTEXT), window)
-        }
-        Run::Call(_) => None,
+/// Returns the keys that perform the command of a row.
+fn shortcut(entry: &Entry, window: &Window) -> Option<SharedString> {
+    let Run::Action(action) = &entry.run else {
+        return None;
     };
+    let context = KeyContext::parse(WINDOW_CONTEXT).ok()?;
+    let binding = window.highest_precedence_binding_for_action_in_context(&**action, context)?;
+    let keys = binding.keystrokes().iter().map(|key| {
+        Kbd::format(&Keystroke {
+            modifiers: *key.modifiers(),
+            key: key.key().into(),
+            key_char: None,
+        })
+    });
+    Some(keys.collect::<Vec<_>>().join(" ").into())
+}
+
+/// Returns the texts of a row for VoiceOver, which reads only the name of the row. The title of
+/// the group has no accessibility node, so the first row also names the group.
+fn spoken(entry: &Entry, shortcut: Option<&SharedString>, is_first: bool) -> String {
+    let current = SharedString::new_static("Current");
+    let texts = [
+        Some(&entry.label),
+        Some(&entry.detail),
+        entry.is_checked.then_some(&current),
+        shortcut,
+        is_first.then_some(&entry.group),
+    ];
+    let texts = texts.into_iter().flatten().map(SharedString::as_str);
+    let texts: Vec<&str> = texts.filter(|text| !text.is_empty()).collect();
+    texts.join(", ")
+}
+
+fn row(entry: &Entry, shortcut: Option<SharedString>, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .w_full()
         .min_w_0()
@@ -249,7 +276,7 @@ fn row(entry: &Entry, window: &Window, cx: &App) -> impl IntoElement + use<> {
                 .child(entry.label.clone()),
         )
         .child(
-            caption(entry.detail.clone(), cx)
+            button_caption(entry.detail.clone(), cx)
                 .flex_1()
                 .min_w_0()
                 .truncate(),
@@ -261,19 +288,20 @@ fn row(entry: &Entry, window: &Window, cx: &App) -> impl IntoElement + use<> {
                     .text_color(cx.theme().primary),
             )
         })
-        .children(binding)
+        .children(shortcut.map(Kbd::label))
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this: WeakEntity<Self> = cx.weak_entity();
         let groups = self.groups().into_iter().map(|group| {
             let label = self.entries[group[0]].group.clone();
-            let items = group.into_iter().map(|index| {
+            let items = group.into_iter().enumerate().map(|(position, index)| {
                 let entry = self.entries[index].clone();
+                let shortcut = shortcut(&entry, window);
                 CommandItem::new()
-                    .label(entry.label.clone())
-                    .child(move |window, cx| row(&entry, window, cx))
+                    .label(spoken(&entry, shortcut.as_ref(), position == 0))
+                    .child(move |_, cx| row(&entry, shortcut.clone(), cx))
             });
             CommandGroup::new().label(label).items(items)
         });
@@ -323,5 +351,16 @@ mod tests {
         assert_eq!(rank("Pull", "yorozu"), Some(3));
         assert_eq!(rank("Pull", "yorozu pull"), Some(4));
         assert_eq!(rank("Pull", "push"), None);
+    }
+
+    #[test]
+    fn a_row_says_its_command_before_its_group() {
+        let pull = entry("Pull", "~/work").checked(true);
+        let keys = SharedString::from("⌘P");
+        assert_eq!(
+            spoken(&pull, Some(&keys), true),
+            "Pull, ~/work, Current, ⌘P, Group"
+        );
+        assert_eq!(spoken(&entry("Pull", ""), None, false), "Pull");
     }
 }

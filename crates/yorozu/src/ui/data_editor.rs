@@ -22,7 +22,7 @@ use crate::{
     actions::{AcceptCell, CancelCell, LINES_CONTEXT},
     assets::IconName,
     theme::CAPTION,
-    ui::elements::{NARROW_BAR_PADDING, code_editor, command_bar},
+    ui::elements::{NARROW_BAR_PADDING, code_editor, command_bar, readable},
 };
 
 /// The syntax of the values comes from JavaScript.
@@ -211,7 +211,7 @@ impl DataEditor {
             .text_size(CAPTION)
             .text_color(red)
             .child(Icon::new(IconName::CircleAlert).xsmall().flex_none())
-            .child(div().min_w_0().child(problem.message.clone()))
+            .child(div().min_w_0().child(readable(problem.message.clone())))
             .children(link)
     }
 }

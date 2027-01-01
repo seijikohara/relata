@@ -128,6 +128,20 @@ fn of_mongo_have_an_undo() {
 
 #[test]
 #[ignore = "needs a server, see docs/development.md"]
+fn of_mongo_ignore_the_place_of_the_identifier() {
+    let server = single();
+    let place = create(&server, "of_identifiers");
+    let original = find(&server, &place, doc! {});
+    let store = server.open();
+    let shown = read(&store, &place);
+    let moved = r#"{"name": "n1", "size": 1, "_id": 1, "tags": [1, 2]}"#;
+    let report = apply(&store, &place, &[replace(&shown[0], moved)]).unwrap();
+    assert_eq!((report.applied, report.failure), (1, None));
+    assert_eq!(find(&server, &place, doc! {}), original);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
 fn of_mongo_stop_at_a_failure() {
     let database = "of_failures";
     let changes = |place: &Place, store: &DataStore| {

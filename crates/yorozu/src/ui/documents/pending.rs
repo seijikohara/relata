@@ -6,6 +6,7 @@ use yorozu_core::{Data, Document, DocumentChange};
 
 use super::{
     columns::{ID, Words},
+    title,
     unclear::Finding,
 };
 use crate::format;
@@ -353,7 +354,10 @@ pub fn copy_of(value: &Data) -> Data {
 /// Returns a sentence if the content is not a list of fields.
 pub fn with_fields(value: &Data, new: Data, words: Words) -> Result<Data, String> {
     let Data::Object(fields) = new else {
-        return Err(format!("A {} needs fields between {{ and }}.", words.one));
+        return Err(format!(
+            "{} needs fields between {{ and }}.",
+            title(words.an)
+        ));
     };
     Ok(match value {
         Data::Node(node) => {
@@ -393,7 +397,7 @@ pub fn with_value(value: &Data, name: &str, new: Option<Data>) -> Data {
 
 #[cfg(test)]
 mod tests {
-    use yorozu_core::{Node, PlaceKind};
+    use yorozu_core::{Node, PlaceKind, StoreKind};
 
     use super::*;
 
@@ -529,7 +533,7 @@ mod tests {
         };
         assert_eq!((copy.id.as_str(), copy.labels.len()), ("", 1));
         assert_eq!(copy_of(&document(1).value).get("_id"), None);
-        let words = Words::of(PlaceKind::Label);
+        let words = Words::of(StoreKind::Neo4j, PlaceKind::Label);
         let changed = with_fields(&node, Data::Object(Vec::new()), words).unwrap();
         assert!(matches!(changed, Data::Node(node) if node.id == "4:a:1"));
         assert!(with_fields(&node, Data::Null, words).is_err());

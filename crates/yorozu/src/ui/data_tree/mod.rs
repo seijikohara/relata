@@ -24,7 +24,7 @@ use gpui_kit::{
 use yorozu_core::Data;
 
 use self::path::Step;
-use super::elements::{caption, copy, quiet_icon};
+use super::elements::{button_caption, copy, open_state, quiet_icon};
 use crate::{
     actions::{Collapse, Confirm, Expand, SelectNext, SelectPrevious, TREE_CONTEXT},
     assets::IconName,
@@ -419,7 +419,7 @@ impl DataTree {
                     .when(is_quiet, |this| this.text_color(theme.muted_foreground))
                     .child(summary),
             )
-            .child(caption(type_name, cx).flex_none());
+            .child(button_caption(type_name, cx).flex_none());
         let border = if is_selected && has_focus {
             theme.ring
         } else {
@@ -429,7 +429,10 @@ impl DataTree {
             .role(Role::TreeItem)
             .aria_level(row.depth + 1)
             .aria_selected(is_selected)
-            .when_some(row.is_open, |this, is_open| this.aria_expanded(is_open))
+            .when_some(row.is_open, |this, is_open| {
+                this.aria_expanded(is_open)
+                    .aria_description(open_state(is_open))
+            })
             .when(is_selected, |this| this.aria_active_descendant())
             .w_full()
             .h(px(ROW_HEIGHT))

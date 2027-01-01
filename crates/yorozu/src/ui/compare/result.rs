@@ -254,6 +254,13 @@ pub struct StructureLine {
     pub values: Vec<(&'static str, String, String)>,
 }
 
+impl StructureLine {
+    /// Returns the kind and the name of the part. A primary key has no name.
+    pub fn title(&self) -> String {
+        format!("{} {}", self.part, self.name).trim_end().to_owned()
+    }
+}
+
 /// Lists the differences between two definitions.
 pub fn structure_lines(comparison: &TableComparison) -> Vec<StructureLine> {
     let mut lines = Vec::new();

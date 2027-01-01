@@ -189,7 +189,7 @@ fn header(column: &Column, rows: &[Row], scale: f32) -> Header {
     let content = content + 2. * CELL_PADDING;
     let largest = match column {
         Column::Id | Column::From | Column::To => IDENTIFIER_WIDTH,
-        Column::Labels | Column::Field(_) => COLUMN_WIDTHS.1,
+        Column::Labels | Column::Key(_) | Column::Field(_) => COLUMN_WIDTHS.1,
     };
     Header {
         column: column.clone(),

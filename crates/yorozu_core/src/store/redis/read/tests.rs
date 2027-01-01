@@ -100,6 +100,19 @@ fn a_stream_continues_before_the_last_entry() {
 }
 
 #[test]
+fn a_document_with_other_bytes_cannot_change() {
+    let text = "{\"a\": \"日本\"}";
+    assert_eq!(exact_document(&bulk(text)), document(&bulk(text)));
+    let answer = Value::BulkString(b"{\"a\": \"\xff\"}".to_vec());
+    assert!(document(&answer).is_ok());
+    let error = exact_document(&answer).unwrap_err();
+    assert!(
+        matches!(&error, Error::NotPossible(text) if text.contains("UTF-8")),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn a_document_keeps_its_digits() {
     let answer = bulk(r#"{"b":1.10,"a":[12345678901234567890]}"#);
     let (items, _) = part(&entry(KeyKind::Json, 0, 0), "0", answer).unwrap();

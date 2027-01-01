@@ -118,6 +118,10 @@ impl Documents for Mongo {
         changes::settle(content, is_new)
     }
 
+    fn compares_document(&self, before: &Document, after: &Data) -> bool {
+        changes::compares_document(before, after)
+    }
+
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
         Ok(ChangePlan {
             commands: changes::write_changes(place, changes)?,

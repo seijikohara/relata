@@ -1,5 +1,6 @@
 //! Reads the structure of a database.
 
+mod distant;
 mod mysql;
 mod postgres;
 mod sql_server;
@@ -116,8 +117,15 @@ pub struct TableStructure {
     pub foreign_keys: Vec<ForeignKey>,
     /// The references from other tables to this table.
     pub referenced_by: Vec<ForeignKey>,
+    /// The references behind `ON UPDATE CASCADE` that lose their values after a
+    /// new key of this table.
+    pub distant_references: Vec<DistantReference>,
     /// The triggers.
     pub triggers: Vec<Trigger>,
+    /// Whether a SQLite table has a rule for conflicts. With a rule such as
+    /// `UNIQUE ON CONFLICT REPLACE`, SQLite deletes another row during an
+    /// insertion or a change. The value is always `false` for the other databases.
+    pub has_conflict_rules: bool,
 }
 
 impl TableStructure {
@@ -186,6 +194,20 @@ pub struct ForeignKey {
     pub on_delete: String,
 }
 
+/// The actions of a reference that replace its values after a new key. An action
+/// such as `CASCADE` keeps the relation between the rows.
+pub(crate) const REPLACEMENTS: [&str; 2] = ["SET NULL", "SET DEFAULT"];
+
+/// A reference to a table that changes together with the first table, because the
+/// tables between them have `ON UPDATE CASCADE`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DistantReference {
+    /// The column of the first table whose new value reaches the reference.
+    pub column: String,
+    /// The reference with the action `SET NULL` or `SET DEFAULT`.
+    pub key: ForeignKey,
+}
+
 /// An object with a CREATE statement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Object<'a> {
@@ -233,11 +255,17 @@ trait Catalog {
     /// the primary key, the method, and the condition.
     fn indexes(&self, table: &TableName) -> String;
 
-    /// Returns whether the table has the reference, whether it is the target,
-    /// the identifier, the name, the schema, the table, one column, the schema,
-    /// the table, and the column of the target, and the two actions. Without a
-    /// table, the two answers apply to all tables of the schema.
-    fn foreign_keys(&self, schema: &str, table: Option<&str>) -> String;
+    /// Returns whether one of the tables has the reference, whether one is the
+    /// target, the identifier, the name, the schema, the table, one column, the
+    /// schema, the table, and the column of the target, and the two actions.
+    /// Without tables, the two answers apply to all tables of the schema.
+    fn foreign_keys(&self, schema: &str, tables: &[&str]) -> String;
+
+    /// Returns the CREATE statement of a table that can contain rules for
+    /// conflicts. Only SQLite has the rules.
+    fn conflict_rules(&self, _table: &TableName) -> Option<String> {
+        None
+    }
 
     /// Returns the CREATE statement in the first column of all rows.
     fn create(&self, object: &Object<'_>) -> String;
@@ -352,7 +380,7 @@ impl Session {
     ///
     /// See [`Self::databases`].
     pub fn foreign_keys(&self, schema: &str, control: &Control) -> Result<Vec<ForeignKey>, Error> {
-        let answer = self.fetch(self.catalog().foreign_keys(schema, None), control)?;
+        let answer = self.fetch(self.catalog().foreign_keys(schema, &[]), control)?;
         let keys = foreign_keys(&answer).into_iter();
         Ok(keys
             .filter_map(|(is_source, _, key)| is_source.then_some(key))
@@ -393,7 +421,9 @@ impl Session {
             indexes: Vec::new(),
             foreign_keys: Vec::new(),
             referenced_by: Vec::new(),
+            distant_references: Vec::new(),
             triggers: triggers(schema, &fetch(catalog.triggers(schema, table))?),
+            has_conflict_rules: false,
         };
         if structure.kind == RelationKind::View {
             return Ok(structure);
@@ -404,8 +434,13 @@ impl Session {
             .map(|row| text(row, 0))
             .collect();
         structure.indexes = indexes(&fetch(catalog.indexes(name))?);
+        if let Some(statement) = catalog.conflict_rules(name) {
+            let answer = fetch(statement)?;
+            let mut statements = answer.rows.iter().map(|row| text(row, 0));
+            structure.has_conflict_rules = statements.any(|sql| sqlite::has_conflict_rule(&sql));
+        }
         for (is_source, is_target, key) in
-            foreign_keys(&fetch(catalog.foreign_keys(schema, table))?)
+            foreign_keys(&fetch(catalog.foreign_keys(schema, &[&name.name]))?)
         {
             if is_target {
                 structure.referenced_by.push(key.clone());
@@ -414,6 +449,15 @@ impl Session {
                 structure.foreign_keys.push(key);
             }
         }
+        structure.distant_references =
+            distant::find(&structure.referenced_by, |schema, tables| {
+                let answer = fetch(catalog.foreign_keys(schema, tables))?;
+                let keys = foreign_keys(&answer).into_iter();
+                Ok::<_, Error>(
+                    keys.filter_map(|(_, is_target, key)| is_target.then_some(key))
+                        .collect(),
+                )
+            })?;
         Ok(structure)
     }
 

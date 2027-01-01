@@ -441,3 +441,36 @@ fn the_body_after_a_delimiter_counts() {
     assert!(Write.may_write() && Unknown.may_write() && Definition.may_write());
     assert!(!Read.may_write() && !Transaction.may_write());
 }
+
+#[test]
+fn only_a_change_of_the_structure_changes_the_names() {
+    for dialect in Dialect::ALL {
+        for text in [
+            "CREATE TABLE t (a INT)",
+            "-- a\ncreate view v AS SELECT 1",
+            "ALTER TABLE t RENAME TO u",
+            "DROP TABLE t",
+            "TRUNCATE TABLE t",
+            "SELECT 1; DROP TABLE t",
+        ] {
+            assert!(changes_names(dialect, text), "{dialect:?}: {text}");
+        }
+        for text in [
+            "",
+            "SELECT 'DROP TABLE t'",
+            "INSERT INTO t VALUES ('CREATE')",
+            "UPDATE t SET a = 1 -- DROP TABLE t",
+            "DELETE FROM t",
+            "GRANT SELECT ON t TO a",
+            "COMMIT",
+        ] {
+            assert!(!changes_names(dialect, text), "{dialect:?}: {text}");
+        }
+    }
+    assert!(changes_names(MySql, "RENAME TABLE t TO u"));
+    assert!(changes_names(MySql, "/*!50000 DROP TABLE t */"));
+    // SQL Server needs no separator between two statements.
+    let text = "IF OBJECT_ID('t') IS NULL CREATE TABLE t (a INT)";
+    assert!(changes_names(SqlServer, text));
+    assert!(!changes_names(SqlServer, "SELECT [drop], rename FROM t"));
+}

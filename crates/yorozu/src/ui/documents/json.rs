@@ -3,13 +3,15 @@
 use jiff::Timestamp;
 use yorozu_core::{Data, Fields, StoreKind, Typed};
 
+use super::columns::has_key_fields;
 use crate::format;
 
 /// Writes a value in one line.
 ///
 /// The special types of MongoDB have the names of its Extended JSON, such as
 /// `{"$oid": "…"}`, so the tools of MongoDB read them again. JSON has no form for the special
-/// types of Neo4j, so they become texts.
+/// types of Neo4j, so they become texts. The sets of DynamoDB and the sets, the maps, and the
+/// tuples of Cassandra become lists, and their other types become texts.
 pub fn write(value: &Data, kind: StoreKind) -> String {
     let mut text = String::new();
     write_value(&mut text, value, kind);
@@ -103,6 +105,7 @@ fn write_value(text: &mut String, value: &Data, kind: StoreKind) {
             Some(value) if kind == StoreKind::MongoDb => write_value(text, &value, kind),
             _ => match typed.arguments.as_slice() {
                 [Data::Text(content)] => write_text(text, content),
+                [Data::Array(parts)] if has_key_fields(kind) => write_list(text, parts, kind),
                 _ => write_text(text, &value.to_text()),
             },
         },
@@ -262,6 +265,26 @@ mod tests {
         for (text, json) in cases {
             let value = canonical(&Data::parse(text).unwrap());
             assert_eq!(write(&value, StoreKind::MongoDb), json);
+        }
+    }
+
+    #[test]
+    fn a_set_is_a_list() {
+        let cases = [
+            (
+                StoreKind::DynamoDb,
+                r#"{a: StringSet(["x"]), b: [NumberSet([1, 2.50])], c: Binary("AA=="), d: null}"#,
+                r#"{"a": ["x"], "b": [[1, 2.50]], "c": "AA==", "d": null}"#,
+            ),
+            (
+                StoreKind::Cassandra,
+                r#"{a: Set([UUID("67")]), b: Map([[1, Date("2027-01-01")]]), c: Tuple([1, null])}"#,
+                r#"{"a": ["67"], "b": [[1, "2027-01-01"]], "c": [1, null]}"#,
+            ),
+            (StoreKind::Cassandra, "{a: NaN}", r#"{"a": "NaN"}"#),
+        ];
+        for (kind, text, json) in cases {
+            assert_eq!(write(&Data::parse(text).unwrap(), kind), json);
         }
     }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Index, Kind};
+use crate::{DistantReference, Index, Kind};
 
 fn column(name: &str, kind: Kind, type_name: &str) -> ColumnDefinition {
     ColumnDefinition {
@@ -35,7 +35,9 @@ fn table() -> TableStructure {
         indexes: Vec::new(),
         foreign_keys: Vec::new(),
         referenced_by: Vec::new(),
+        distant_references: Vec::new(),
         triggers: Vec::new(),
+        has_conflict_rules: false,
     }
 }
 
@@ -380,4 +382,130 @@ fn a_child_is_deleted_before_its_parent() {
         .collect();
     assert_eq!(keys, ["3", "4", "7", "2", "1", "5", "6"]);
     assert_eq!(changes.side_effects().len(), 1);
+}
+
+#[test]
+fn a_new_key_can_empty_the_references_of_other_tables() {
+    for (action, is_lost) in [
+        ("SET NULL", true),
+        ("SET DEFAULT", true),
+        // The undo starts the same action again, so the other rows also go back.
+        ("CASCADE", false),
+        ("NO ACTION", false),
+        ("RESTRICT", false),
+    ] {
+        let mut people = table();
+        people.referenced_by = vec![ForeignKey {
+            name: "f".to_owned(),
+            table: TableName {
+                schema: "s".to_owned(),
+                name: "orders".to_owned(),
+            },
+            columns: vec!["person".to_owned()],
+            target: people.name.clone(),
+            // SQLite returns the name as the reference writes it.
+            target_columns: vec!["ID".to_owned()],
+            on_update: action.to_owned(),
+            on_delete: "NO ACTION".to_owned(),
+        }];
+        let mut changes = ChangeSet::new(Engine::Sqlite, &people).unwrap();
+        changes.set(&row(1, "Ann"), 1, text("Bob")).unwrap();
+        assert_eq!(changes.side_effects(), [] as [&ForeignKey; 0], "{action}");
+        changes.set(&row(2, "Cid"), 0, Value::Integer(9)).unwrap();
+        assert_eq!(
+            changes.side_effects().len(),
+            usize::from(is_lost),
+            "{action}"
+        );
+        changes.restore(&row(2, "Cid"));
+        changes.delete(&row(2, "Cid")).unwrap();
+        assert_eq!(changes.side_effects(), [] as [&ForeignKey; 0], "{action}");
+    }
+}
+
+#[test]
+fn a_new_value_reaches_distant_references_and_generated_columns() {
+    let name = |name: &str| TableName {
+        schema: "s".to_owned(),
+        name: name.to_owned(),
+    };
+    let key = |table: &str, target: &str, column: &str| ForeignKey {
+        name: String::new(),
+        table: name(table),
+        columns: vec!["a".to_owned()],
+        target: name(target),
+        target_columns: vec![column.to_owned()],
+        on_update: "SET NULL".to_owned(),
+        on_delete: "SET NULL".to_owned(),
+    };
+    let mut people = table();
+    // The database calculates `total` from another column.
+    people.referenced_by = vec![key("totals", "t", "total")];
+    let distant = |column: &str, table: &str| DistantReference {
+        column: column.to_owned(),
+        key: key(table, "members", "person"),
+    };
+    people.distant_references = vec![
+        distant("id", "badges"),
+        distant("name", "labels"),
+        distant("name", "badges"),
+    ];
+    let mut changes = ChangeSet::new(Engine::Sqlite, &people).unwrap();
+    let tables = |changes: &ChangeSet| -> Vec<String> {
+        let keys = changes.side_effects().into_iter();
+        keys.map(|key| key.table.name.clone()).collect()
+    };
+    changes.insert([(1, text("Dan"))]);
+    assert_eq!(tables(&changes), [""; 0]);
+    changes.set(&row(1, "Ann"), 1, text("Bob")).unwrap();
+    assert_eq!(tables(&changes), ["totals", "labels", "badges"]);
+    changes.set(&row(2, "Cid"), 0, Value::Integer(9)).unwrap();
+    assert_eq!(tables(&changes), ["totals", "badges", "labels"]);
+    // A deletion has no effect behind `ON UPDATE CASCADE`.
+    changes.clear();
+    changes.delete(&row(1, "Ann")).unwrap();
+    assert_eq!(tables(&changes), ["totals"]);
+}
+
+#[test]
+fn mysql_gives_a_new_row_another_number_for_0() {
+    for (engine, can_restore) in [
+        (Engine::MySql, false),
+        (Engine::PostgreSql, true),
+        (Engine::Sqlite, true),
+        (Engine::SqlServer, true),
+    ] {
+        let mut changes = changes(engine);
+        changes.set(&row(1, "Ann"), 1, text("Bob")).unwrap();
+        changes.delete(&row(2, "Cid")).unwrap();
+        assert_eq!(changes.undo_preview().len(), 2, "{engine:?}");
+        changes.delete(&row(0, "Dan")).unwrap();
+        let expected = if can_restore { 3 } else { 0 };
+        assert_eq!(changes.undo_preview().len(), expected, "{engine:?}");
+
+        changes.clear();
+        changes.insert([(0, Value::Integer(0)), (1, text("Eve"))]);
+        let condition = if can_restore { "id = 0" } else { "id = …" };
+        let preview = changes.undo_preview()[0].replace(['"', '`', '[', ']'], "");
+        assert_eq!(preview, format!("DELETE FROM s.t WHERE {condition}"));
+    }
+}
+
+#[test]
+fn a_rule_for_conflicts_has_no_effect_on_the_changes() {
+    let mut names = table();
+    names.has_conflict_rules = true;
+    let mut changes = ChangeSet::new(Engine::Sqlite, &names).unwrap();
+    changes.set(&row(1, "Ann"), 1, text("Bob")).unwrap();
+    changes.insert([(1, text("Cid"))]);
+    assert_eq!(
+        texts(&changes),
+        [
+            "UPDATE OR ABORT s.t SET name = 'Bob' WHERE id = 1 AND name = 'Ann' COLLATE BINARY",
+            "INSERT OR ABORT INTO s.t (name) VALUES ('Cid')",
+        ]
+    );
+    changes.clear();
+    changes.insert([]);
+    assert_eq!(texts(&changes), ["INSERT OR ABORT INTO s.t DEFAULT VALUES"]);
 }

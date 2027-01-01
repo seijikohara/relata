@@ -3,12 +3,12 @@
 use std::thread;
 
 use yorozu_core::{
-    Access, Control, Error, Event, Kind, Object, RelationKind, RoutineKind, Session, Statement,
-    TableName, TableStructure, Tls, Value,
+    Access, ChangeSet, Control, Error, Event, Kind, Object, RelationKind, RoutineKind, Session,
+    Statement, TableName, TableStructure, Tls, Value,
 };
 
 use crate::{
-    changes::check_types,
+    changes::{check_types, read},
     servers::{
         DATABASE, TestServer, events, forward, mysql, open, rows, rows_of, start_mysql, try_run,
         value, wait_until, write,
@@ -277,6 +277,50 @@ fn values_of_all_types_are_editable() {
         ]);
     }
     check_types(&connection, &types);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_row_with_the_number_0_has_no_wrong_undo() {
+    let server = mysql();
+    let connection = server.connect();
+    let session = connection.main();
+    for statement in [
+        "CREATE TABLE zeros (id int NOT NULL AUTO_INCREMENT PRIMARY KEY, name varchar(20))",
+        "INSERT INTO zeros (name) VALUES ('first')",
+        // Only an insertion replaces 0 with a new number.
+        "UPDATE zeros SET id = 0",
+    ] {
+        write(session, statement);
+    }
+    let table = structure(session, "zeros");
+    let first = vec![Value::Integer(0), text("first")];
+    assert_eq!(read(&connection, &table), std::slice::from_ref(&first));
+    let apply = |changes: &ChangeSet| session.apply_changes(changes, &Control::default());
+
+    // The new row gets another number, so an undo with the number 0 deletes the
+    // first row.
+    let mut changes = ChangeSet::new(connection.engine(), &table).unwrap();
+    changes.insert([(0, Value::Integer(0)), (1, text("second"))]);
+    assert_eq!(apply(&changes).unwrap().undo, None);
+    let current = read(&connection, &table);
+    assert_eq!(current.len(), 2);
+    assert_eq!(current[0], first);
+    assert_ne!(current[1][0], Value::Integer(0));
+
+    // An undo of the deletion gives the row another number.
+    changes.finish();
+    changes.delete(&first).unwrap();
+    assert_eq!(apply(&changes).unwrap().undo, None);
+    assert_eq!(read(&connection, &table), current[1..]);
+
+    // Other changes of such a row go back.
+    write(session, "UPDATE zeros SET id = 0, name = 'first'");
+    changes.finish();
+    changes.set(&first, 0, Value::Integer(7)).unwrap();
+    let undo = apply(&changes).unwrap().undo.unwrap();
+    session.apply(undo, &Control::default()).unwrap();
+    assert_eq!(read(&connection, &table), [first]);
 }
 
 #[test]

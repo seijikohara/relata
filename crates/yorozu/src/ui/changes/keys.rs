@@ -271,6 +271,7 @@ impl Subject for KeyChanges {
         &self,
         store: &DataStore,
         change: &KeyChange,
+        _is_refused: bool,
         control: &Control,
     ) -> Result<Option<Current>, Error> {
         if matches!(change, KeyChange::Create { .. } | KeyChange::Restore { .. }) {
@@ -448,6 +449,7 @@ mod tests {
             field: b"city".into(),
             before: Some(b"Osaka".into()),
             after: None,
+            source: None,
         };
         let item = KeyChange::SetItem {
             name: name(),

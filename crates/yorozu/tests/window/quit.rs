@@ -178,6 +178,57 @@ fn the_app_asks_during_an_open_transaction(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_window_closes_before_the_connections_end(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let question = desk.question();
+    let mut restart = desk.cx.expect_restart();
+    desk.open("staging", "customers");
+    // The app has a window, so macOS shows the window.
+    question.start_again();
+    desk.begin(|window, cx| window.press("cmd-q", cx));
+    assert!(!desk.has_window());
+    // A logout does not wait for the servers.
+    assert!(question.can_quit());
+    desk.finish();
+    assert!(question.can_quit());
+    assert_eq!(restart.try_recv().unwrap(), None);
+}
+
+#[gpui_kit::test]
+fn the_app_starts_again_if_the_user_opens_it_during_its_end(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let question = desk.question();
+    let mut restart = desk.cx.expect_restart();
+    desk.open("staging", "customers");
+    desk.begin(|window, cx| window.press("cmd-q", cx));
+    question.start_again();
+    assert_eq!(restart.try_recv().unwrap(), None, "a connection is open");
+    desk.finish();
+    assert!(restart.try_recv().unwrap().is_some());
+}
+
+#[gpui_kit::test]
+fn the_button_of_the_window_asks_and_closes(cx: &mut TestAppContext) {
+    for has_changes in [false, true] {
+        let mut desk = Desk::new(cx);
+        let question = desk.question();
+        desk.open("staging", "customers");
+        if has_changes {
+            desk.edit(6, 3, "Osaka");
+        }
+        let mut window = gpui_kit::VisualTestContext::from_window(desk.window, desk.cx);
+        assert!(!window.simulate_close(), "the app closes the window itself");
+        desk.finish();
+        if has_changes {
+            assert!(desk.has_dialog());
+            desk.click("perform");
+        }
+        assert!(!desk.has_window());
+        assert!(question.can_quit());
+    }
+}
+
+#[gpui_kit::test]
 fn a_question_during_an_update_is_a_refusal(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let question = desk.question();

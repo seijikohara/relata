@@ -46,7 +46,7 @@ impl Selected {
         };
         // The first column identifies the document, so no command changes its value.
         let mut columns = (0..).map_while(|index| grid.column(index, cx));
-        let column = columns.position(|other| other == *column).unwrap_or(0);
+        let column = columns.position(|other| other.is_same(column)).unwrap_or(0);
         grid.select(row, column, cx);
     }
 }

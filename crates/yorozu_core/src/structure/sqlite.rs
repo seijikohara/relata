@@ -1,5 +1,7 @@
 //! The structure of a SQLite file.
 
+use yorozu_sql::{Dialect, TokenKind, tokenize};
+
 use super::{Catalog, Object, TableName};
 use crate::{Engine, Kind, sqlite};
 
@@ -18,6 +20,21 @@ fn objects(schema: &str) -> String {
 fn and_table(column: &str, table: Option<&str>) -> String {
     table.map_or_else(String::new, |table| {
         format!(" AND {column} = {} COLLATE NOCASE", literal(table))
+    })
+}
+
+/// Returns whether the CREATE statement of a table has a rule for conflicts. The
+/// rule `ABORT` has no effect, because SQLite also does the same without a rule.
+pub(super) fn has_conflict_rule(sql: &str) -> bool {
+    let tokens = tokenize(Dialect::Sqlite, sql).into_iter();
+    let words: Vec<&str> = tokens
+        .filter(|token| token.kind != TokenKind::Comment)
+        .map(|token| &sql[token.range])
+        .collect();
+    words.windows(3).any(|words| {
+        words[0].eq_ignore_ascii_case("ON")
+            && words[1].eq_ignore_ascii_case("CONFLICT")
+            && !words[2].eq_ignore_ascii_case("ABORT")
     })
 }
 
@@ -111,10 +128,11 @@ impl Catalog for Sqlite {
         )
     }
 
-    fn foreign_keys(&self, schema: &str, table: Option<&str>) -> String {
-        let condition = |column: &str| match table {
-            Some(table) => format!("{column} = {} COLLATE NOCASE", literal(table)),
-            None => "1".to_owned(),
+    fn foreign_keys(&self, schema: &str, tables: &[&str]) -> String {
+        let names: Vec<String> = tables.iter().map(|table| literal(table)).collect();
+        let condition = |column: &str| match names.as_slice() {
+            [] => "1".to_owned(),
+            names => format!("{column} COLLATE NOCASE IN ({})", names.join(", ")),
         };
         let (source, target) = (condition("m.name"), condition("f.\"table\""));
         let objects = objects(schema);
@@ -129,6 +147,15 @@ impl Catalog for Sqlite {
              FROM {objects} AS m JOIN pragma_foreign_key_list(m.name, {schema}) AS f \
              WHERE m.type = 'table' AND ({source} OR {target}) ORDER BY m.name, f.id, f.seq"
         )
+    }
+
+    fn conflict_rules(&self, table: &TableName) -> Option<String> {
+        // No other object contains the rules.
+        Some(format!(
+            "SELECT sql FROM {} WHERE type = 'table'{}",
+            objects(&table.schema),
+            and_table("name", Some(&table.name)),
+        ))
     }
 
     fn create(&self, object: &Object<'_>) -> String {
@@ -153,5 +180,35 @@ impl Catalog for Sqlite {
              ORDER BY type = 'index', name",
             objects(schema)
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_clause_of_the_table_is_a_rule_for_conflicts() {
+        for definition in [
+            "a TEXT UNIQUE ON CONFLICT REPLACE",
+            "a INTEGER PRIMARY KEY ON CONFLICT FAIL, b TEXT",
+            "a TEXT, UNIQUE (a) on\n\tconflict -- the last one stays\n ignore",
+            "a TEXT NOT NULL ON/* rule */CONFLICT ROLLBACK",
+            "a TEXT UNIQUE ON CONFLICT ABORT, b TEXT UNIQUE ON CONFLICT REPLACE",
+        ] {
+            let sql = format!("CREATE TABLE t ({definition})");
+            assert!(has_conflict_rule(&sql), "{sql}");
+        }
+        for definition in [
+            "conflict TEXT, conflict_count INTEGER",
+            "a TEXT UNIQUE ON CONFLICT ABORT",
+            "a TEXT -- ON CONFLICT REPLACE\n, b TEXT /* ON CONFLICT REPLACE */",
+            "\"on conflict replace\" TEXT, [ON CONFLICT REPLACE] TEXT",
+            "a TEXT DEFAULT 'ON CONFLICT REPLACE'",
+            "conflict TEXT REFERENCES conflict ON DELETE CASCADE ON UPDATE CASCADE",
+        ] {
+            let sql = format!("CREATE TABLE conflict ({definition})");
+            assert!(!has_conflict_rule(&sql), "{sql}");
+        }
     }
 }

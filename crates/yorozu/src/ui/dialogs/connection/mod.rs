@@ -1,5 +1,6 @@
 //! The dialog with the settings of a connection.
 
+mod fields;
 mod render;
 mod warning;
 
@@ -28,7 +29,11 @@ use yorozu_core::{
     Tunnel,
 };
 
-use super::{Dialog, ask_to_discard, choice, form};
+use self::fields::{
+    DYNAMO_DB, Texts, accepts_no_sign_in, default_name, password_hint, read_host, shown_host,
+    sources,
+};
+use super::{Dialog, ask_to_discard, choice, explain, form, named_field};
 use crate::{
     assets::IconName,
     format,
@@ -36,12 +41,13 @@ use crate::{
         Address, ConnectionId, Connections, Opened, PasswordSource, SavedConnection, parse_address,
     },
     theme::{BODY, CONNECTION_COLOR_COUNT, CONNECTION_COLOR_NAMES, connection_color},
+    ui::elements::readable,
 };
 
 const WIDTH: f32 = 660.;
 const LABEL_WIDTH: f32 = 120.;
 /// The databases, in the order of the choice.
-const KINDS: [DatabaseKind; 8] = [
+const KINDS: [DatabaseKind; 10] = [
     DatabaseKind::Sql(Engine::PostgreSql),
     DatabaseKind::Sql(Engine::MySql),
     DatabaseKind::Sql(Engine::SqlServer),
@@ -50,8 +56,9 @@ const KINDS: [DatabaseKind; 8] = [
     DatabaseKind::Store(StoreKind::Redis),
     DatabaseKind::Store(StoreKind::Neo4j),
     DatabaseKind::Store(StoreKind::Search),
+    DYNAMO_DB,
+    DatabaseKind::Store(StoreKind::Cassandra),
 ];
-const LOCAL_HOST: &str = "127.0.0.1";
 /// The port of Neo4j for encrypted requests. The default port accepts no encryption.
 const NEO4J_TLS_PORT: u16 = 7473;
 
@@ -64,12 +71,18 @@ enum Source {
     None,
 }
 
-const SOURCES: [(Source, &str); 4] = [
-    (Source::Keychain, "Keep in the Keychain"),
-    (Source::Ask, "Ask each time"),
-    (Source::Command, "Run a command"),
-    (Source::None, "No password"),
-];
+const SOURCES: [Source; 4] = [Source::Keychain, Source::Ask, Source::Command, Source::None];
+
+impl Source {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Keychain => "Keep in the Keychain",
+            Self::Ask => "Ask each time",
+            Self::Command => "Run a command",
+            Self::None => "No password",
+        }
+    }
+}
 
 /// The choices for the encryption, in the order of the choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +130,9 @@ struct Form {
     /// source back to the Keychain.
     has_automatic_source: bool,
     encryption: Encryption,
+    /// The encryption before the app selected another one for DynamoDB. The value is missing
+    /// after the user selected the encryption.
+    earlier_encryption: Option<Encryption>,
     is_protected: bool,
     /// Whether the DNS contains the servers of a MongoDB cluster.
     is_seed_list: bool,
@@ -227,8 +243,8 @@ impl Form {
     ) -> Self {
         let is_known = connections.read(cx).entry(&saved.id).is_some();
         let is_new = is_new(&saved, is_known);
-        let password_hint = password_hint(&saved, is_known);
-        let user_hint = user_hint(saved.kind());
+        let kind = saved.kind();
+        let texts = Texts::of(kind);
         let mut subscriptions = Vec::new();
         let mut field = |value: String, placeholder: &'static str, window: &mut Window| {
             let input = cx.new(|cx| {
@@ -264,25 +280,23 @@ impl Form {
         let url = field(String::new(), "postgres://user@host:5432/database", window);
         let name = field(saved.name.to_string(), "Name in the sidebar", window);
         let file = field(file, "~/shop.sqlite", window);
-        let host = field(text(|server| server.host.clone()), LOCAL_HOST, window);
+        let host =
+            server.map(|server| shown_host(kind, server.host.clone(), server.database.as_deref()));
+        let host = field(host.unwrap_or_default(), texts.host_hint, window);
         let port = field(
             port.map(|port| port.to_string()).unwrap_or_default(),
             "Default",
             window,
         );
-        let user = field(text(|server| server.user.clone()), user_hint, window);
+        let user = field(text(|server| server.user.clone()), texts.user_hint, window);
         let database = field(
             text(|server| server.database.clone().unwrap_or_default()),
-            "The server selects one",
+            texts.database_hint,
             window,
         );
         let options = field(options, "replicaSet=rs0&authSource=admin", window);
-        let password = field(String::new(), password_hint, window);
-        let command = field(
-            command,
-            "aws rds generate-db-auth-token --hostname …",
-            window,
-        );
+        let password = field(String::new(), password_hint(kind, &saved, is_known), window);
+        let command = field(command, texts.command_hint, window);
         let ca_file = field(ca_file, "The certificates of macOS", window);
         let destination = tunnel.as_ref().map(|tunnel| tunnel.destination.clone());
         let arguments = tunnel.map(|tunnel| tunnel.arguments.join(" "));
@@ -300,7 +314,7 @@ impl Form {
                 .placeholder("SET TIME ZONE 'UTC'")
         });
         Self {
-            kind: saved.kind(),
+            kind,
             color: saved.color,
             source: match saved.password {
                 PasswordSource::None => Source::None,
@@ -314,6 +328,7 @@ impl Form {
                 Some(Tls::Unverified) => Encryption::Unverified,
                 Some(Tls::Verified { .. }) | None => Encryption::Verified,
             },
+            earlier_encryption: None,
             is_protected: saved.profile.is_protected,
             is_seed_list,
             connections,
@@ -397,12 +412,34 @@ impl Form {
         cx.notify();
     }
 
-    /// Changes the kind of the database, and explains the field for the user name.
+    /// Changes the kind of the database, and the explanations of the empty fields.
     fn select_kind(&mut self, kind: DatabaseKind, window: &mut Window, cx: &mut Context<Self>) {
-        self.kind = kind;
-        self.user.update(cx, |input, cx| {
-            input.set_placeholder(user_hint(kind), window, cx);
-        });
+        let earlier = std::mem::replace(&mut self.kind, kind);
+        if kind == DYNAMO_DB && earlier != DYNAMO_DB {
+            // The service of Amazon has a certificate that macOS trusts.
+            self.earlier_encryption = Some(self.encryption);
+            self.encryption = Encryption::Verified;
+        } else if kind != DYNAMO_DB
+            && let Some(encryption) = self.earlier_encryption.take()
+        {
+            self.encryption = encryption;
+        }
+        let is_possible = sources(kind).contains(&self.source);
+        if !is_possible || (self.has_automatic_source && !accepts_no_sign_in(kind)) {
+            self.source = Source::Keychain;
+            self.has_automatic_source = false;
+        }
+        let is_known = self.connections.read(cx).entry(&self.saved.id).is_some();
+        let texts = Texts::of(kind);
+        for (input, hint) in [
+            (&self.host, texts.host_hint),
+            (&self.user, texts.user_hint),
+            (&self.database, texts.database_hint),
+            (&self.password, password_hint(kind, &self.saved, is_known)),
+            (&self.command, texts.command_hint),
+        ] {
+            input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        }
     }
 
     /// Copies the parts of a URL to the fields.
@@ -416,7 +453,8 @@ impl Form {
         if let Some(file) = address.file {
             set(&self.file, file.to_string_lossy().into_owned());
         }
-        set(&self.host, address.host);
+        let host = shown_host(address.kind, address.host, address.database.as_deref());
+        set(&self.host, host);
         let port = address.port.map(|port| port.to_string());
         set(&self.port, port.unwrap_or_default());
         let has_user = !address.user.is_empty();
@@ -428,8 +466,7 @@ impl Form {
             self.source = Source::Keychain;
             self.has_automatic_source = false;
         } else if self.is_new && !self.is_file() {
-            // A server without SQL can accept a connection without a sign-in.
-            let needs_password = has_user || matches!(self.kind, DatabaseKind::Sql(_));
+            let needs_password = has_user || !accepts_no_sign_in(self.kind);
             // The other sources are a choice of the user.
             if needs_password && self.has_automatic_source {
                 self.source = Source::Keychain;
@@ -438,6 +475,9 @@ impl Form {
                 self.source = Source::None;
                 self.has_automatic_source = true;
             }
+        }
+        if address.tls.is_some() {
+            self.earlier_encryption = None;
         }
         match address.tls {
             Some(Tls::Off) => self.encryption = Encryption::Off,
@@ -451,11 +491,11 @@ impl Form {
         }
     }
 
-    /// Returns whether a new server without SQL has no user name and no password. The
-    /// Keychain would store nothing, and every sign-in would fail.
+    /// Returns whether a new server has no user name and no password, although it can need
+    /// none. The Keychain would store nothing, and every sign-in would fail.
     fn has_no_sign_in(&self, cx: &App) -> bool {
         self.is_new
-            && matches!(self.kind, DatabaseKind::Store(_))
+            && accepts_no_sign_in(self.kind)
             && self.user.read(cx).value().trim().is_empty()
             && self.entered_password(cx).is_none()
     }
@@ -469,8 +509,9 @@ impl Form {
             let file = optional(&self.file).ok_or_else(SharedString::default)?;
             Target::Sqlite(expand_home(&file))
         } else {
+            let database = self.read_database(optional(&self.database))?;
             let server = Server {
-                host: optional(&self.host).unwrap_or_else(|| LOCAL_HOST.to_owned()),
+                host: read_host(self.kind, optional(&self.host), database.as_deref())?,
                 port: match optional(&self.port) {
                     Some(port) => port
                         .parse()
@@ -479,11 +520,12 @@ impl Form {
                 },
                 user: match (optional(&self.user), self.kind) {
                     (Some(user), _) => user,
-                    // A server without SQL can accept a connection without a sign-in.
+                    // A server without SQL can accept a connection without a sign-in. A command
+                    // can print the ID of the access key for DynamoDB.
                     (None, DatabaseKind::Store(_)) => String::new(),
                     (None, DatabaseKind::Sql(_)) => return Err(SharedString::default()),
                 },
-                database: self.read_database(optional(&self.database))?,
+                database,
                 tls: match self.encryption {
                     Encryption::Off => Tls::Off,
                     Encryption::Unverified => Tls::Unverified,
@@ -518,6 +560,8 @@ impl Form {
                 DatabaseKind::Store(StoreKind::Redis) => Target::Redis(server),
                 DatabaseKind::Store(StoreKind::Neo4j) => Target::Neo4j(server),
                 DatabaseKind::Store(StoreKind::Search) => Target::Search(server),
+                DatabaseKind::Store(StoreKind::DynamoDb) => Target::DynamoDb(server),
+                DatabaseKind::Store(StoreKind::Cassandra) => Target::Cassandra(server),
             }
         };
         let startup = self.startup.read(cx).value();
@@ -742,44 +786,6 @@ impl Form {
     }
 }
 
-/// Explains an empty field for the user name.
-fn user_hint(kind: DatabaseKind) -> &'static str {
-    match kind {
-        DatabaseKind::Store(StoreKind::Search) => "Leave the field empty for an API key",
-        _ => "User",
-    }
-}
-
-/// Explains an empty field for the password. `is_known` tells whether the app
-/// saved the connection before.
-fn password_hint(saved: &SavedConnection, is_known: bool) -> &'static str {
-    match (&saved.password, is_known) {
-        (PasswordSource::Keychain, true) => "Leave empty to keep the password",
-        // The Keychain has a password for each identifier, and a copy has a new
-        // one.
-        (PasswordSource::Keychain, false) if !saved.name.is_empty() => {
-            "The copy does not contain the password"
-        }
-        _ => "Password",
-    }
-}
-
-/// Returns a name for a connection without one.
-fn default_name(saved: &SavedConnection) -> String {
-    if let Target::Sqlite(file) = &saved.profile.target {
-        let name = file.file_stem().unwrap_or_default();
-        return name.to_string_lossy().into_owned();
-    }
-    let Some(server) = saved.profile.server() else {
-        return String::new();
-    };
-    match (&saved.profile.target, &server.database) {
-        (Target::Redis(_), Some(number)) => format!("Database {number} on {}", server.host),
-        (_, Some(database)) => format!("{database} on {}", server.host),
-        (_, None) => server.host.clone(),
-    }
-}
-
 /// Replaces the tilde at the start of a path.
 fn expand_home(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), std::env::home_dir()) {
@@ -796,25 +802,6 @@ fn is_new(saved: &SavedConnection, is_known: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_saved_password_stays_after_an_empty_field() {
-        let hint = |name: &str, password, is_known| {
-            let profile = Profile::new(Target::Sqlite(PathBuf::from("/shop.db")));
-            let mut saved = SavedConnection::new(name.to_owned(), 0, profile);
-            saved.password = password;
-            password_hint(&saved, is_known)
-        };
-        let keep = "Leave empty to keep the password";
-        assert_eq!(hint("Shop", PasswordSource::Keychain, true), keep);
-        // The Keychain has nothing for a connection with another source.
-        assert_eq!(hint("Shop", PasswordSource::Ask, true), "Password");
-        assert_eq!(hint("", PasswordSource::Keychain, false), "Password");
-        assert_eq!(
-            hint("Shop copy", PasswordSource::Keychain, false),
-            "The copy does not contain the password"
-        );
-    }
 
     #[test]
     fn a_copy_is_not_a_new_connection() {
