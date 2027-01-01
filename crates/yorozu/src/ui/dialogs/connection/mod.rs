@@ -69,12 +69,18 @@ enum Source {
     None,
 }
 
-const SOURCES: [(Source, &str); 4] = [
-    (Source::Keychain, "Keep in the Keychain"),
-    (Source::Ask, "Ask each time"),
-    (Source::Command, "Run a command"),
-    (Source::None, "No password"),
-];
+const SOURCES: [Source; 4] = [Source::Keychain, Source::Ask, Source::Command, Source::None];
+
+impl Source {
+    fn label(self, texts: &Texts) -> &'static str {
+        match self {
+            Self::Keychain => "Keep in the Keychain",
+            Self::Ask => "Ask each time",
+            Self::Command => "Run a command",
+            Self::None => texts.no_password,
+        }
+    }
+}
 
 /// The choices for the encryption, in the order of the choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

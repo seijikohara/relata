@@ -14,6 +14,8 @@ pub(super) struct Texts {
     pub user: &'static str,
     pub user_hint: &'static str,
     pub password: &'static str,
+    /// The choice of a connection without a password.
+    pub no_password: &'static str,
     /// The name of the field for the first database. A search engine has no databases.
     pub database: Option<&'static str>,
     pub database_hint: &'static str,
@@ -29,6 +31,7 @@ impl Texts {
             user: "User",
             user_hint: "User",
             password: "Password",
+            no_password: "No password",
             database: Some("Database name"),
             database_hint: "The server selects one",
             command_hint: "aws rds generate-db-auth-token --hostname …",
@@ -52,6 +55,7 @@ impl Texts {
                 user: "Access key ID",
                 user_hint: "Leave empty for the key of a command",
                 password: "Secret access key",
+                no_password: "No secret access key",
                 database: Some("Region"),
                 database_hint: "ap-northeast-1",
                 command_hint: "aws configure export-credentials --profile <name>",

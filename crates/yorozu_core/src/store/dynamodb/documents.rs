@@ -106,10 +106,14 @@ impl Work<'_> {
             let request = match &statement {
                 // The mark of the server belongs to one limit, so each request has the same one.
                 // The page can thus become longer.
-                Some(statement) => Read::statement(statement, part(page_size))?,
+                Some(statement) => Read::statement(&statement.text, part(page_size))?,
                 None => Read::scan(place.root(), index(place), part(page_size - items.len())),
             };
-            let answer = self.read(&request).await?;
+            let answer = self.read(&request).await;
+            let answer = answer.map_err(|error| match &statement {
+                Some(statement) => statement.explain(error, &query.filter),
+                None => error,
+            })?;
             for item in list_at(&answer, "Items") {
                 let item = value::read_item(item, &keys)?;
                 size += value::size(&item);
@@ -144,7 +148,8 @@ impl Work<'_> {
             };
             let (mark, number) = match &statement {
                 Some(statement) => {
-                    let mut answer = self.read(&Read::statement(statement, part)?).await?;
+                    let answer = self.read(&Read::statement(&statement.text, part)?).await;
+                    let mut answer = answer.map_err(|error| statement.explain(error, filter))?;
                     let number = list_at(&answer, "Items").len() as u64;
                     (answer["NextToken"].take(), number)
                 }

@@ -7,13 +7,14 @@ use std::{
 };
 
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
-use yorozu_core::{Column, Data, Kind, Reply, Row, Value};
+use yorozu_core::{Column, Data, Kind, PlaceKind, Reply, Row, StoreKind, Value};
 
 use super::ConsoleTab;
 use crate::{
     format,
     ui::{
         data_tree::DataTree,
+        documents::columns::Words,
         exchange::read_only_menu,
         graph::{Graph, GraphEvent, GraphView, Source, elements, graph_of},
         grid::{Grid, GridColumn, GridRow},
@@ -73,6 +74,8 @@ pub(super) struct Answer {
     /// The beginning of the command.
     pub command: SharedString,
     pub content: Content,
+    /// The words of the product for the documents.
+    pub words: Words,
     pub elapsed: Duration,
     /// The limit, if the database has more documents or rows.
     pub limit: Option<usize>,
@@ -183,6 +186,12 @@ impl Collected {
     }
 }
 
+/// Returns the words for the documents in a result. A command can read several places, so only
+/// the product selects the words.
+fn words_of(store: StoreKind) -> Words {
+    Words::of(store, PlaceKind::Collection)
+}
+
 impl Content {
     /// Returns the documents.
     pub fn documents(&self) -> Option<&[Data]> {
@@ -205,31 +214,33 @@ impl Content {
     }
 
     /// Describes the count, such as `3 documents`.
-    pub fn count_text(&self) -> Option<String> {
+    pub fn count_text(&self, words: Words) -> Option<String> {
         match self {
-            Self::Documents(_) => Some(format::count(self.count(), "document")),
+            Self::Documents(_) => Some(format::count(self.count(), words.one)),
             Self::Rows { .. } => Some(format::count(self.count(), "row")),
             Self::Value(_) => None,
             Self::Plan(_) => Some("Plan".to_owned()),
         }
     }
 
-    /// Returns the value for the tree.
-    fn tree(&self) -> Option<(&'static str, Arc<Data>)> {
+    /// Returns the name of the tree.
+    fn title(&self, words: Words) -> &'static str {
         match self {
-            Self::Documents(documents) => Some(("Documents", documents.clone())),
-            Self::Rows { rows, .. } => match rows.as_slice() {
-                [row] if row.len() == 1 => Some(("Value", Arc::new(row[0].clone()))),
-                _ => None,
-            },
-            Self::Value(value) => Some(("Value", value.clone())),
-            Self::Plan(plan) => Some(("Plan", plan.clone())),
+            Self::Documents(_) => words.title,
+            Self::Rows { .. } | Self::Value(_) => "Value",
+            Self::Plan(_) => "Plan",
         }
     }
 
-    /// Returns the value for a file with JSON.
+    /// Returns the value for the tree, and for a file with JSON.
     pub fn value(&self) -> Option<Arc<Data>> {
-        self.tree().map(|(_, value)| value)
+        match self {
+            Self::Rows { rows, .. } => match rows.as_slice() {
+                [row] if row.len() == 1 => Some(Arc::new(row[0].clone())),
+                _ => None,
+            },
+            Self::Documents(value) | Self::Value(value) | Self::Plan(value) => Some(value.clone()),
+        }
     }
 
     /// Returns the columns and the rows of the table. `max_fields` limits the columns for
@@ -271,7 +282,7 @@ impl Content {
         let is_text = |value: &Data| matches!(value, Data::Text(_));
         match self {
             Self::Documents(_) => vec![View::Tree, View::Table],
-            Self::Rows { .. } if self.tree().is_some() => vec![View::Tree, View::Table],
+            Self::Rows { .. } if self.value().is_some() => vec![View::Tree, View::Table],
             Self::Rows { .. } => vec![View::Table],
             Self::Value(value) if is_text(value) => vec![View::Text],
             Self::Value(_) | Self::Plan(_) => vec![View::Tree],
@@ -370,6 +381,7 @@ impl Answer {
         window: &mut Window,
         cx: &mut Context<ConsoleTab>,
     ) -> Self {
+        let words = words_of(source.store.kind());
         let mut views = content.views();
         let graph = content
             .graph()
@@ -393,6 +405,7 @@ impl Answer {
             graph,
             elements: None,
             content,
+            words,
         };
         answer.show(answer.view, window, cx);
         answer
@@ -406,10 +419,9 @@ impl Answer {
         self.view = view;
         match view {
             View::Tree if self.tree.is_none() => {
-                self.tree = self
-                    .content
-                    .tree()
-                    .map(|(name, value)| cx.new(|cx| DataTree::new(name, value, cx)));
+                let name = self.content.title(self.words);
+                let value = self.content.value();
+                self.tree = value.map(|value| cx.new(|cx| DataTree::new(name, value, cx)));
             }
             View::Table if self.grid.is_none() => {
                 let fields = self.content.documents().map(field_names);
@@ -443,12 +455,12 @@ impl Answer {
     /// Explains that the result, or the table on the screen, is not complete.
     pub fn note(&self) -> Option<String> {
         let noun = match self.content {
-            Content::Documents(_) => "documents",
-            _ => "rows",
+            Content::Documents(_) => self.words.one,
+            _ => "row",
         };
         let result = self.limit.map(|limit| {
             let limit = format::digits(limit);
-            format!("Yorozu shows the first {limit} {noun}. Raise the limit to read more.")
+            format!("Yorozu shows the first {limit} {noun}s. Raise the limit to read more.")
         });
         let fields = self.fields.filter(|_| self.view == View::Table);
         let table = fields.map(|count| {
@@ -557,6 +569,25 @@ mod tests {
         for (limit, expected) in [(MAX_COLUMNS, MAX_COLUMNS), (usize::MAX, MAX_COLUMNS + 5)] {
             let (columns, rows) = content.table(limit).unwrap();
             assert_eq!((columns.len(), rows[0].len()), (expected, expected));
+        }
+    }
+
+    #[test]
+    fn a_result_has_the_words_of_its_product() {
+        let documents = Content::Documents(Arc::new(Data::Array(documents("[{a: 1}, {a: 2}]"))));
+        let value = Content::Value(Arc::new(Data::integer(1)));
+        for (store, count, title) in [
+            (StoreKind::DynamoDb, "2 items", "Items"),
+            (StoreKind::MongoDb, "2 documents", "Documents"),
+            (StoreKind::Search, "2 documents", "Documents"),
+        ] {
+            let words = words_of(store);
+            assert_eq!(documents.count_text(words).as_deref(), Some(count));
+            assert_eq!(documents.title(words), title);
+            assert_eq!(
+                (value.count_text(words), value.title(words)),
+                (None, "Value")
+            );
         }
     }
 

@@ -187,7 +187,7 @@ impl ConsoleTab {
         // The table of the elements has other rows than the result.
         let count = match (answer.view, &answer.graph) {
             (View::Elements, Some(graph)) => Some(graph.read(cx).size()),
-            _ => answer.content.count_text(),
+            _ => answer.content.count_text(answer.words),
         };
         let state = h_flex()
             .children(count.map(|text| caption(text, cx).flex_none()))
@@ -249,7 +249,7 @@ fn render_answer(answer: &Answer, cx: &mut Context<ConsoleTab>) -> AnyElement {
     if let Content::Documents(_) = &answer.content
         && answer.content.count() == 0
     {
-        let title = "The command returned no documents";
+        let title = format!("The command returned no {}s", answer.words.one);
         return empty(IconName::Braces, title, None).into_any_element();
     }
     let element = match answer.view {

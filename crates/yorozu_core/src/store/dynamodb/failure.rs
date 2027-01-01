@@ -1,5 +1,7 @@
 //! Explains the errors of the server.
 
+use std::ops::Range;
+
 use hyper::StatusCode;
 use serde_json::Value;
 
@@ -204,13 +206,41 @@ pub(super) fn is_denied(error: &Error) -> bool {
 /// Finds the line and the column in an explanation such as `Unexpected word at line 1, column 8`.
 /// Most explanations have no position.
 pub(super) fn location(message: &str) -> Option<(usize, usize)> {
+    find_location(message).map(|(location, _)| location)
+}
+
+/// Returns an explanation without its line and its column.
+pub(super) fn without_location(message: &str) -> String {
+    let Some((_, range)) = find_location(message) else {
+        return message.to_owned();
+    };
+    let before = message[..range.start].trim_end();
+    let before = before.strip_suffix(" at").unwrap_or(before);
+    let before = before.trim_end_matches([' ', ',', ':']);
+    format!("{before}{}", &message[range.end..])
+}
+
+/// Returns also the part of the explanation with the line and the column.
+fn find_location(message: &str) -> Option<((usize, usize), Range<usize>)> {
     let message = message.to_ascii_lowercase();
     message.match_indices("line").find_map(|(index, word)| {
         let (line, rest) = number(&message[index + word.len()..])?;
         let rest = rest.trim_start_matches(|character| " ,:;".contains(character));
-        let (column, _) = number(rest.strip_prefix("column")?)?;
-        Some((line, column))
+        let (column, rest) = number(rest.strip_prefix("column")?)?;
+        Some(((line, column), index..message.len() - rest.len()))
     })
+}
+
+/// Returns the byte of a statement at a line and a column. Both numbers start at 1, and a column
+/// is a character.
+pub(super) fn offset(statement: &str, line: usize, column: usize) -> usize {
+    let mut lines = statement.split_inclusive('\n');
+    let skipped = lines.by_ref().take(line.saturating_sub(1));
+    let start: usize = skipped.map(str::len).sum();
+    let line = lines.next().unwrap_or_default().trim_end();
+    let mut characters = line.char_indices().skip(column.saturating_sub(1));
+    let end = characters.next().map_or(line.len(), |(offset, _)| offset);
+    start + end
 }
 
 /// Reads a number after a space or a colon. Returns also the rest of the text.
@@ -302,6 +332,24 @@ mod tests {
             ("line column 1", None),
         ] {
             assert_eq!(location(message), expected, "{message}");
+        }
+    }
+
+    #[test]
+    fn an_explanation_is_complete_without_its_position() {
+        for (message, expected) in [
+            (
+                "Can't be processed: Unexpected word at line 1, column 15.",
+                "Can't be processed: Unexpected word.",
+            ),
+            ("An online check: Line 2: Column: 3.", "An online check."),
+            (
+                "Unexpected \"注文\" at Line 1, Column 3: read the guide",
+                "Unexpected \"注文\": read the guide",
+            ),
+            ("Unexpected word at line 2", "Unexpected word at line 2"),
+        ] {
+            assert_eq!(without_location(message), expected);
         }
     }
 

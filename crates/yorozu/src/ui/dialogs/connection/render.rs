@@ -189,16 +189,14 @@ impl Form {
 
     fn render_password(&self, texts: &Texts, cx: &mut Context<Self>) -> Field {
         let name = texts.password;
-        let selected = SOURCES
-            .iter()
-            .position(|(source, _)| *source == self.source);
+        let selected = SOURCES.iter().position(|source| *source == self.source);
         let sources = choice(
             "source",
             name,
-            SOURCES.map(|(_, label)| label),
+            SOURCES.map(|source| source.label(texts)),
             selected,
             cx.listener(|this, index: &usize, _, cx| {
-                this.source = SOURCES[*index].0;
+                this.source = SOURCES[*index];
                 this.has_automatic_source = false;
                 this.forget_results(cx);
             }),

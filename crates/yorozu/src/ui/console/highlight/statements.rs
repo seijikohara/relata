@@ -136,6 +136,8 @@ const CQL_KEYWORDS: &[&str] = &[
     "WITH",
 ];
 const CQL_CONSTANTS: &[&str] = &["FALSE", "INFINITY", "NAN", "NULL", "TRUE"];
+/// The numbers of the hexadecimal digits in the parts of a UUID.
+const UUID_PARTS: [usize; 5] = [8, 4, 4, 4, 12];
 /// The sign around a text of Cassandra that contains quotation marks.
 const LONG_QUOTE: &str = "$$";
 
@@ -147,6 +149,8 @@ struct Rules {
     double_quotes: &'static str,
     /// Whether a backslash belongs to the next character in double quotes, as in JSON.
     has_escapes: bool,
+    /// Whether the language has a UUID without quotation marks.
+    has_uuids: bool,
     /// Returns the style of the word at a range.
     word: fn(&str, Range<usize>) -> Option<&'static str>,
 }
@@ -157,6 +161,7 @@ pub(super) fn partiql(text: &str) -> Vec<Token> {
         comments: &["--"],
         double_quotes: "string",
         has_escapes: true,
+        has_uuids: false,
         word: partiql_word,
     };
     scan(text, &rules)
@@ -168,6 +173,7 @@ pub(super) fn cql(text: &str) -> Vec<Token> {
         comments: &["--", "//"],
         double_quotes: "property",
         has_escapes: false,
+        has_uuids: true,
         word: cql_word,
     };
     scan(text, &rules)
@@ -180,7 +186,9 @@ fn scan(text: &str, rules: &Rules) -> Vec<Token> {
     let mut position = 0;
     while let Some(first) = text[position..].chars().next() {
         let rest = &text[position..];
+        let uuid = uuid(rest).filter(|_| rules.has_uuids);
         let (size, name) = match first {
+            _ if let Some(size) = uuid => (size, Some("number")),
             _ if rules.comments.iter().any(|sign| rest.starts_with(sign)) => {
                 (length(rest, |part| part != '\n'), Some("comment"))
             }
@@ -211,6 +219,21 @@ fn scan(text: &str, rules: &Rules) -> Vec<Token> {
         position += size;
     }
     tokens
+}
+
+/// Returns the length of the UUID at the start of a text.
+fn uuid(text: &str) -> Option<usize> {
+    let mut end = 0;
+    for (index, size) in UUID_PARTS.into_iter().enumerate() {
+        if index > 0 {
+            end += text[end..].starts_with('-').then_some(1)?;
+        }
+        let part = length(&text[end..], is_word);
+        let digits = &text[end..end + part];
+        end += (part == size && digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then_some(size)?;
+    }
+    Some(end)
 }
 
 fn partiql_word(text: &str, range: Range<usize>) -> Option<&'static str> {
@@ -309,6 +332,34 @@ mod tests {
         ];
         let expected = expected.map(|(part, name)| (part.to_owned(), name));
         assert_eq!(parts(text, &cql(text)), expected);
+    }
+
+    #[test]
+    fn a_uuid_is_one_value() {
+        let text = "WHERE id IN (6774a1c0-0000-4000-8000-00000000000F,a774a1c0-beef-4e10-8000-\
+                    000000000001) AND a = 6774a1c0-1 AND b = 6774a1c0-0000-4000-8000-000000000000x \
+                    AND c = あ774a1c0-0000-4000-8000-00000000000";
+        let values: Vec<_> = parts(text, &cql(text))
+            .into_iter()
+            .filter(|(_, name)| *name != "keyword")
+            .map(|(part, _)| part)
+            .collect();
+        let expected = [
+            "6774a1c0-0000-4000-8000-00000000000F",
+            "a774a1c0-beef-4e10-8000-000000000001",
+            "6774a1c0",
+            "1",
+            "6774a1c0",
+            "0000",
+            "4000",
+            "8000",
+            "000000000000x",
+            "0000",
+            "4000",
+            "8000",
+            "00000000000",
+        ];
+        assert_eq!(values, expected);
     }
 
     #[test]

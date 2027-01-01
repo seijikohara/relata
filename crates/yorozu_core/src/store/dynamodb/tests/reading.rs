@@ -191,6 +191,52 @@ fn a_count_adds_all_answers() {
 }
 
 #[test]
+fn a_mistake_has_its_position_in_the_condition() {
+    let host = Host::start(|request| {
+        let statement = request.body["Statement"].as_str().unwrap();
+        let Some(mark) = statement.find(['@', '#']) else {
+            return failed("ValidationException");
+        };
+        // The table of the condition contains the mark `#` in its name.
+        let column = statement[..mark].chars().count() + 1;
+        let message = format!("Unexpected word at line 1, column {column}");
+        Answer::Json(
+            400,
+            json!({"__type": "a#ValidationException", "message": message}),
+        )
+    });
+    let documents = host.store.documents().unwrap();
+    let filter = "  \"注文\" @ 7 ";
+    let sorted = DocumentQuery {
+        sort: vec![("id".to_owned(), Direction::Ascending)],
+        ..query(filter, 2)
+    };
+    let index = Place::new(PlaceKind::SecondaryIndex, ["orders", "by-status"]);
+    for error in [
+        page(&host, &orders(), &query(filter, 2), None).unwrap_err(),
+        page(&host, &index, &sorted, None).unwrap_err(),
+        // The statement of a count reads another attribute.
+        documents
+            .count(&orders(), filter, &Control::default())
+            .unwrap_err(),
+    ] {
+        let Error::Syntax(problem) = error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(problem.message, "Unexpected word");
+        assert_eq!(&filter[problem.range], "@");
+    }
+
+    // The mistake is not in the text of the user, so its position explains nothing.
+    let other = Place::new(PlaceKind::Table, ["orders#"]);
+    let error = page(&host, &other, &query("a = 1", 2), None).unwrap_err();
+    assert!(matches!(error, Error::Server(_)), "{error:?}");
+    assert_eq!(error.to_string(), "Unexpected word. (ValidationException)");
+    let error = page(&host, &orders(), &query("a = 1", 2), None).unwrap_err();
+    assert_eq!(error.to_string(), "The reason. (ValidationException)");
+}
+
+#[test]
 fn a_busy_server_gets_pauses() {
     let count = AtomicUsize::new(0);
     let host = Host::start(move |_| match count.fetch_add(1, SeqCst) {

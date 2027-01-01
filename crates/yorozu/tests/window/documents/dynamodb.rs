@@ -183,8 +183,9 @@ fn a_wrong_condition_has_a_reason(cx: &mut TestAppContext) {
     }
     // Only the server finds the last one.
     desk.apply_text("condition", "\"id\" == 7");
-    let problem = desk.reading_problem().unwrap();
-    assert!(problem.contains("Unexpected word"), "{problem}");
+    let problem = desk.query_problem().unwrap();
+    assert!(problem.ends_with(": Unexpected word"), "{problem}");
+    assert_eq!(desk.label("query-problem"), Some(problem));
     desk.apply_text("condition", "\"id\" = 7");
     assert_eq!(desk.query_problem(), None);
     assert_eq!(desk.reading_problem(), None);
