@@ -424,8 +424,10 @@ fn a_canceled_statement_ends_on_the_server() {
             });
             match result {
                 Err(Error::Canceled) => {
-                    // The other tests also run statements on the server.
-                    let tasks = server.send("GET", "/_tasks?detailed", "");
+                    // The other tests also run statements on the server. The server itself
+                    // synchronizes the parts of the index in the background.
+                    let list = "/_tasks?detailed&actions=indices:data/read/*";
+                    let tasks = server.send("GET", list, "");
                     assert!(!tasks.to_text().contains("halted"), "{attempt}: {tasks:?}");
                     has_reached_server |= searches() > before;
                 }
