@@ -11,10 +11,12 @@ pub const READABLE_PASSWORD: &str = "The password crosses the network as readabl
 impl Form {
     /// Returns whether the server gets the password as a readable text from the network.
     pub(super) fn sends_readable_password(&self, cx: &App) -> bool {
-        // The other servers get only a proof of the password.
+        // The other servers get only a proof of the password, or a signature.
         let sends_text = matches!(
             self.kind,
-            DatabaseKind::Store(StoreKind::Redis | StoreKind::Neo4j | StoreKind::Search)
+            DatabaseKind::Store(
+                StoreKind::Redis | StoreKind::Neo4j | StoreKind::Search | StoreKind::Cassandra
+            )
         );
         let read = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
         let host = read(&self.host);
