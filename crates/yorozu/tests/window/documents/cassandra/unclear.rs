@@ -1,0 +1,124 @@
+//! The changes after an answer without a clear end.
+
+use super::*;
+
+const NEW_KEY: &str = "6774a1c0-0000-4000-8000-000000000000";
+
+fn lost() -> Error {
+    Error::ConnectionLost("The server closed the connection.".to_owned())
+}
+
+impl Desk<'_> {
+    /// Sends the changes of the rows. The server performs the statements, and does not answer.
+    fn lose_the_rows(&mut self, server: &TimelineServer, statements: &[String]) {
+        self.press("cmd-s");
+        server.fail_next(Request::Apply, lost());
+        for statement in statements {
+            server.execute(statement);
+        }
+        self.click("apply-changes");
+        self.click("close-changes");
+    }
+}
+
+#[gpui_kit::test]
+fn the_rows_tell_which_changes_the_server_has(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_rows(&table(ORDERS));
+    desk.apply_text("condition", "customer = 'a-7'");
+    let count = desk.document_count();
+    let key = |desk: &mut Desk<'_>, row| {
+        let time = desk.document_value(row, "placed_at").unwrap().to_text();
+        let time = time.replace("Timestamp(\"", "'").replace("\")", "'");
+        format!("customer = 'a-7' AND placed_at = {time}")
+    };
+    let first = key(&mut desk, 0);
+    desk.edit_document(0, "status", "lost");
+    desk.edit_document(1, "status", "lost");
+    desk.click("add-document");
+    desk.write_text(
+        r#"{"customer": "a-7", "placed_at": Timestamp("2027-01-01"), "note": null,
+            "categories": Set(["b", "a"]), "items": {"y": 1, "x": 2}, "number": 1}"#,
+    );
+    desk.lose_the_rows(
+        &server,
+        &[
+            format!("UPDATE shop.orders_by_customer SET status = 'lost' WHERE {first}"),
+            // The server sorts the parts of a set and of a map.
+            "INSERT INTO shop.orders_by_customer (customer, placed_at, categories, items, \
+             number) VALUES ('a-7', '2027-01-01', {'a', 'b'}, {'x': 2, 'y': 1}, 1)"
+                .to_owned(),
+        ],
+    );
+    assert_eq!(desk.document_count(), count + 1);
+    assert_eq!(
+        desk.pending_documents().unwrap(),
+        "1 change in orders_by_customer: 1 updated"
+    );
+    assert!(!desk.is_unclear());
+    assert_eq!(desk.notice_count(), 1);
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    let found = server.execute(
+        "SELECT * FROM shop.orders_by_customer WHERE customer = 'a-7' AND status = 'lost' ALLOW \
+         FILTERING",
+    );
+    assert_eq!(found.len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_time_has_several_texts(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_rows(&table(CUSTOMERS));
+    let id = desk.document_value(0, "id").unwrap().to_text();
+    let id = id.replace("UUID(\"", "").replace("\")", "");
+    desk.edit_document(0, "created_at", "2027-01-01T09:00:00Z");
+    desk.lose_the_rows(
+        &server,
+        &[format!(
+            "UPDATE shop.customers SET created_at = '2027-01-01T09:00:00Z' WHERE id = {id}"
+        )],
+    );
+    assert_eq!(desk.pending_documents(), None);
+    let time = desk.document_value(0, "created_at").unwrap().to_text();
+    assert_eq!(time, "Timestamp(\"2027-01-01T09:00:00.000Z\")");
+}
+
+#[gpui_kit::test]
+fn a_missing_row_proves_nothing(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_rows(&table(CUSTOMERS));
+    desk.click("add-document");
+    desk.write_text(&format!(
+        "{{\"id\": UUID(\"{NEW_KEY}\"), \"name\": \"Noor\"}}"
+    ));
+    desk.lose_the_rows(&server, &[]);
+    assert!(desk.is_unclear());
+    // The condition of the statement protects the second attempt.
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    assert_eq!(desk.pending_documents(), None);
+    let count = server.execute("SELECT COUNT(*) FROM shop.customers");
+    assert_eq!(count, [[Data::integer(321)]]);
+}
+
+#[gpui_kit::test]
+fn a_statement_without_an_end_leaves_the_list(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_rows(&table(CUSTOMERS));
+    desk.edit_document(0, "city", "Naha");
+    desk.edit_document(1, "city", "Otaru");
+    server.fail_next(
+        Request::Apply,
+        Error::Incomplete("You canceled the changes.".to_owned()),
+    );
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    desk.click("close-changes");
+    // The server possibly has the first change, and it did not get the second one.
+    assert_eq!(
+        desk.pending_documents().unwrap(),
+        "1 change in customers: 1 updated"
+    );
+    assert_eq!(desk.document_value(1, "city"), Some(Data::text("Otaru")));
+}
