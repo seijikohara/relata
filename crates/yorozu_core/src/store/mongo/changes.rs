@@ -61,16 +61,16 @@ pub(super) fn check(place: &Place, changes: &[DocumentChange]) -> Result<(), Err
 }
 
 /// Calculates the values of a content that would be different for each command, and adds the
-/// identifier to a new document. The user then sees the same identifier that the server
-/// stores.
+/// identifier to a new document. The identifier moves to the start. The user then sees the same
+/// document that the server stores.
 pub(super) fn settle(content: Data, is_new: bool) -> Result<Data, Error> {
     let mut content = values::settle(content).map_err(Error::NotPossible)?;
-    if let Data::Object(fields) = &mut content
-        && is_new
-        && field(fields, ID).is_none()
-    {
-        let id = Data::typed("ObjectId", [Data::Text(ObjectId::new().to_hex())]);
-        fields.insert(0, (ID.to_owned(), id));
+    if let Data::Object(fields) = &mut content {
+        if is_new && field(fields, ID).is_none() {
+            let id = Data::typed("ObjectId", [Data::Text(ObjectId::new().to_hex())]);
+            fields.push((ID.to_owned(), id));
+        }
+        move_id_first(fields);
     }
     Ok(content)
 }
@@ -159,8 +159,8 @@ fn replace(collection: &str, before: &Document, after: &Data) -> Result<Step, Er
              delete the old one."
         )));
     }
-    let is_equal = before.value == *after;
     let after = id_first(after)?;
+    let is_equal = id_first(&before.value)? == after;
     let undo = Some(DocumentChange::Replace {
         before: Document {
             id: before.id.clone(),
@@ -179,8 +179,9 @@ fn replace(collection: &str, before: &Document, after: &Data) -> Result<Step, Er
         });
     }
     let (condition, change) = match fields_only(before, &after)? {
-        Some((condition, change)) => (condition, Bson::Document(change)),
-        None => {
+        // The server reads an empty change as a document without fields.
+        Some((condition, change)) if !change.is_empty() => (condition, Bson::Document(change)),
+        _ => {
             let stage = doc! { "$replaceWith": { "$literal": to_document(&after)? } };
             (same_document(before)?, Bson::Array(vec![stage.into()]))
         }
@@ -287,7 +288,7 @@ fn options() -> Fields {
     doc! { "collation": { "locale": "simple" } }
 }
 
-/// Moves the identifier to the start, as the server does.
+/// Returns the document with the order of the fields that it has on the server.
 fn id_first(value: &Data) -> Result<Data, Error> {
     let Data::Object(fields) = value else {
         return Err(Error::NotPossible(
@@ -295,11 +296,15 @@ fn id_first(value: &Data) -> Result<Data, Error> {
         ));
     };
     let mut fields = fields.clone();
-    if let Some(position) = fields.iter().position(|(name, _)| name == ID) {
-        let id = fields.remove(position);
-        fields.insert(0, id);
-    }
+    move_id_first(&mut fields);
     Ok(Data::Object(fields))
+}
+
+/// Moves the identifier to the start, as the server does.
+fn move_id_first(fields: &mut [(String, Data)]) {
+    if let Some(position) = fields.iter().position(|(name, _)| name == ID) {
+        fields[..=position].rotate_right(1);
+    }
 }
 
 fn to_bson(value: &Data) -> Result<Bson, Error> {
@@ -435,8 +440,11 @@ mod tests {
             let error = step(&orders(), &DocumentChange::Replace { before, after }).unwrap_err();
             assert!(error.to_string().contains("_id"), "{error}");
         }
-        let unchanged = update(r#"{"_id": 1, "a": 1}"#, r#"{"_id": 1, "a": 1}"#);
-        assert_eq!((unchanged.command, unchanged.text), (None, None));
+        // The server keeps the identifier at the start, so another place is not a change.
+        for after in [r#"{"_id": 1, "a": 1}"#, r#"{"a": 1, "_id": 1}"#] {
+            let unchanged = update(r#"{"_id": 1, "a": 1}"#, after);
+            assert_eq!((unchanged.command, unchanged.text), (None, None), "{after}");
+        }
         let moved = update(r#"{"_id": 1, "a": 1}"#, r#"{"a": 2, "_id": 1}"#);
         assert!(arguments(&moved).contains(r#"{"$set": {"a": 2}}"#));
     }
@@ -524,8 +532,12 @@ mod tests {
         );
         assert_eq!(plan.text.unwrap(), expected);
         // The user can choose another identifier, and also null.
-        for text in ["{ a: 1, _id: 7 }", "{ _id: null }"] {
-            assert_eq!(settle(parse(text), true).unwrap(), parse(text));
+        let null = parse("{ _id: null }");
+        assert_eq!(settle(null.clone(), true).unwrap(), null);
+        // The identifier gets the place that it has on the server.
+        for is_new in [false, true] {
+            let settled = settle(parse("{ a: 1, _id: 7, b: 2 }"), is_new).unwrap();
+            assert_eq!(settled, parse("{ _id: 7, a: 1, b: 2 }"));
         }
         // An existing document cannot get another identifier.
         assert_eq!(settle(parse("{ a: 1 }"), false).unwrap(), parse("{ a: 1 }"));

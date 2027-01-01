@@ -10,7 +10,7 @@ use super::{super::shop::NOW, Collections, ID, content, id_of};
 /// Calculates the values such as `ObjectId()`, and adds the identifier to a new document. The
 /// values come from a counter, so every image of the app is equal.
 pub fn settle(content: Data, is_new: bool, next: &mut usize) -> Data {
-    let mut content = calculate(content, next);
+    let mut content = id_first(calculate(content, next));
     if let Data::Object(fields) = &mut content
         && is_new
         && field(fields, ID).is_none()

@@ -152,6 +152,21 @@ fn the_text_of_a_document_becomes_a_change(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn another_place_of_the_identifier_is_not_a_change(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_products();
+    let mut product = server.documents_of(&collection(PRODUCTS)).swap_remove(0);
+    if let Data::Object(fields) = &mut product {
+        fields.rotate_left(1);
+    }
+    desk.select_document(0, "name");
+    desk.click("edit-document");
+    desk.write_text(&product.to_text());
+    assert!(!desk.has_element("accept-value"));
+    assert_eq!(desk.pending_documents(), None);
+}
+
+#[gpui_kit::test]
 fn the_review_shows_the_identifier_of_a_new_document(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let server = desk.open_products();
