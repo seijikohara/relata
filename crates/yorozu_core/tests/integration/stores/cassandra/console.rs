@@ -19,14 +19,19 @@ const LIMIT: usize = 100;
 const SLOW: Duration = Duration::from_secs(5);
 
 /// A console with its keyspace.
-struct Shell<'a> {
+pub(super) struct Shell<'a> {
     store: &'a DataStore,
     keyspace: Option<&'a str>,
 }
 
 impl Shell<'_> {
     /// Runs one statement. A protected store gives no permission.
-    fn try_run(&self, text: &str, limit: usize, control: &Control) -> Result<Vec<Reply>, Error> {
+    pub(super) fn try_run(
+        &self,
+        text: &str,
+        limit: usize,
+        control: &Control,
+    ) -> Result<Vec<Reply>, Error> {
         let console = self.store.console();
         let commands = console.plan(text, 0..text.len());
         assert_eq!(commands.len(), 1, "{text}");
@@ -79,7 +84,7 @@ impl Shell<'_> {
     }
 }
 
-fn shell<'a>(store: &'a DataStore, keyspace: &'a str) -> Shell<'a> {
+pub(super) fn shell<'a>(store: &'a DataStore, keyspace: &'a str) -> Shell<'a> {
     Shell {
         store,
         keyspace: Some(keyspace),
@@ -225,6 +230,36 @@ fn a_large_result_ends_at_the_limit() {
         let numbers = rows.flatten().map(|row| row[0].as_integer().unwrap());
         assert!(numbers.eq(0..i64::try_from(count).unwrap()));
     }
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn several_partitions_can_have_one_order() {
+    let server = TestServer::shared();
+    let cql = server.prepare(
+        "ordered",
+        "customer text, at int, PRIMARY KEY (customer, at)",
+    );
+    for at in 0..60 {
+        let customer = if at % 2 == 0 { "a" } else { "b" };
+        cql.run(&format!(
+            "INSERT INTO ordered.t (customer, at) VALUES ('{customer}', {at})"
+        ));
+    }
+    let store = server.open();
+    let shell = shell(&store, "ordered");
+    let text = "SELECT at FROM t WHERE customer IN ('a', 'b') ORDER BY at DESC";
+    for (limit, count) in [(100, 60), (50, 50)] {
+        let replies = shell.run(&format!("{text} LIMIT {limit}"));
+        let [Reply::Rows { rows, .. }] = replies.as_slice() else {
+            panic!("{replies:?}");
+        };
+        let numbers = rows.iter().map(|row| row[0].as_integer().unwrap());
+        assert!(numbers.eq((60 - count..60).rev()), "{rows:?}");
+    }
+    // The server sorts the partitions only if it can read all rows at once.
+    let error = shell.error(text);
+    assert!(error.to_string().contains("ORDER BY"), "{error}");
 }
 
 #[test]

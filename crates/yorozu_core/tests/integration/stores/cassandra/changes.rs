@@ -188,9 +188,40 @@ fn a_static_value_belongs_to_the_partition() {
     assert_eq!(found[0].value.get("total"), Some(&data("5")));
     assert_eq!(city(0), "\"z\"");
 
-    // The old value of the partition is unknown after an insertion.
-    let value = insertion(r#"{"shop": "a", "id": 3, "city": "y"}"#);
-    assert!(apply(&store, &place, &[value]).undo.is_empty());
+    // An insertion would replace the value without a comparison.
+    for shop in ["a", "new"] {
+        let value = insertion(&format!(r#"{{"shop": "{shop}", "id": 3, "city": "y"}}"#));
+        let error = try_apply(&store, &place, &[value]).unwrap_err();
+        assert!(error.to_string().contains("city is static"), "{error}");
+    }
+    assert_eq!(city(0), "\"z\"");
+    assert_eq!(documents(&store, &place, "").len(), 2);
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_static_value_does_not_create_a_deleted_partition() {
+    let server = TestServer::shared();
+    let cql = server.prepare(
+        "gone",
+        "shop text, id int, city text static, area text static, total int, \
+         PRIMARY KEY (shop, id)",
+    );
+    cql.run("INSERT INTO gone.t (shop, id, area, total) VALUES ('a', 1, 'north', 5)");
+    let store = server.open();
+    let place = table("gone");
+    let rows = documents(&store, &place, "");
+    let after = r#"{"shop": "a", "id": 1, "city": "c", "area": "north", "total": 5}"#;
+    let change = [replace(&rows[0], after)];
+    let report = apply(&store, &place, &change);
+    assert_eq!(texts(&store, &place, "").len(), 1);
+    apply(&store, &place, &report.undo);
+    assert_eq!(documents(&store, &place, ""), rows);
+
+    cql.run("DELETE FROM gone.t WHERE shop = 'a'");
+    let error = try_apply(&store, &place, &change).unwrap_err();
+    assert!(matches!(error, Error::Conflict(_)), "{error:?}");
+    assert_eq!(documents(&store, &place, ""), []);
 }
 
 #[test]
@@ -344,9 +375,10 @@ fn a_canceled_change_has_an_unknown_result() {
         let report = report.unwrap();
         assert_eq!(report.applied, 1);
         assert!(
-            matches!(report.failure, Some(Error::Incomplete(_))),
+            matches!(report.failure, Some(Error::Unclear(_))),
             "{report:?}"
         );
+        assert_eq!(report.refused, Some(1));
         assert_eq!(report.undo.len(), 1);
     });
     // The third change did not start.
