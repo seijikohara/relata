@@ -41,8 +41,10 @@ pub(super) struct Origin {
 impl Origin {
     /// Follows a new document that the server has now.
     pub fn follow(&mut self, new: &Data, stored: Arc<Document>) {
+        // The server can store a field without a value as the null.
+        let filled = |value: Option<&Data>| value.filter(|value| **value != Data::Null).cloned();
         let fields = stored.fields().iter();
-        let fields = fields.filter(|(name, value)| !is_same(Some(value), new.get(name)));
+        let fields = fields.filter(|(name, value)| filled(Some(value)) != filled(new.get(name)));
         self.server_values = fields.map(|(name, _)| name.clone()).collect();
         self.before = Some(stored);
     }
@@ -56,8 +58,13 @@ impl Origin {
         };
         for (position, (name, stored)) in before.fields().iter().enumerate() {
             let written = fields.iter().position(|(other, _)| other == name);
-            let own = written.map(|index| &fields[index].1);
-            if !self.server_values.contains(name) || !is_same(own, self.value.get(name)) {
+            let opened = self.value.get(name);
+            let is_changed = match written.map(|index| &fields[index].1) {
+                // The user can remove a null, because the field has no value.
+                None => opened.is_some_and(|value| *value != Data::Null),
+                own => own != opened,
+            };
+            if is_changed || !self.server_values.contains(name) {
                 continue;
             }
             match written {
@@ -67,13 +74,6 @@ impl Origin {
         }
         value
     }
-}
-
-/// Compares two values of a field. A new document without a field is the same as one with the null,
-/// because a server can store both in the same way.
-fn is_same(one: Option<&Data>, other: Option<&Data>) -> bool {
-    let value = |value: Option<&Data>| value.filter(|value| **value != Data::Null).cloned();
-    value(one) == value(other)
 }
 
 impl DocumentsTab {
@@ -541,12 +541,12 @@ mod tests {
                 r#"{"id": 1, "name": "Books", "city": "Nara"}"#,
                 r#"{"id": 1, "name": "Books", "city": "Nara"}"#,
             ),
-            // A new document with the null has no value.
             (
                 r#"{"id": 1, "name": "Books"}"#,
                 r#"{"id": 1, "name": "Books", "city": null}"#,
-                r#"{"id": 1, "name": "Books", "city": "Osaka"}"#,
+                r#"{"id": 1, "name": "Books", "city": null}"#,
             ),
+            // The null of the new document was no value.
             (
                 r#"{"id": 1, "city": null, "name": "Books"}"#,
                 r#"{"id": 1, "city": null, "name": "Maps"}"#,
