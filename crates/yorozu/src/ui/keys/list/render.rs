@@ -29,7 +29,7 @@ use crate::{
     theme::{BODY, CAPTION, connection_color, pending_color},
     ui::{
         changes::period,
-        elements::{caption, quiet_icon, tag},
+        elements::{button_caption, button_tag, open_state, quiet_icon},
         keys::{
             KeysTab,
             scan::now,
@@ -79,11 +79,12 @@ fn kind_color(kind: KeyKind, cx: &App) -> Hsla {
     connection_color(number, cx)
 }
 
-/// Shows a type with a word and a color.
+/// Shows a type with a word and a color. VoiceOver does not read the short word. The caller adds
+/// the name of the type to an element.
 pub fn kind_mark(kind: KeyKind, cx: &App) -> Tag {
     let color = kind_color(kind, cx);
     let word: SharedString = kind_word(&kind).to_owned().into();
-    tag(word, color)
+    button_tag(word, color)
         .justify_center()
         .min_w(MARK_WIDTH)
         .max_w(MAX_MARK_WIDTH)
@@ -218,8 +219,12 @@ impl KeysTab {
                     "key-rows",
                     self.rows.len(),
                     cx.processor(move |this, range: Range<usize>, _, cx| {
+                        let cursor = this.cursor_position();
                         range
-                            .map(|position| this.render_row(position, has_focus, cx))
+                            .map(|position| {
+                                let is_cursor = cursor == Some(position);
+                                this.render_row(position, is_cursor, has_focus, cx)
+                            })
                             .collect()
                     }),
                 )
@@ -231,13 +236,20 @@ impl KeysTab {
             .into_any_element()
     }
 
-    fn render_row(&self, position: usize, has_focus: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Shows a row. A new key and an ended key can have the same name, so the position selects
+    /// the row of the cursor.
+    fn render_row(
+        &self,
+        position: usize,
+        is_cursor: bool,
+        has_focus: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(row) = self.rows.get(position) else {
             return div().into_any_element();
         };
         let id = self.row_id(row);
         let is_selected = self.selection.contains(&id);
-        let is_cursor = self.selection.cursor() == Some(&id);
         let (content, label, depth, is_open) = self.render_row_content(row, cx);
         let theme = cx.theme();
         let border = if is_cursor && has_focus {
@@ -249,7 +261,10 @@ impl KeysTab {
             .role(Role::TreeItem)
             .aria_level(depth + 1)
             .aria_selected(is_selected)
-            .when_some(is_open, |this, is_open| this.aria_expanded(is_open))
+            .when_some(is_open, |this, is_open| {
+                this.aria_expanded(is_open)
+                    .aria_description(open_state(is_open))
+            })
             .when(is_cursor, |this| this.aria_active_descendant())
             .w_full()
             .h(px(ROW_HEIGHT))
@@ -337,7 +352,7 @@ impl KeysTab {
                             .font_medium()
                             .child(name.clone()),
                     )
-                    .child(caption(count.clone(), cx).flex_none());
+                    .child(button_caption(count.clone(), cx).flex_none());
                 return (
                     content.into_any_element(),
                     format!("{name}, {count}"),
@@ -353,9 +368,14 @@ impl KeysTab {
             ListRow::Created(name) => {
                 let kind = self.pending.created(name).map(|(items, _)| items.kind());
                 let text = shorten(&name.0);
+                let mut label = text.to_string();
+                if let Some(kind) = kind {
+                    label.push_str(&format!(", {}", kind.name()));
+                }
+                label.push_str(", new");
                 let content = line(0)
                     .children(kind.map(|kind| kind_mark(kind, cx)))
-                    .child(div().flex_1().min_w_0().truncate().child(text.clone()))
+                    .child(div().flex_1().min_w_0().truncate().child(text))
                     .child(
                         div()
                             .flex_none()
@@ -363,7 +383,7 @@ impl KeysTab {
                             .text_color(pending_color(cx))
                             .child("New"),
                     );
-                return (content.into_any_element(), format!("{text}, new"), 0, None);
+                return (content.into_any_element(), label, 0, None);
             }
         };
         let entry = &key.entry;
@@ -386,7 +406,7 @@ impl KeysTab {
             label.push_str(&part);
         }
         let column = |width: f32, text: Option<String>| {
-            caption(text.unwrap_or_default(), cx)
+            button_caption(text.unwrap_or_default(), cx)
                 .flex_none()
                 .w(px(width))
                 .text_right()

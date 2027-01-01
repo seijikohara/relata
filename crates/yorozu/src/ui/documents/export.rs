@@ -1,5 +1,7 @@
 //! The sheet that writes the documents into a file.
 
+mod kind;
+
 use std::{
     collections::HashSet,
     fs::File,
@@ -28,18 +30,20 @@ use gpui_kit::{
 };
 use tempfile::{Builder, NamedTempFile};
 use yorozu_core::{
-    Column, Control, Data, DataStore, DocumentQuery, Error, Exporter, Format, Kind, Mark, Place,
-    StoreKind, Value, flush,
+    Column, Control, Data, DataStore, Document, DocumentQuery, Error, Exporter, Format, Kind, Mark,
+    Place, StoreKind, Value, flush,
 };
 
-use super::{DocumentsTab, documents, json};
+use kind::FileKind;
+
+use super::{DocumentsTab, columns::has_key_fields, documents, json};
 use crate::{
     assets::IconName,
     format,
     theme::BODY,
     ui::{
         dialogs::{Explanation, choice, form},
-        elements::boxed_alert,
+        elements::{boxed_alert, readable},
         notices,
     },
 };
@@ -69,71 +73,6 @@ struct Source {
     query: DocumentQuery,
     /// Whether JSON has the canonical form, which keeps the types of the numbers of MongoDB.
     is_canonical: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FileKind {
-    Json,
-    Lines,
-    Csv,
-}
-
-impl FileKind {
-    const ALL: [Self; 3] = [Self::Json, Self::Lines, Self::Csv];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Json => "JSON",
-            Self::Lines => "NDJSON",
-            Self::Csv => "CSV",
-        }
-    }
-
-    fn extension(self) -> &'static str {
-        match self {
-            Self::Json => "json",
-            Self::Lines => "ndjson",
-            Self::Csv => "csv",
-        }
-    }
-
-    /// Returns whether JSON can keep the types of the numbers.
-    fn has_canonical_form(self, store: StoreKind) -> bool {
-        self != Self::Csv && store == StoreKind::MongoDb
-    }
-
-    fn explanation(self, store: StoreKind) -> &'static str {
-        match (self, store) {
-            (Self::Csv, StoreKind::Neo4j) => {
-                "A column for each property. Lists are JSON. A missing property is empty. A \
-                 property with the name of another column starts with “properties.”, such as \
-                 properties.type."
-            }
-            (Self::Csv, _) => {
-                "A column for each outer field. Lists and documents are JSON. A field without a \
-                 value and null are both empty."
-            }
-            (Self::Json, StoreKind::MongoDb) => {
-                "One array. The types of MongoDB have the names of Extended JSON, such as $oid."
-            }
-            (Self::Lines, StoreKind::MongoDb) => {
-                "One document in each line. The types of MongoDB have the names of Extended JSON, \
-                 such as $oid."
-            }
-            (Self::Json, StoreKind::Search) => {
-                "One array. A document starts with _id. A document of an alias or of a data \
-                 stream starts with _index."
-            }
-            (Self::Lines, StoreKind::Search) => {
-                "One document in each line. A document starts with _id. A document of an alias or \
-                 of a data stream starts with _index."
-            }
-            (Self::Json, _) => "One array. The types of Neo4j, such as dates, are texts.",
-            (Self::Lines, _) => {
-                "One object in each line. The types of Neo4j, such as dates, are texts."
-            }
-        }
-    }
 }
 
 enum State {
@@ -197,7 +136,7 @@ fn read_all(
     source: &Source,
     control: &Control,
     on_progress: &mut dyn FnMut(u64),
-    mut accept: impl FnMut(&Data) -> Result<(), Error>,
+    mut accept: impl FnMut(&Document) -> Result<(), Error>,
 ) -> Result<u64, Error> {
     let documents = documents(&source.store)?;
     let mut next: Option<Mark> = None;
@@ -205,7 +144,7 @@ fn read_all(
     loop {
         let page = documents.page(&source.place, &source.query, next.as_ref(), control)?;
         for document in &page.documents {
-            accept(&document.value)?;
+            accept(document)?;
         }
         count += page.documents.len() as u64;
         on_progress(count);
@@ -236,6 +175,7 @@ fn write_json(
         writer.write_all(b"[").map_err(failed)?;
     }
     let count = read_all(source, control, on_progress, |document| {
+        let document = &document.value;
         let line = if source.is_canonical {
             json::write(&json::canonical(document), store)
         } else {
@@ -284,11 +224,26 @@ fn outer_fields(document: &Data) -> Vec<(String, Data)> {
     fields
 }
 
+/// Moves the names of the key to the start. The other names get the order of the alphabet, because
+/// the items of a table can have other attributes than the first one.
+fn arrange(names: &mut [String], keys: &[String]) {
+    let position = |name: &String| keys.iter().position(|key| key == name);
+    names.sort_by(|one, other| {
+        let parts = |name| position(name).unwrap_or(keys.len());
+        parts(one).cmp(&parts(other)).then_with(|| one.cmp(other))
+    });
+}
+
 /// Returns the value for a cell of a CSV file.
 fn cell(value: &Data, store: StoreKind) -> Value {
     match value {
         Data::Number(number) => Value::Decimal(number.clone()),
         Data::Array(_) | Data::Object(_) => Value::Json(json::write(value, store)),
+        Data::Typed(typed)
+            if has_key_fields(store) && matches!(typed.arguments.as_slice(), [Data::Array(_)]) =>
+        {
+            Value::Json(json::write(value, store))
+        }
         value => value.cell(),
     }
 }
@@ -306,11 +261,17 @@ fn write_table(
     let folder = path.parent().unwrap_or(Path::new("."));
     // The system deletes a file without a name after the app closes it.
     let mut waiting: File = tempfile::tempfile_in(folder).map_err(failed)?;
+    let store = source.store.kind();
+    let mut keys: Vec<String> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut known: HashSet<String> = HashSet::new();
     let mut writer = BufWriter::new(&waiting);
     let count = read_all(source, control, on_progress, |document| {
-        let fields = outer_fields(document);
+        let fields = outer_fields(&document.value);
+        if keys.is_empty() && has_key_fields(store) {
+            let key = document.id.fields().into_iter().flatten();
+            keys.extend(key.map(|(name, _)| name.clone()));
+        }
         for (name, _) in &fields {
             if !known.contains(name) {
                 known.insert(name.clone());
@@ -321,6 +282,9 @@ fn write_table(
     })?;
     writer.flush().map_err(failed)?;
     drop(writer);
+    if has_key_fields(store) {
+        arrange(&mut names, &keys);
+    }
     waiting.rewind().map_err(failed)?;
 
     let columns: Vec<Column> = names
@@ -331,7 +295,6 @@ fn write_table(
             kind: Kind::Text,
         })
         .collect();
-    let store = source.store.kind();
     let mut exporter =
         Exporter::new(&Format::Csv, &columns, BufWriter::new(file.as_file())).map_err(failed)?;
     for line in BufReader::new(waiting).lines() {
@@ -481,7 +444,7 @@ impl Export {
                     div()
                         .flex_1()
                         .text_size(BODY)
-                        .child(format!("{count} read")),
+                        .child(readable(format!("{count} read"))),
                 )
                 .child(
                     Button::new("stop-export")
@@ -527,8 +490,9 @@ impl Render for Export {
             Field::new()
                 .label_indent(false)
                 .child(keep_types)
-                .description(effect)
+                .description_fn(move |_, _| readable(effect))
         });
+        let explanation = self.kind.explanation(store);
         let formats = choice(
             "format",
             "Format",
@@ -554,7 +518,7 @@ impl Render for Export {
                         Field::new()
                             .label("Format")
                             .child(formats)
-                            .description(self.kind.explanation(store)),
+                            .description_fn(move |_, _| readable(explanation)),
                     )
                     .children(types),
             )
@@ -657,5 +621,22 @@ mod tests {
         );
         let id = Data::typed("ObjectId", [Data::text("67")]);
         assert_eq!(cell(&id, StoreKind::MongoDb), Value::Text("67".to_owned()));
+        let set = Data::typed("NumberSet", [Data::Array(vec![Data::integer(1)])]);
+        assert_eq!(
+            cell(&set, StoreKind::DynamoDb),
+            Value::Json("[1]".to_owned())
+        );
+        let id = Data::typed("UUID", [Data::text("67")]);
+        assert_eq!(
+            cell(&id, StoreKind::Cassandra),
+            Value::Text("67".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_key_is_the_start_of_a_line() {
+        let mut names = ["a", "sort", "id", "c", "b"].map(str::to_owned);
+        arrange(&mut names, &["sort".to_owned(), "id".to_owned()]);
+        assert_eq!(names, ["sort", "id", "a", "b", "c"]);
     }
 }

@@ -127,6 +127,41 @@ fn the_change_of_another_user_stops_the_changes(cx: &mut TestAppContext) {
     assert!(desk.unfinished_work().is_some());
 }
 
+#[gpui_kit::test]
+fn the_review_names_the_tables_that_lose_values(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    // The first table opens the connection.
+    desk.open("staging", "customers");
+    for statement in [
+        "CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT)",
+        "CREATE TABLE members (id INTEGER PRIMARY KEY, team INTEGER \
+         REFERENCES teams ON UPDATE SET NULL, old_team INTEGER \
+         REFERENCES teams ON UPDATE SET NULL)",
+        "CREATE TABLE badges (id INTEGER PRIMARY KEY, team INTEGER \
+         REFERENCES teams ON DELETE CASCADE ON UPDATE CASCADE)",
+        "INSERT INTO teams VALUES (1, 'Blue')",
+    ] {
+        desk.stored("staging", statement);
+    }
+    desk.open("staging", "teams");
+    let warning = |tables| {
+        Some(format!(
+            "The database also changes rows of {tables}. Yorozu cannot undo that."
+        ))
+    };
+    for (column, value, expected) in [(1, "Red", None), (0, "2", warning("members"))] {
+        desk.edit(0, column, value);
+        desk.press("cmd-s");
+        assert_eq!(desk.alert("side-effects"), expected);
+        desk.click("cancel-changes");
+        desk.press("cmd-z");
+    }
+    desk.select(0, 0);
+    desk.press("cmd-backspace");
+    desk.press("cmd-s");
+    assert_eq!(desk.alert("side-effects"), warning("badges"));
+}
+
 /// The ways to close a sheet with the keyboard and the pointer.
 fn try_to_close(window: &mut Window, cx: &mut App) {
     window.press("escape", cx);

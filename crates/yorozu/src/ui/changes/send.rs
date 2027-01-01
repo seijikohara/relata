@@ -1,6 +1,6 @@
 //! The requests of the sheet to the server.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 use gpui_kit::SharedString;
 use yorozu_core::{ChangeReport, Control, Error};
@@ -18,7 +18,7 @@ pub struct Outcome<C> {
 
 /// A change of content that another user changed too.
 pub struct Conflict {
-    /// The position of the change.
+    /// The position of the change among all changes of the attempt.
     pub position: usize,
     /// The present content, or why Yorozu could not read it.
     pub current: Result<Current, SharedString>,
@@ -36,37 +36,50 @@ pub fn send<S: Subject>(
         .and_then(|permit| subject.apply(store, &request.changes, permit, control));
     let report = result.unwrap_or_else(|error| ChangeReport {
         applied: 0,
+        // A server without a transaction stops at the first change.
+        refused: (!is_atomic && is_refusal(&error)).then_some(0),
         failure: Some(error),
         undo: Vec::new(),
     });
     let conflicts = match report.failure {
         Some(Error::Conflict(_)) => {
-            // Only a server without a transaction tells which change failed.
-            let end = if is_atomic {
-                EXAMINED_CHANGES
-            } else {
-                report.applied + 1
+            let positions = match report.refused {
+                // Without a transaction, the server stops at the refused change. A transaction
+                // has one cause, but the other changes can have a conflict too.
+                Some(position) if !is_atomic || position >= EXAMINED_CHANGES => {
+                    position..position + 1
+                }
+                _ => report.applied..report.applied + EXAMINED_CHANGES,
             };
-            find_conflicts(request, report.applied, end, control)
+            find_conflicts(request, positions, report.refused, control)
         }
         _ => Vec::new(),
     };
     Outcome { report, conflicts }
 }
 
-/// Reads the present content for some changes. The positions start after the changes that
-/// the server performed.
+/// Returns whether an error can have its cause in a change. The other errors occur before the
+/// server receives a change, or do not tell whether the server performed it.
+pub fn is_refusal(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Conflict(_) | Error::NotPossible(_) | Error::Server(_)
+    )
+}
+
+/// Reads the present content for the changes at some positions. `refused` is the position of the
+/// change that the server refused, if the server names it.
 fn find_conflicts<S: Subject>(
     request: &Request<S>,
-    start: usize,
-    end: usize,
+    positions: Range<usize>,
+    refused: Option<usize>,
     control: &Control,
 ) -> Vec<Conflict> {
     let (store, subject) = (&*request.store, &request.subject);
     let mut examined = HashSet::new();
     let mut conflicts = Vec::new();
-    let changes = request.changes.iter().take(end).skip(start);
-    for (position, change) in changes.enumerate() {
+    let changes = request.changes.iter().enumerate();
+    for (position, change) in changes.take(positions.end).skip(positions.start) {
         // The second change of the same content expects the result of the first one, which
         // the server does not have.
         let targets = subject.targets(change);
@@ -75,7 +88,7 @@ fn find_conflicts<S: Subject>(
         if !is_first {
             continue;
         }
-        let current = match subject.current(store, change, control) {
+        let current = match subject.current(store, change, refused == Some(position), control) {
             Ok(None) => continue,
             Ok(Some(Current::Values(values))) if values.is_empty() => continue,
             Ok(Some(current)) => Ok(current),

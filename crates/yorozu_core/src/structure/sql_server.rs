@@ -187,10 +187,14 @@ impl Catalog for SqlServer {
         )
     }
 
-    fn foreign_keys(&self, schema: &str, table: Option<&str>) -> String {
-        let condition = |id: &str| match table {
-            Some(table) => format!("f.{id} = {}", object_id(schema, table)),
-            None => format!("OBJECT_SCHEMA_NAME(f.{id}) = {}", literal(schema)),
+    fn foreign_keys(&self, schema: &str, tables: &[&str]) -> String {
+        let ids: Vec<String> = tables
+            .iter()
+            .map(|table| object_id(schema, table))
+            .collect();
+        let condition = |id: &str| match ids.as_slice() {
+            [] => format!("OBJECT_SCHEMA_NAME(f.{id}) = {}", literal(schema)),
+            ids => format!("f.{id} IN ({})", ids.join(", ")),
         };
         let (source, target) = (
             condition("parent_object_id"),
@@ -320,13 +324,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_references_belong_to_a_table_or_to_a_schema() {
-        let of_table = SqlServer.foreign_keys("dbo", Some("it's"));
-        assert!(of_table.contains(
-            "WHERE f.parent_object_id = OBJECT_ID(N'[dbo].[it''s]') \
-             OR f.referenced_object_id = OBJECT_ID(N'[dbo].[it''s]') ORDER BY"
-        ));
-        let of_schema = SqlServer.foreign_keys("dbo", None);
+    fn the_references_belong_to_tables_or_to_a_schema() {
+        let of_tables = SqlServer.foreign_keys("dbo", &["it's", "b"]);
+        let ids = "(OBJECT_ID(N'[dbo].[it''s]'), OBJECT_ID(N'[dbo].[b]'))";
+        assert!(of_tables.contains(&format!(
+            "WHERE f.parent_object_id IN {ids} OR f.referenced_object_id IN {ids} ORDER BY"
+        )));
+        let of_schema = SqlServer.foreign_keys("dbo", &[]);
         assert!(of_schema.contains(
             "WHERE OBJECT_SCHEMA_NAME(f.parent_object_id) = N'dbo' \
              OR OBJECT_SCHEMA_NAME(f.referenced_object_id) = N'dbo' ORDER BY"

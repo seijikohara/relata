@@ -7,7 +7,7 @@ use yorozu_core::{Data, Document, DocumentChange, StoreKind};
 
 use super::{
     DocumentsTab,
-    columns::{ADDRESS, Column, ID},
+    columns::{ADDRESS, Column, has_key_fields},
     documents,
     edits::Origin,
     grid::Row,
@@ -109,19 +109,20 @@ impl DocumentsTab {
                  one."
                     .into(),
             ),
-            Column::Field(name)
-                if !matches!(row.key, Key::New(_)) && self.identifies(name) && !self.is_graph() =>
+            Column::Key(name) | Column::Field(name)
+                if !matches!(row.key, Key::New(_)) && self.identifies(column?) =>
             {
                 let stored = self.stored(&row.key)?;
                 self.identifier_refusal(&stored, name)
             }
-            Column::Field(_) => None,
+            Column::Key(_) | Column::Field(_) => None,
         }
     }
 
     /// Returns whether a field identifies a document. A search engine has more such fields.
-    fn identifies(&self, name: &str) -> bool {
-        name == ID || (self.store.kind() == StoreKind::Search && ADDRESS.contains(&name))
+    fn identifies(&self, column: &Column) -> bool {
+        let is_address = |name: &str| ADDRESS.contains(&name);
+        column.is_key() || (self.store.kind() == StoreKind::Search && is_address(column.title()))
     }
 
     /// Asks the store why a field that identifies a document cannot change.
@@ -161,7 +162,10 @@ impl DocumentsTab {
         }
         let (origin, column) = (field.origin.clone(), field.column.clone());
         let model = self.model(&origin, &column, cx);
-        let result = values::read_field(&text, model.as_ref()).and_then(|value| {
+        // DynamoDB and Cassandra keep the type of a number without a decimal point.
+        let has_floating_type = !has_key_fields(self.store.kind());
+        let value = values::read_field(&text, model.as_ref(), has_floating_type);
+        let result = value.and_then(|value| {
             let name = column.sort_name().unwrap_or_default();
             self.set_value(&origin, name, Some(value), window, cx)
         });
@@ -226,7 +230,9 @@ impl DocumentsTab {
         let field = self.field.as_ref()?;
         let row = self.position(&field.origin.key, cx)?;
         let columns = self.content.columns.list();
-        let column = columns.iter().position(|column| *column == field.column)?;
+        let column = columns
+            .iter()
+            .position(|column| column.is_same(&field.column))?;
         Some((row, column))
     }
 

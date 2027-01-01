@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         alert::AlertVariant,
@@ -29,7 +29,10 @@ use crate::{
     assets::IconName,
     format,
     theme::{BODY, CAPTION, connection_color},
-    ui::elements::{alert, bar_end, caption, code_editor, empty, reading, tag, top_bar},
+    ui::elements::{
+        alert, bar_end, button_caption, button_tag, caption, code_editor, empty, readable, reading,
+        top_bar,
+    },
 };
 
 const EDITOR_HEIGHT: f32 = 96.;
@@ -100,6 +103,7 @@ impl CompareTab {
         Button::new(("compare-connection", side))
             .outline()
             .small()
+            .accessibility_label(label.clone())
             .child(
                 h_flex()
                     .gap_2()
@@ -318,7 +322,7 @@ impl CompareTab {
                         div()
                             .text_size(BODY)
                             .font_semibold()
-                            .child(result::summary(comparison, names)),
+                            .child(readable(result::summary(comparison, names))),
                     )
                     .children(ignored.map(|text| caption(text, cx))),
             )
@@ -364,13 +368,18 @@ impl CompareTab {
 /// Explains the two values in a changed cell.
 fn render_legend(names: &[String; 2], cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let entry = |color: Hsla, text: &str| div().text_color(color).child(text.to_owned());
+    let entry = |color: Hsla, place: &'static str, name: &str| {
+        div()
+            .id(place)
+            .text_color(color)
+            .child(readable(format!("{place}: {name}")))
+    };
     h_flex()
         .flex_none()
         .gap_3()
         .text_size(CAPTION)
-        .child(entry(theme.red, &format!("Above: {}", names[0])))
-        .child(entry(theme.green, &format!("Below: {}", names[1])))
+        .child(entry(theme.red, "Above", &names[0]))
+        .child(entry(theme.green, "Below", &names[1]))
 }
 
 /// Shows the differences between the definitions.
@@ -382,29 +391,49 @@ fn render_structure(structure: &TableComparison, names: &[String; 2], cx: &App) 
     let lines = result::structure_lines(structure);
     div()
         .id("structure-differences")
+        .role(Role::List)
+        .aria_label("Structure")
         .size_full()
         .overflow_y_scroll()
-        .children(lines.iter().map(|line| render_line(line, names, cx)))
+        .children(
+            lines
+                .iter()
+                .enumerate()
+                .map(|(index, line)| render_line(index, line, names, cx)),
+        )
         .into_any_element()
 }
 
-fn render_line(line: &StructureLine, names: &[String; 2], cx: &App) -> impl IntoElement + use<> {
+fn render_line(
+    index: usize,
+    line: &StructureLine,
+    names: &[String; 2],
+    cx: &App,
+) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let (label, color) = match line.side {
         Some(Side::Left) => (format!("Only in {}", names[0]), theme.red),
         Some(Side::Right) => (format!("Only in {}", names[1]), theme.green),
         None => ("Changed".to_owned(), theme.blue),
     };
+    let spoken = line.values.iter().map(|(property, left, right)| {
+        format!("{property}, {}: {left}, {}: {right}", names[0], names[1])
+    });
+    let spoken = spoken.collect::<Vec<_>>().join("\n");
     let values = line.values.iter().map(|(property, left, right)| {
         h_flex()
             .gap_2()
             .text_size(CAPTION)
-            .child(caption(*property, cx))
+            .child(button_caption(*property, cx))
             .child(div().text_color(theme.red).child(left.clone()))
-            .child(caption("→", cx))
+            .child(button_caption("→", cx))
             .child(div().text_color(theme.green).child(right.clone()))
     });
     h_flex()
+        .id(("difference", index))
+        .role(Role::ListItem)
+        .aria_label(format!("{}, {label}", line.title()))
+        .when(!spoken.is_empty(), |this| this.aria_description(spoken))
         .items_start()
         .gap_3()
         .px_4()
@@ -412,7 +441,7 @@ fn render_line(line: &StructureLine, names: &[String; 2], cx: &App) -> impl Into
         .border_b_1()
         .border_color(theme.border)
         .text_size(BODY)
-        .child(caption(line.part, cx).flex_none().w(px(PART_WIDTH)))
+        .child(button_caption(line.part, cx).flex_none().w(px(PART_WIDTH)))
         .child(
             v_flex()
                 .flex_1()
@@ -421,7 +450,7 @@ fn render_line(line: &StructureLine, names: &[String; 2], cx: &App) -> impl Into
                 .child(div().font_medium().child(line.name.clone()))
                 .children(values),
         )
-        .child(tag(label, color))
+        .child(button_tag(label, color))
 }
 
 impl Render for CompareTab {

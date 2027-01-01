@@ -45,6 +45,7 @@ impl Neo4jStore {
         Ok(ChangeReport {
             applied: changes.len(),
             failure: None,
+            refused: None,
             undo: undo(changes, &results),
         })
     }

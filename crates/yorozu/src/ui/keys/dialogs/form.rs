@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use yorozu_core::{Data, KeyChange, KeyItems, KeyKind, KeyName, StreamEntry};
 
-use super::EXPIRY_EXAMPLE;
+use super::{EXPIRY_EXAMPLE, explained};
 use crate::ui::{
     dialogs::{choice, form, input_field},
     keys::{KeysTab, bytes, edits::score, json, period},
@@ -200,6 +200,7 @@ impl Form {
                     field: field.clone(),
                     before: None,
                     after: Some(value),
+                    source: None,
                 };
                 (change, field)
             }
@@ -229,9 +230,13 @@ impl Form {
         // A field without a text is not wrong yet.
         let is_empty = input.read(cx).value().is_empty();
         let problem = problem.filter(|(at, _)| *at == place && !is_empty);
-        input_field(label, Input::new(input))
-            .description(explanation)
-            .when_some(problem, |field, (_, problem)| field.error(problem.clone()))
+        let problem = problem.map(|(_, problem)| problem.clone());
+        explained(
+            input_field(label, Input::new(input)),
+            label,
+            explanation,
+            problem,
+        )
     }
 
     fn render_kinds(&self, cx: &mut Context<Self>) -> Field {
@@ -286,13 +291,9 @@ impl Form {
                 let text = Textarea::new(&self.text)
                     .h(px(TEXT_HEIGHT))
                     .aria_label("Value");
-                vec![
-                    Field::new()
-                        .label("Value")
-                        .child(text)
-                        .description(explanation)
-                        .when_some(problem, |field, (_, problem)| field.error(problem.clone())),
-                ]
+                let problem = problem.map(|(_, problem)| problem.clone());
+                let field = Field::new().label("Value").child(text);
+                vec![explained(field, "Value", explanation, problem)]
             }
             KeyKind::List | KeyKind::Set | KeyKind::Unknown(_) | KeyKind::Hidden => {
                 vec![input("Value", first, Place::First, bytes::HINT)]

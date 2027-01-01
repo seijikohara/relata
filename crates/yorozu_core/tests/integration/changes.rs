@@ -5,7 +5,7 @@ use yorozu_core::{
 };
 
 use crate::{
-    servers::{rows, write},
+    servers::{rows, value, write},
     shared::structure,
 };
 
@@ -390,4 +390,47 @@ pub fn check_missing_values(connection: &Connection) {
     assert_eq!(read(connection, &table), new);
     session.apply(undo, &Control::default()).unwrap();
     assert_eq!(rows(session, "SELECT 1 FROM chosen"), [] as [Row; 0]);
+}
+
+/// A new key also changes the rows of other tables. Some of the tables have no reference to
+/// the table with the key.
+pub fn check_new_keys(connection: &Connection) {
+    let session = connection.main();
+    let reference = "person int, FOREIGN KEY (person) REFERENCES";
+    for statement in [
+        "CREATE TABLE people (id int NOT NULL PRIMARY KEY)".to_owned(),
+        format!("CREATE TABLE orders ({reference} people (id) ON UPDATE SET NULL)"),
+        "CREATE TABLE members (person int NOT NULL PRIMARY KEY, \
+         FOREIGN KEY (person) REFERENCES people (id) ON UPDATE CASCADE)"
+            .to_owned(),
+        format!("CREATE TABLE badges ({reference} members (person) ON UPDATE SET NULL)"),
+        format!("CREATE TABLE visits ({reference} members (person) ON UPDATE CASCADE)"),
+    ] {
+        write(session, &statement);
+    }
+    for table in ["people", "orders", "members", "badges", "visits"] {
+        write(session, &format!("INSERT INTO {table} VALUES (1)"));
+    }
+    let table = structure(connection, "people");
+    let mut changes = ChangeSet::new(connection.engine(), &table).unwrap();
+    let first = vec![Value::Integer(1)];
+    changes.set(&first, 0, Value::Integer(2)).unwrap();
+    let effects = changes.side_effects();
+    let names: Vec<&str> = effects.iter().map(|key| key.table.name.as_str()).collect();
+    assert_eq!(names, ["orders", "badges"]);
+
+    let people = || {
+        ["orders", "badges", "members", "visits"]
+            .map(|table| value(session, &format!("SELECT person FROM {table}")))
+    };
+    let all = |person: i128| {
+        let person = Value::Integer(person);
+        [Value::Null, Value::Null, person.clone(), person]
+    };
+    let result = session.apply_changes(&changes, &Control::default());
+    let undo = result.unwrap().undo.unwrap();
+    assert_eq!(people(), all(2));
+    // The review names exactly the tables that stay different after the undo.
+    session.apply(undo, &Control::default()).unwrap();
+    assert_eq!(people(), all(1));
 }

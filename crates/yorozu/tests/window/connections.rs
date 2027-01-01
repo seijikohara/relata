@@ -1,5 +1,7 @@
 //! The settings of the connections, and the work that ends with a connection.
 
+mod cassandra;
+mod dynamodb;
 mod search;
 
 use gpui_kit::{ClipboardItem, component::WindowExt as _, point, px};
@@ -219,6 +221,58 @@ impl Desk<'_> {
             let connections = self.shell.read(cx).connections().read(cx);
             connections.entries().last().unwrap().saved.clone()
         })
+    }
+}
+
+/// The controls of the dialog before the last field, and some more.
+const CONTROLS: usize = 40;
+
+impl Desk<'_> {
+    /// Returns the example in a field. The result is `None` if the dialog has no such field.
+    fn example(&mut self, name: &str) -> Option<String> {
+        let tree = self.accessibility_tree();
+        let mut nodes = tree["nodes"].as_object()?.values();
+        let aria = nodes.find_map(|node| {
+            let aria = &node["aria"];
+            (aria["label"] == name && aria["placeholder"].is_string()).then_some(aria)
+        })?;
+        Some(aria["placeholder"].as_str()?.to_owned())
+    }
+
+    /// Returns whether VoiceOver has a choice between values with the name.
+    fn has_choice(&mut self, name: &str) -> bool {
+        let tree = self.accessibility_tree();
+        let mut nodes = tree["nodes"].as_object().unwrap().values();
+        nodes.any(|node| node["aria"]["label"] == name && node["aria"]["role"] == "Group")
+    }
+
+    /// Gives the focus to a field.
+    fn focus_field(&mut self, name: &str) {
+        for _ in 0..CONTROLS {
+            let tree = self.accessibility_tree();
+            let focus = tree["gpui_focus"].as_str().unwrap_or_default();
+            if tree["nodes"][focus]["aria"]["label"] == name {
+                return;
+            }
+            self.press("tab");
+        }
+        panic!("the key Tab does not reach {name}");
+    }
+
+    /// Replaces the text of a field.
+    fn fill_field(&mut self, name: &str, text: &str) {
+        self.focus_field(name);
+        self.press("cmd-a");
+        self.press("backspace");
+        if !text.is_empty() {
+            self.write(text);
+        }
+    }
+
+    /// Returns the text of a field.
+    fn field_text(&mut self, name: &str) -> String {
+        self.focus_field(name);
+        self.focused_text().expect("the field has a text")
     }
 }
 

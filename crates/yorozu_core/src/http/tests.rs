@@ -140,6 +140,32 @@ fn a_connection_serves_several_requests() {
 }
 
 #[test]
+fn only_an_unusual_port_is_a_part_of_the_host() {
+    let verified = Tls::Verified { ca_file: None };
+    for (name, port, tls, expected) in [
+        ("db.example", 443, verified.clone(), "db.example"),
+        ("db.example", 443, Tls::Unverified, "db.example"),
+        ("db.example", 80, Tls::Off, "db.example"),
+        ("db.example", 443, Tls::Off, "db.example:443"),
+        ("db.example", 80, verified.clone(), "db.example:80"),
+        ("db.example", 9200, verified, "db.example:9200"),
+        ("db.example", 7474, Tls::Off, "db.example:7474"),
+        ("::1", 9200, Tls::Off, "[::1]:9200"),
+        ("::1", 443, Tls::Unverified, "[::1]"),
+    ] {
+        let server = Server {
+            host: name.to_owned(),
+            port,
+            user: String::new(),
+            database: None,
+            tls,
+            tunnel: None,
+        };
+        assert_eq!(host(&server), expected);
+    }
+}
+
+#[test]
 fn a_password_does_not_appear_in_the_debug_text() {
     let text = format!("{:?}", post(""));
     assert!(!text.contains("bmVvNGo6czNjcmV0"), "{text}");

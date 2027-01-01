@@ -18,6 +18,7 @@ for_both!(
     a_change_keeps_the_expiry,
     a_list_can_get_other_elements,
     the_expiry_of_a_field_stays_or_prevents_the_change,
+    a_new_name_of_a_field_keeps_the_expiry,
     a_change_without_an_exact_undo_gives_none,
     a_plan_runs_in_the_console,
 );
@@ -44,6 +45,7 @@ pub fn set_field(key: &str, field: &str, before: Option<&str>, after: Option<&st
         field: bytes(field),
         before: before.map(bytes),
         after: after.map(bytes),
+        source: before.and(after).map(|_| bytes(field)),
     }
 }
 
@@ -454,6 +456,90 @@ fn the_expiry_of_a_field_stays_or_prevents_the_change(product: Product) {
     assert_eq!(value(&store, "HGET hash f").as_text(), Some("v"));
     // A new field has no expiry that the change can remove.
     apply(&limited, &[set_field("hash", "n", None, Some("z"))]);
+}
+
+fn a_new_name_of_a_field_keeps_the_expiry(product: Product) {
+    let server = TestServer::start(product, &[]);
+    let store = server.open();
+    run(&store, "HSET hash short 1 long 2 other 3");
+    run(&store, "HEXPIRE hash 1000 FIELDS 1 short");
+    // The name `to` can belong to a field that the user deleted.
+    let rename = |from: &str, to: &str, old: Option<&str>, value: &str| {
+        let change = KeyChange::SetField {
+            name: name("hash"),
+            field: bytes(to),
+            before: old.map(bytes),
+            after: Some(bytes(value)),
+            source: Some(bytes(from)),
+        };
+        apply(
+            &store,
+            &[change, set_field("hash", from, Some(value), None)],
+        )
+    };
+    let time = |field: &str| field_time(&store, "hash", field);
+    let is_short = |time: i64| (900..=1000).contains(&time);
+
+    // No change can restore the expiry of the earlier name.
+    assert_eq!(rename("short", "brief", None, "1"), []);
+    assert!(is_short(time("brief")));
+    assert_eq!(value(&store, "HEXISTS hash short").as_integer(), Some(0));
+
+    let undo = rename("long", "tall", None, "2");
+    assert_eq!(time("tall"), -1);
+    apply(&store, &undo);
+    assert_eq!(value(&store, "HGET hash long").as_text(), Some("2"));
+    assert_eq!(time("long"), -1);
+
+    // The expiry belongs to the value, and not to the name.
+    assert_eq!(rename("brief", "other", Some("3"), "1"), []);
+    assert!(is_short(time("other")));
+    assert_eq!(rename("long", "other", Some("1"), "2"), []);
+    assert_eq!(time("other"), -1);
+    let hash = KeyItems::Hash(vec![(bytes("other"), bytes("2"))]);
+    assert_eq!(elements(&store, "hash"), hash);
+
+    // Each value keeps its own expiry if two fields exchange their names.
+    run(&store, "HSET pair short 1 long 2");
+    run(&store, "HEXPIRE pair 1000 FIELDS 1 short");
+    let give = |to: &str, old: Option<&str>, value: &str, from: Option<&str>| KeyChange::SetField {
+        name: name("pair"),
+        field: bytes(to),
+        before: old.map(bytes),
+        after: Some(bytes(value)),
+        source: from.map(bytes),
+    };
+    let check = |expected: &[(&str, &str, bool)]| {
+        let KeyItems::Hash(mut fields) = elements(&store, "pair") else {
+            panic!("the key is no hash");
+        };
+        fields.sort();
+        let values = expected.iter();
+        let values = values.map(|(field, text, _)| (bytes(field), bytes(text)));
+        assert_eq!(fields, values.collect::<Vec<_>>());
+        for (field, _, expires) in expected {
+            let time = field_time(&store, "pair", field);
+            assert_eq!(is_short(time), *expires, "{field}: {time}");
+        }
+    };
+    let exchange = [
+        give("short", Some("1"), "2", Some("long")),
+        give("long", Some("2"), "1", Some("short")),
+    ];
+    assert_eq!(apply(&store, &exchange), []);
+    check(&[("long", "1", true), ("short", "2", false)]);
+
+    // An added value does not get the expiry of the earlier value with the same name.
+    let replaced = [
+        give("long", Some("1"), "9", None),
+        give("tall", None, "1", Some("long")),
+    ];
+    assert_eq!(apply(&store, &replaced), []);
+    check(&[
+        ("long", "9", false),
+        ("short", "2", false),
+        ("tall", "1", true),
+    ]);
 }
 
 fn a_change_without_an_exact_undo_gives_none(product: Product) {

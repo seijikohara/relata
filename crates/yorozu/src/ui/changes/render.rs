@@ -17,7 +17,7 @@ use yorozu_core::ChangeKind;
 
 use super::{
     Conflict, Current, Description, Direction, End, FieldChange, Review, SHOWN_CHANGES, State,
-    Subject, separator,
+    Subject, script,
 };
 use crate::{
     assets::IconName,
@@ -25,7 +25,10 @@ use crate::{
     theme::{BODY, CAPTION, pending_color},
     ui::{
         dialogs::{protection, review_height},
-        elements::{alert, banner, caption, code_editor, copy, icon_button, tag},
+        elements::{
+            alert, banner, button_caption, button_tag, caption, code_editor, copy, icon_button,
+            readable,
+        },
     },
 };
 
@@ -44,6 +47,10 @@ const UNCLEAR: &str = "The server possibly has the changes. Close the sheet, and
 const UNCLEAR_UNDO: &str = "The server possibly has the earlier content again. Check the data \
                             before you undo the changes again.";
 const NO_COMMANDS: &str = "The changes have no effect, so the server receives no command.";
+/// The reason for the color of a change without a conflict. A message above the list contains
+/// the error.
+const REFUSED: &str = "The server refused the change.";
+const STOPPED: &str = "The server stopped during the change.";
 
 /// A part of a change with the present value after a conflict.
 struct Line {
@@ -109,6 +116,12 @@ fn kind_name(kind: ChangeKind) -> &'static str {
     }
 }
 
+/// Returns the number of the parts that the list does not show.
+fn hidden_parts(description: &Description) -> Option<String> {
+    let hidden = description.fields.len().saturating_sub(SHOWN_FIELDS);
+    (hidden > 0).then(|| format!("and {}", format::count(hidden, "more part")))
+}
+
 /// Describes a change for VoiceOver.
 fn label(description: &Description, lines: &[Line], problem: Option<&str>) -> String {
     let mut label = format!("{} {}", kind_name(description.kind), description.title);
@@ -124,8 +137,12 @@ fn label(description: &Description, lines: &[Line], problem: Option<&str>) -> St
             label.push_str(&format!(". {}", now.text()));
         }
     }
-    if let Some(problem) = problem {
-        label.push_str(&format!("\n{problem}"));
+    for text in hidden_parts(description)
+        .as_deref()
+        .into_iter()
+        .chain(problem)
+    {
+        label.push_str(&format!("\n{text}"));
     }
     label
 }
@@ -178,18 +195,27 @@ impl<S: Subject> Review<S> {
             ChangeKind::Update => pending_color(cx),
             ChangeKind::Delete => theme.red,
         };
-        let (conflict, is_refused) = match &self.state {
+        let (conflict, refusal) = match &self.state {
             State::Failed(failure) => {
                 let mut conflicts = failure.conflicts.iter();
                 let conflict = conflicts.find(|conflict| conflict.position == index);
-                (conflict, failure.position == Some(index))
+                let refusal = match failure.end {
+                    End::Incomplete => STOPPED,
+                    End::Refused | End::Unclear => REFUSED,
+                };
+                (
+                    conflict,
+                    (failure.position == Some(index)).then_some(refusal),
+                )
             }
-            _ => (None, false),
+            _ => (None, None),
         };
         let current = conflict.and_then(|conflict| conflict.current.as_ref().ok());
-        let problem = conflict.and_then(problem);
+        let problem = match conflict {
+            Some(conflict) => problem(conflict),
+            None => refusal.map(str::to_owned),
+        };
         let lines = lines(description, current);
-        let hidden = description.fields.len().saturating_sub(SHOWN_FIELDS);
         v_flex()
             .id(("change", index))
             .role(Role::ListItem)
@@ -203,14 +229,14 @@ impl<S: Subject> Review<S> {
             .py_2()
             .border_b_1()
             .border_color(theme.border)
-            .when(conflict.is_some() || is_refused, |this| {
+            .when(conflict.is_some() || refusal.is_some(), |this| {
                 this.bg(theme.red.opacity(0.07))
             })
             .child(
                 h_flex()
                     .gap_2()
                     .text_size(BODY)
-                    .child(tag(kind_name(description.kind), color))
+                    .child(button_tag(kind_name(description.kind), color))
                     .child(
                         div()
                             .min_w_0()
@@ -220,10 +246,7 @@ impl<S: Subject> Review<S> {
                     ),
             )
             .children(lines.iter().map(|line| render_line(line, cx)))
-            .when(hidden > 0, |this| {
-                let count = format::count(hidden, "more part");
-                this.child(caption(format!("and {count}"), cx))
-            })
+            .children(hidden_parts(description).map(|text| button_caption(text, cx)))
             .children(problem.map(|problem| {
                 div()
                     .text_size(CAPTION)
@@ -272,13 +295,13 @@ impl<S: Subject> Review<S> {
             explanations.push(UNDO);
         }
         let copy_all = cx.listener(move |this, _, window, cx| {
-            let text = this.plan.commands.join(separator(kind));
+            let text = script(&this.plan.commands, kind);
             copy(text, "the commands", window, cx);
         });
         let notes = self.plan.notes.iter().enumerate();
         let notes: Vec<_> = notes
             .map(|(index, note)| {
-                caption(note.clone(), cx)
+                button_caption(note.clone(), cx)
                     .id(("plan-note", index))
                     .role(Role::Status)
                     .aria_label(note.clone())
@@ -309,7 +332,7 @@ impl<S: Subject> Review<S> {
                     .flex_1()
                     .p_3()
                     .text_size(BODY)
-                    .child(NO_COMMANDS)
+                    .child(readable(NO_COMMANDS))
                     .into_any_element()
             } else {
                 let editor = code_editor(&self.editor)
@@ -327,7 +350,12 @@ impl<S: Subject> Review<S> {
                     .border_color(border)
                     .children(self.note.clone().map(|note| caption(note, cx)))
                     .children(notes)
-                    .children(explanations.into_iter().map(|text| caption(text, cx))),
+                    .children(
+                        explanations
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, text)| caption(text, cx).id(("explanation", index))),
+                    ),
             )
             .into_any_element()
     }
@@ -356,7 +384,7 @@ impl<S: Subject> Review<S> {
                 );
                 banners.push(unclear.into_any_element());
             }
-            if self.applied > 0 {
+            if self.applied > 0 || self.has_part {
                 banners.push(self.render_progress(cx));
             }
         }
@@ -376,12 +404,19 @@ impl<S: Subject> Review<S> {
             format::digits(self.applied),
             format::count(remaining, "change"),
         );
-        let text = match self.direction {
-            Direction::Apply => format!(
-                "The server applied {applied} of {total}. The sheet shows the remaining {rest}."
-            ),
-            Direction::Undo => format!(
-                "The server reverted {applied} of {total}. The sheet shows the remaining {rest}."
+        let verb = match self.direction {
+            Direction::Apply => "applied",
+            Direction::Undo => "reverted",
+        };
+        let part = match self.has_part {
+            true => " and a part of the next one",
+            false => "",
+        };
+        let text = match self.applied {
+            0 => format!("The server {verb} only a part of the first change."),
+            _ => format!(
+                "The server {verb} {applied} of {total}{part}. The sheet shows the remaining \
+                 {rest}."
             ),
         };
         let undo = match (self.direction, &self.undo) {

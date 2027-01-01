@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex,
         scroll::ScrollableElement as _,
@@ -68,7 +68,7 @@ impl TableTab {
                         div()
                             .text_size(BODY)
                             .text_color(cx.theme().muted_foreground)
-                            .child(comment)
+                            .child(readable(comment))
                     }))
                     .child(columns(&structure, cx))
                     .when(!structure.indexes.is_empty(), |this| {
@@ -155,15 +155,22 @@ impl TableTab {
 }
 
 fn title(text: &'static str) -> impl IntoElement {
-    div().text_size(BODY).font_semibold().child(text)
+    div()
+        .id(text)
+        .role(Role::Heading)
+        .aria_label(text)
+        .text_size(BODY)
+        .font_semibold()
+        .child(text)
 }
 
 /// Shows rows below a title.
 fn group(name: &'static str, rows: Vec<TableRow>, cx: &App) -> AnyElement {
     v_flex()
+        .id(name)
         .gap_1p5()
         .child(title(name))
-        .child(facts(name, name, None, rows, cx))
+        .child(facts("rows", name, None, rows, cx))
         .into_any_element()
 }
 
@@ -211,7 +218,12 @@ fn columns(structure: &TableStructure, cx: &App) -> AnyElement {
                 .gap_1p5()
                 .font_medium()
                 .child(mark)
-                .child(readable(column.name.clone()).flex_1().min_w_0());
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(readable(column.name.clone())),
+                );
             TableRow::new()
                 .child(name)
                 .child(fact(column.type_name.to_lowercase(), 2.5).text_color(muted))
@@ -268,7 +280,7 @@ fn reference_row(key: &ForeignKey, cx: &App) -> TableRow {
                 .flex_basis(relative(4.))
                 .gap_2()
                 .child(arrow.text_color(muted))
-                .child(readable(target).flex_1().min_w_0()),
+                .child(div().flex_1().min_w_0().child(readable(target))),
         )
         .child(fact(actions, 3.).text_color(muted))
 }

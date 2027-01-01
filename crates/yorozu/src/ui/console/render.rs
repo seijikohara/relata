@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use yorozu_core::{DatabaseKind, Place};
+use yorozu_core::{DatabaseKind, Place, StoreKind};
 
 use super::{ConsoleTab, run::is_refused};
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
     settings::{RESULT_LIMITS, Settings},
     theme::{connection_color, protected_color},
     ui::{
-        elements::{banner, bar_end, caption, code_editor, top_bar},
+        elements::{banner, bar_end, button_caption, code_editor, readable, top_bar},
         sidebar::place_name,
     },
 };
@@ -37,7 +37,7 @@ const HEADER_HEIGHT: f32 = 44.;
 const EDITOR_HEIGHT: f32 = 220.;
 /// The smallest height shows three lines. The largest one has no meaning.
 const EDITOR_HEIGHTS: (f32, f32) = (96., 2_000.);
-/// The widest name of a database in the header.
+/// The widest name of a database or a keyspace in the header.
 const PLACE_WIDTH: f32 = 200.;
 
 /// Explains a database that the server creates with its first document.
@@ -90,9 +90,11 @@ impl ConsoleTab {
             .into_any_element()
     }
 
-    /// Shows the database for the commands, and lets the user select another one.
+    /// Shows the database or the keyspace for the commands, and lets the user select another
+    /// one.
     fn render_place(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let current = self.place(cx)?;
+        let noun = current.kind.name();
         let is_missing = self.is_missing(&current, cx);
         let label = |place: &Place, is_missing: bool| match (place_name(place), is_missing) {
             (name, true) => SharedString::from(format!("{name}, {MISSING}")),
@@ -110,7 +112,7 @@ impl ConsoleTab {
         let button = Button::new("console-place")
             .outline()
             .small()
-            .accessibility_label(format!("Database: {}", label(&current, is_missing)))
+            .accessibility_label(format!("{noun}: {}", label(&current, is_missing)))
             .child(
                 div()
                     .max_w(px(PLACE_WIDTH))
@@ -118,11 +120,11 @@ impl ConsoleTab {
                     .child(place_name(&current)),
             )
             .when(is_missing, |this| {
-                this.child(caption(MISSING, cx).flex_none())
+                this.child(button_caption(MISSING, cx).flex_none())
             })
             .dropdown_caret(true)
             .disabled(self.is_running() || choices.is_empty())
-            .tooltip("The database for the commands")
+            .tooltip(format!("The {} for the commands", noun.to_lowercase()))
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.scrollable(true);
                 choices.iter().fold(menu, |menu, (place, label)| {
@@ -144,12 +146,17 @@ impl ConsoleTab {
     /// Shows the largest number of documents or rows. The SQL editors use the same number.
     fn render_limit(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = Settings::get(cx).result_limit();
+        let content = match self.kind(cx) {
+            Some(StoreKind::DynamoDb) => "items",
+            Some(StoreKind::Cassandra) => "rows",
+            _ => "documents or rows",
+        };
         Button::new("console-limit")
             .ghost()
             .small()
             .label(format!("Limit {}", format::digits(current)))
             .dropdown_caret(true)
-            .tooltip("The largest number of documents or rows in a result")
+            .tooltip(format!("The largest number of {content} in a result"))
             .dropdown_menu(move |menu, _, _| {
                 RESULT_LIMITS.iter().fold(menu, |menu, limit| {
                     menu.item(
@@ -268,7 +275,8 @@ impl ConsoleTab {
             let button = run("Run anyway").danger();
             (IconName::TriangleAlert, cx.theme().red, dangers, button)
         };
-        let texts = texts.into_iter().map(|text| div().child(text));
+        let texts = texts.into_iter().enumerate();
+        let texts = texts.map(|(index, text)| div().id(("reason", index)).child(readable(text)));
         let content = h_flex()
             .w_full()
             .gap_3()

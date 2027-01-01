@@ -10,11 +10,12 @@ mod documents;
 mod keys;
 mod render;
 mod send;
+mod unordered;
 
 use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, ListAlignment, ListState,
+    App, AppContext as _, Context, Entity, FocusHandle, ListAlignment, ListOffset, ListState,
     ParentElement as _, SharedString, Subscription, Window,
     component::{
         WindowExt as _,
@@ -30,8 +31,9 @@ use yorozu_core::{
 pub use documents::DocumentChanges;
 pub(in crate::ui) use documents::{changed_fields, stored_form};
 pub use keys::{KeyChanges, period};
+pub(in crate::ui) use unordered::{align, sorted};
 
-use send::{Conflict, Outcome, send};
+use send::{Conflict, Outcome, is_refusal, send};
 
 use crate::{
     format,
@@ -92,6 +94,9 @@ pub trait Subject: Clone + Send + Sync + 'static {
     /// Reads what the server has in place of the content that the user saw. Returns `None`
     /// for new content. The function blocks.
     ///
+    /// `is_refused` tells whether the server refused the change. The reason can then also be a
+    /// part that the change keeps.
+    ///
     /// # Errors
     ///
     /// Returns an error if the server rejects the request.
@@ -99,6 +104,7 @@ pub trait Subject: Clone + Send + Sync + 'static {
         &self,
         store: &DataStore,
         change: &Self::Change,
+        is_refused: bool,
         control: &Control,
     ) -> Result<Option<Current>, Error>;
 }
@@ -248,7 +254,7 @@ enum State {
 
 struct Failure {
     message: SharedString,
-    /// The change that the server refused, if the server names it.
+    /// The row of the change that the server refused, if the server names it.
     position: Option<usize>,
     /// The present content for the changes that can have a conflict.
     conflicts: Vec<Conflict>,
@@ -272,9 +278,10 @@ impl End {
             Error::Incomplete(_) => Self::Incomplete,
             // Yorozu cannot tell whether the connection ended before the server received the
             // changes.
-            Error::CommitUnknown | Error::ConnectionLost(_) | Error::CancelFailed(_) => {
-                Self::Unclear
-            }
+            Error::Unclear(_)
+            | Error::CommitUnknown
+            | Error::ConnectionLost(_)
+            | Error::CancelFailed(_) => Self::Unclear,
             _ => Self::Refused,
         }
     }
@@ -296,8 +303,10 @@ struct Review<S: Subject> {
     note: Option<String>,
     /// The number of changes that the server performed since the sheet opened.
     applied: usize,
+    /// Whether the server performed a known part of the next change too.
+    has_part: bool,
     /// The changes that restore the earlier content, or `None` if Yorozu cannot
-    /// restore it completely.
+    /// restore it completely. They also reverse the part of a change.
     undo: Option<Vec<S::Change>>,
     /// What the server reported although it performed all changes.
     warning: Option<SharedString>,
@@ -330,15 +339,23 @@ fn excerpt(commands: &[String], kind: StoreKind) -> (String, Option<String>) {
     } else {
         is_cut.then(|| "The text shows only the start of long commands.".to_owned())
     };
-    (shown.join(separator(kind)), note)
+    (script(&shown, kind), note)
 }
 
-/// Returns the space between two commands. A Redis command has only one line.
-fn separator(kind: StoreKind) -> &'static str {
-    match kind {
-        StoreKind::Redis => "\n",
-        StoreKind::MongoDb | StoreKind::Neo4j | StoreKind::Search => "\n\n",
+/// Writes the commands as one text for a console.
+fn script(commands: &[String], kind: StoreKind) -> String {
+    let (end, space) = match kind {
+        // A command has only one line.
+        StoreKind::Redis => ("", "\n"),
+        StoreKind::MongoDb | StoreKind::Neo4j | StoreKind::Search => ("", "\n\n"),
+        // The console finds the end of a statement only with a semicolon.
+        StoreKind::DynamoDb | StoreKind::Cassandra => (";", "\n\n"),
+    };
+    let text = commands.join(&format!("{end}{space}"));
+    if text.is_empty() {
+        return text;
     }
+    text + end
 }
 
 fn show<S: Subject>(
@@ -373,10 +390,12 @@ fn show<S: Subject>(
         match kind {
             StoreKind::MongoDb => editor.language("javascript"),
             StoreKind::Search => editor.language(highlight::SEARCH),
+            StoreKind::DynamoDb => editor.language(highlight::PARTIQL),
+            StoreKind::Cassandra => editor.language(highlight::CQL),
             StoreKind::Redis | StoreKind::Neo4j => editor,
         }
     });
-    if kind == StoreKind::Search {
+    if highlight::is_own_language(kind) {
         editor.update(cx, |editor, cx| {
             editor.set_highlighter_factory(highlight::factory(), cx);
         });
@@ -395,6 +414,7 @@ fn show<S: Subject>(
         editor,
         note,
         applied: 0,
+        has_part: false,
         undo: Some(Vec::new()),
         warning: None,
         focus: [cx.focus_handle(), cx.focus_handle()],
@@ -525,8 +545,10 @@ impl<S: Subject> Review<S> {
             Direction::Undo if applied > 0 || end != End::Refused => Some(ReviewEvent::Reverted),
             _ => None,
         };
-        if applied > 0 {
+        let has_part = end == End::Incomplete && report.undo.len() > applied;
+        if applied > 0 || has_part {
             self.applied += applied;
+            self.has_part = has_part;
             self.undo = match self.undo.take() {
                 // The latest changes go back first.
                 Some(earlier) if !report.undo.is_empty() => {
@@ -551,10 +573,24 @@ impl<S: Subject> Review<S> {
                 return;
             }
         };
-        let is_refused = !self.plan.is_atomic && error != Error::Canceled && end != End::Unclear;
+        // The list does not show the changes that the server performed.
+        let row = |position: usize| position.checked_sub(applied);
+        let conflicts: Vec<Conflict> = conflicts
+            .into_iter()
+            .filter_map(|conflict| {
+                Some(Conflict {
+                    position: row(conflict.position)?,
+                    ..conflict
+                })
+            })
+            .collect();
+        // Another error can occur during a change that the server did not receive.
+        let has_cause = is_refusal(&error) || end == End::Incomplete;
+        let position = report.refused.filter(|_| has_cause).and_then(row);
+        let problem = position.or(conflicts.first().map(|conflict| conflict.position));
         self.state = State::Failed(Failure {
             message: error.to_string().into(),
-            position: is_refused.then_some(0),
+            position,
             conflicts,
             end,
         });
@@ -563,6 +599,12 @@ impl<S: Subject> Review<S> {
         } else {
             // The present content after a conflict changes the heights.
             self.rows.remeasure();
+        }
+        if let Some(row) = problem {
+            self.rows.scroll_to(ListOffset {
+                item_ix: row.min(SHOWN_CHANGES),
+                offset_in_item: px(0.),
+            });
         }
         if end != End::Refused {
             // The Return key must not send the changes again.
@@ -599,10 +641,16 @@ impl<S: Subject> Review<S> {
     fn offer_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The library and the buttons can both close the sheet.
         let applied = std::mem::take(&mut self.applied);
-        if applied == 0 {
-            return;
-        }
-        let count = format::count(applied, "change");
+        let has_part = std::mem::take(&mut self.has_part);
+        let count = match (applied, has_part) {
+            (0, false) => return,
+            (0, true) => "a part of a change".to_owned(),
+            (_, false) => format::count(applied, "change"),
+            (_, true) => {
+                let count = format::count(applied, "change");
+                format!("{count} and a part of another one")
+            }
+        };
         let warning = self.warning.take();
         let needs_attention = warning.is_some();
         let message = warning.unwrap_or_default();
@@ -642,6 +690,7 @@ impl<S: Subject> Review<S> {
         };
         // The new sheet replaces the offer.
         self.applied = 0;
+        self.has_part = false;
         self.close(window, cx);
         let report = self.report.clone();
         window.defer(cx, move |window, cx| {
@@ -679,6 +728,20 @@ impl<S: Subject> Review<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_console_runs_the_text_of_the_commands() {
+        let commands = ["DELETE a", "DELETE b"].map(str::to_owned);
+        for (kind, text) in [
+            (StoreKind::DynamoDb, "DELETE a;\n\nDELETE b;"),
+            (StoreKind::Cassandra, "DELETE a;\n\nDELETE b;"),
+            (StoreKind::MongoDb, "DELETE a\n\nDELETE b"),
+            (StoreKind::Redis, "DELETE a\nDELETE b"),
+        ] {
+            assert_eq!(script(&commands, kind), text);
+            assert_eq!(script(&[], kind), "");
+        }
+    }
 
     #[test]
     fn the_text_of_the_commands_has_a_limit() {

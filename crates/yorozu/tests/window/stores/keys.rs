@@ -198,6 +198,7 @@ fn every_kind_of_value_changes() {
             field: b"a".into(),
             before: Some(b"1".into()),
             after: Some(b"2".into()),
+            source: Some(b"a".into()),
         },
         KeyChange::SetItem {
             name: name("l"),

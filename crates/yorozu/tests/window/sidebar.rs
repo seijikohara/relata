@@ -1,5 +1,7 @@
 //! The tree with the connections and their names.
 
+mod names;
+
 use gpui_kit::{Role, base::test_support::ElementSnapshot};
 use yorozu::model::State;
 
@@ -14,6 +16,18 @@ const SQLITE_COUNT: usize = 2;
 const FIRST_TABLE: usize = 1;
 /// More rows than the sidebar of a test has.
 const ROWS: usize = 60;
+
+/// Returns the name of a row without the other texts that VoiceOver reads.
+fn row_name(row: &ElementSnapshot) -> Option<String> {
+    let label = row.label()?;
+    // An explanation is a sentence, and has no state.
+    if label.ends_with(['.', '…']) {
+        return Some(label.to_owned());
+    }
+    let (name, details) = label.split_once(", ").unwrap_or((label, ""));
+    let state = details.split(", ").find(|text| text.ends_with("connected"));
+    Some(state.map_or_else(|| name.to_owned(), |state| format!("{name}, {state}")))
+}
 
 impl Desk<'_> {
     /// Returns the visible rows of the tree.
@@ -30,11 +44,9 @@ impl Desk<'_> {
         })
     }
 
-    /// Returns the visible rows as VoiceOver reads them.
+    /// Returns the names of the visible rows. The name of a connection also has its state.
     pub(super) fn sidebar_rows(&mut self) -> Vec<String> {
-        let rows = self.row_elements().into_iter();
-        rows.filter_map(|row| row.label().map(ToString::to_string))
-            .collect()
+        self.row_elements().iter().filter_map(row_name).collect()
     }
 
     pub(super) fn click_row(&mut self, row: usize) {
@@ -44,8 +56,9 @@ impl Desk<'_> {
     /// Returns the name of the selected row.
     fn selected_row(&mut self) -> Option<String> {
         let rows = self.row_elements();
-        let row = rows.iter().find(|row| row.selected() == Some(true))?;
-        row.label().map(ToString::to_string)
+        rows.iter()
+            .find(|row| row.selected() == Some(true))
+            .and_then(row_name)
     }
 
     /// Returns whether the content of a row is visible. `None` for a row without content.
@@ -201,7 +214,9 @@ fn the_filter_shows_all_matches_and_keeps_the_selection(cx: &mut TestAppContext)
     let filtered = desk.sidebar_rows();
     assert!(filtered.len() < rows.len(), "{filtered:?}");
     assert!(
-        filtered[1..].iter().all(|row| row.contains("order")),
+        filtered[1..]
+            .iter()
+            .all(|row| row.to_lowercase().contains("order")),
         "{filtered:?}"
     );
     assert_eq!(desk.selected_row(), None);

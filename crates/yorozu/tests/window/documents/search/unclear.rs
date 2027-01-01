@@ -164,9 +164,71 @@ fn a_copy_from_an_old_index_of_a_data_stream_leaves_the_list(cx: &mut TestAppCon
     assert_eq!(desk.text_of(0, "_index"), ".ds-page-views-000002");
 }
 
-/// A field without an end moves to the document on the server.
+/// An open field and an open text move to the document on the server.
 #[gpui_kit::test]
-fn an_open_field_of_a_new_document_follows_it(cx: &mut TestAppContext) {
+fn the_edit_of_a_new_document_follows_it(cx: &mut TestAppContext) {
+    edit_a_new_document(cx, |desk| {
+        desk.type_during_the_reading("Next");
+        assert_eq!(desk.pending_documents(), None);
+        desk.press("enter");
+    });
+}
+
+/// The alias adds the name of the index, which the text of the user does not contain.
+#[gpui_kit::test]
+fn the_text_of_a_new_document_keeps_its_address(cx: &mut TestAppContext) {
+    edit_a_new_document(cx, |desk| {
+        desk.during_the_reading(&[&|window, cx| window.click("edit-document", cx)]);
+        assert_eq!(desk.pending_documents(), None);
+        desk.write_text(&format!(r#"{{"_id": "{NEW}", "note": "Next"}}"#));
+        assert!(!desk.has_element("accept-value"));
+    });
+}
+
+/// The text of a copy names the index of the original, and the server selects the newest index.
+#[gpui_kit::test]
+fn the_text_of_a_copy_gets_the_index_of_the_server(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_search();
+    assert_eq!(server.send("POST", "/page-views/_rollover", "").0, 200);
+    desk.open_place(SEARCH, &stream());
+    let original = desk.text_of(0, "_id");
+    let path = format!("/.ds-page-views-000001/_doc/{original}");
+    let (_, answer) = server.send("GET", &path, "");
+    let content = answer.get("_source").unwrap().to_text();
+    desk.select_document(0, "path");
+    desk.press("cmd-d");
+    let copy = desk.document_count() - 1;
+    let id = desk.text_of(copy, "_id");
+    desk.press("cmd-s");
+    let lost = || Error::ConnectionLost("The server closed the connection.".to_owned());
+    server.fail_next(Request::Apply, lost());
+    server.fail_next(Request::Read, lost());
+    let path = format!("/page-views/_create/{id}");
+    assert_eq!(server.send("PUT", &path, &content).0, 201);
+    desk.click("apply-changes");
+    desk.click("close-changes");
+    assert!(desk.pending_documents().is_some());
+    desk.select_document(copy, "path");
+    desk.during_the_reading(&[&|window, cx| window.click("edit-document", cx)]);
+    assert_eq!(desk.pending_documents(), None);
+    desk.press("cmd-a");
+    desk.press("cmd-c");
+    let text = desk.copied();
+    let edited = text.replace("\"path\": \"", "\"path\": \"/next");
+    assert!(text.contains("-000001") && text != edited, "{text}");
+    desk.write_text(&edited);
+    assert!(!desk.has_element("accept-value"));
+    desk.press("cmd-s");
+    desk.click("apply-changes");
+    assert_eq!(desk.pending_documents(), None);
+    let path = on_server(&server, ".ds-page-views-000002", &id, "path");
+    let path = path.unwrap().as_text().unwrap().to_owned();
+    assert!(path.starts_with("/next"), "{path}");
+}
+
+/// Edits the note of a new document during the check of an unclear end.
+fn edit_a_new_document(cx: &mut TestAppContext, edit: impl FnOnce(&mut Desk<'_>)) {
     let mut desk = Desk::new(cx);
     let server = desk.open_search();
     desk.open_place(SEARCH, &alias());
@@ -182,9 +244,7 @@ fn an_open_field_of_a_new_document_follows_it(cx: &mut TestAppContext) {
     desk.click("close-changes");
     assert!(desk.pending_documents().is_some());
     desk.select_document(0, "note");
-    desk.type_during_the_reading("Next");
-    assert_eq!(desk.pending_documents(), None);
-    desk.press("enter");
+    edit(&mut desk);
     desk.press("cmd-s");
     desk.click("apply-changes");
     assert_eq!(

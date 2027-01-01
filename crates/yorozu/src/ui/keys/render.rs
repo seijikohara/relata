@@ -37,8 +37,8 @@ use crate::{
     format,
     theme::BODY,
     ui::elements::{
-        NARROW_BAR_PADDING, announced, banner, caption, changes_bar, command_bar, empty,
-        icon_button, quiet_icon, reading, status_bar, top_bar,
+        NARROW_BAR_PADDING, announced, banner, button_caption, caption, changes_bar, command_bar,
+        empty, icon_button, quiet_icon, readable, reading, status_bar, top_bar,
     },
 };
 
@@ -153,7 +153,7 @@ impl KeysTab {
     }
 
     fn render_titles(&self, cx: &mut Context<Self>) -> AnyElement {
-        let title = |text: &'static str| caption(text, cx).font_medium();
+        let title = |text: &'static str| caption(text, cx).id(text).font_medium();
         h_flex()
             .flex_none()
             .gap_1p5()
@@ -188,7 +188,7 @@ impl KeysTab {
             .flex_1()
             .min_w_0()
             .gap_2()
-            .child(div().flex_1().min_w_0().child(text))
+            .child(div().flex_1().min_w_0().child(readable(text)))
             .child(
                 Button::new("retry")
                     .outline()
@@ -252,7 +252,7 @@ impl KeysTab {
         } else {
             self.scan.summary(self.total(cx))
         });
-        let state = h_flex().child(caption(summary.clone(), cx).min_w_0());
+        let state = h_flex().child(button_caption(summary.clone(), cx).min_w_0());
         let end = h_flex()
             .when(is_running, |this| {
                 this.child(Spinner::new().xsmall()).child(

@@ -135,6 +135,30 @@ mod tests {
     }
 
     #[test]
+    fn the_places_of_dynamodb_and_cassandra_survive_a_restart() {
+        let places = [
+            Place::new(PlaceKind::Namespace, ["shop"]),
+            Place::new(PlaceKind::Table, ["shop", "orders"]),
+            Place::new(PlaceKind::SecondaryIndex, ["orders", "by-day"]),
+        ];
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::in_folder(folder.path());
+        let (mut history, _) = History::load(store.clone());
+        for place in places.iter().rev() {
+            let place = Some(place.clone());
+            history.add(Run {
+                place,
+                ..run("SELECT * FROM orders")
+            });
+        }
+        let (history, problem) = History::load(store);
+        assert_eq!(problem, None);
+        let runs = history.runs().iter();
+        let read: Vec<Place> = runs.filter_map(|run| run.place.clone()).collect();
+        assert_eq!(read, places);
+    }
+
+    #[test]
     fn the_history_has_a_limit_and_survives_a_restart() {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::in_folder(folder.path());

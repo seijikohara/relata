@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Rems, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Text, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, button::Button, button::ButtonVariants as _, h_flex,
         input::Input, v_flex,
@@ -13,13 +13,13 @@ use gpui_kit::{
 };
 use yorozu_core::{Direction, SyntaxProblem};
 
-use super::{DocumentsTab, View, order, reading::Query};
+use super::{DocumentsTab, View, order, reading::Query, render::problem_text};
 use crate::{
     assets::IconName,
     theme::CAPTION,
     ui::{
         dialogs::Dialog,
-        elements::{caption, code, quiet_icon},
+        elements::{button_caption, button_code, quiet_icon},
     },
 };
 
@@ -153,7 +153,7 @@ impl DocumentsTab {
     }
 
     /// Shows the fields for the condition and for the order.
-    pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let mono = theme.mono_font_family.clone();
         let is_wrong = self.condition_problem.is_some() || self.sorting_problem.is_some();
@@ -215,12 +215,12 @@ impl DocumentsTab {
                         )
                     }),
             )
-            .children(self.render_problem(cx))
+            .children(self.render_problem(window, cx))
             .into_any_element()
     }
 
     /// Explains why the app cannot read the documents of the texts.
-    fn render_problem(&self, cx: &App) -> Option<AnyElement> {
+    fn render_problem(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let text = self.condition.read(cx).value();
         let (message, excerpt) = match (&self.condition_problem, &self.sorting_problem) {
             (Some(problem), _) => {
@@ -235,11 +235,15 @@ impl DocumentsTab {
             (None, None) => return None,
         };
         let red = cx.theme().red;
+        let place = excerpt
+            .as_ref()
+            .map(|(word, excerpt)| format!("{word} {excerpt}").trim_end().to_owned());
         Some(
             h_flex()
                 .id("query-problem")
                 .role(Role::Status)
                 .aria_label(message.clone())
+                .when_some(place, |this, place| this.aria_description(place))
                 .test_support()
                 .gap_1p5()
                 .px_4()
@@ -251,13 +255,19 @@ impl DocumentsTab {
                         .flex_none()
                         .text_color(red),
                 )
-                .child(div().min_w_0().text_color(red).child(message))
+                .child(div().min_w_0().text_color(red).child(problem_text(
+                    "condition-problem",
+                    Text::new_inaccessible(message),
+                    self.problem_height(window),
+                )))
                 .children(excerpt.map(|(word, excerpt)| {
                     h_flex()
                         .flex_none()
                         .gap_1()
-                        .child(caption(word, cx))
-                        .when(!excerpt.is_empty(), |this| this.child(code(excerpt, cx)))
+                        .child(button_caption(word, cx))
+                        .when(!excerpt.is_empty(), |this| {
+                            this.child(button_code(excerpt, cx))
+                        })
                 }))
                 .into_any_element(),
         )

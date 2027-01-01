@@ -57,7 +57,7 @@ mod spacing;
 mod split;
 mod token;
 
-pub use classify::{StatementKind, classify};
+pub use classify::{StatementKind, changes_names, classify};
 pub use complete::{Completion, Suggestion, complete};
 pub use danger::{Danger, DangerKind, find_dangers};
 pub use dialect::Dialect;

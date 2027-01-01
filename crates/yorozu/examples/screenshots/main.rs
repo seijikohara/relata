@@ -11,16 +11,18 @@
 //! `--all`, the example also renders the states that the documentation does not
 //! show. With `--small`, it uses the smallest window and the largest text.
 
+mod cassandra;
 mod consoles;
 mod demo;
 mod documents;
+mod dynamodb;
 mod keys;
 mod parts;
 mod search;
 
 use demo::stores::{
-    CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS, SEARCH, SESSIONS,
-    SearchServer,
+    ARCHIVE, ArchiveServer, CATALOG, DocumentServer, GraphServer, KeyServer, RECOMMENDATIONS,
+    SEARCH, SESSIONS, SearchServer, TIMELINE, TimelineServer,
 };
 
 use std::{fs::File, io::BufWriter, path::Path, sync::Arc, time::Duration};
@@ -448,6 +450,43 @@ const OTHER: &[(&str, Act)] = &[
     ("other-search-danger", |scene| scene.search_danger()),
     ("other-search-examples", |scene| scene.search_examples()),
     ("other-search-connection", |scene| scene.search_connection()),
+    ("other-archive-items", |scene| scene.archive_items()),
+    ("other-archive-index", |scene| scene.archive_index()),
+    ("other-archive-review", |scene| scene.archive_review()),
+    ("other-archive-structure", |scene| scene.archive_structure()),
+    ("other-archive-console", |scene| {
+        scene.archive_console_result()
+    }),
+    ("other-archive-problem", |scene| {
+        scene.archive_console_problem()
+    }),
+    ("other-archive-examples", |scene| {
+        scene.archive_console_examples()
+    }),
+    ("other-archive-connection", |scene| {
+        scene.archive_connection()
+    }),
+    ("other-timeline-rows", |scene| scene.timeline_rows()),
+    ("other-timeline-view", |scene| scene.timeline_view()),
+    ("other-timeline-filtering", |scene| {
+        scene.timeline_filtering()
+    }),
+    ("other-timeline-review", |scene| scene.timeline_review()),
+    ("other-timeline-structure", |scene| {
+        scene.timeline_structure()
+    }),
+    ("other-timeline-console", |scene| {
+        scene.timeline_console_result()
+    }),
+    ("other-timeline-danger", |scene| {
+        scene.timeline_console_danger()
+    }),
+    ("other-timeline-examples", |scene| {
+        scene.timeline_console_examples()
+    }),
+    ("other-timeline-connection", |scene| {
+        scene.timeline_connection()
+    }),
     ("other-commands", |scene| {
         scene.connect()?;
         scene.press("cmd-k")

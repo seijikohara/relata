@@ -30,7 +30,7 @@ use crate::{
     theme::CAPTION,
     ui::{
         data_tree::preview::labels,
-        elements::{caption, reading},
+        elements::{caption, readable, reading},
     },
 };
 
@@ -268,7 +268,8 @@ impl GraphView {
         circles.collect()
     }
 
-    /// Shows the names of the small nodes below or above them.
+    /// Shows the names of the small nodes below or above them. VoiceOver reads the name of the
+    /// node, so the text has no element for it.
     fn render_names(&self, window: &Window, cx: &App) -> Vec<AnyElement> {
         if !self.has_names_beside() {
             return Vec::new();
@@ -392,6 +393,7 @@ impl GraphView {
             .map(|(number, (label, count))| {
                 let color = label_color(Some(number), cx);
                 h_flex()
+                    .id(("label", number))
                     .gap_2()
                     .child(
                         div()
@@ -402,7 +404,7 @@ impl GraphView {
                             .border_color(color)
                             .bg(fill(color, cx)),
                     )
-                    .child(div().min_w_0().truncate().child(label.clone()))
+                    .child(div().min_w_0().truncate().child(readable(label.clone())))
                     .child(caption(count.to_string(), cx))
             });
         let theme = cx.theme();
@@ -435,13 +437,16 @@ impl GraphView {
     }
 
     fn render_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let button = |id: &'static str, label: &'static str, name: &'static str| {
+        let button = |id: &'static str, label: &'static str, tooltip: &'static str| {
             Button::new(id)
                 .outline()
                 .small()
                 .label(label)
-                .accessibility_label(name)
-                .tooltip(name)
+                .tooltip(tooltip)
+        };
+        // VoiceOver does not read a sign as the name of a button.
+        let sign = |id: &'static str, label: &'static str, name: &'static str| {
+            button(id, label, name).accessibility_label(name)
         };
         h_flex()
             .absolute()
@@ -450,11 +455,11 @@ impl GraphView {
             .gap_1()
             .occlude()
             .child(
-                button("zoom-out", "−", "Zoom out")
+                sign("zoom-out", "−", "Zoom out")
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_by_step(false, cx))),
             )
             .child(
-                button("zoom-in", "+", "Zoom in")
+                sign("zoom-in", "+", "Zoom in")
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_by_step(true, cx))),
             )
             .child(

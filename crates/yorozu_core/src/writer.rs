@@ -36,6 +36,19 @@ impl<'a> Writer<'a> {
         self.engine.quote(&self.table.columns[index].name)
     }
 
+    /// Returns the addition to `INSERT` and `UPDATE` that stops a statement
+    /// instead of a rule of the table that deletes another row.
+    ///
+    /// Only a table with such rules needs the addition, because the addition also
+    /// replaces the rules in the statements of the triggers.
+    fn stops_at_conflict(&self) -> &'static str {
+        if self.table.has_conflict_rules {
+            " OR ABORT"
+        } else {
+            ""
+        }
+    }
+
     fn columns(&self, indexes: impl IntoIterator<Item = usize>) -> String {
         let names: Vec<String> = indexes
             .into_iter()
@@ -76,7 +89,8 @@ impl<'a> Writer<'a> {
                 Engine::MySql => "() VALUES ()",
                 _ => "DEFAULT VALUES",
             };
-            return format!("INSERT INTO {}{output} {values}", self.name());
+            let option = self.stops_at_conflict();
+            return format!("INSERT{option} INTO {}{output} {values}", self.name());
         }
         let columns: Vec<usize> = cells.iter().map(|(index, _)| *index).collect();
         let row = self.tuple(cells.iter().map(|(_, value)| *value));
@@ -138,7 +152,8 @@ impl<'a> Writer<'a> {
             ""
         };
         format!(
-            "INSERT INTO {} ({}){option}{output} VALUES",
+            "INSERT{} INTO {} ({}){option}{output} VALUES",
+            self.stops_at_conflict(),
             self.name(),
             self.columns(columns.iter().copied())
         )
@@ -185,8 +200,11 @@ impl<'a> Writer<'a> {
                 format!("{} = {}", self.column(*index), self.engine.literal(value))
             })
             .collect();
-        let values = values.join(", ");
-        format!("UPDATE {} SET {values} WHERE {condition}", self.name())
+        let (option, values) = (self.stops_at_conflict(), values.join(", "));
+        format!(
+            "UPDATE{option} {} SET {values} WHERE {condition}",
+            self.name()
+        )
     }
 
     /// Writes the statement that removes a row.

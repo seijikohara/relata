@@ -1,11 +1,13 @@
 //! The colors for the languages of the consoles.
 //!
-//! The highlighter of the library has no definition for Cypher, for the commands of Redis,
-//! and for the requests of a search engine. An editor cannot return to the highlighter of the
+//! The highlighter of the library has no definition for Cypher, for the commands of Redis, for
+//! the requests of a search engine, for PartiQL, and for the Cassandra Query Language. An editor cannot return to the highlighter of the
 //! library after it got another one, so the module also has the colors for JavaScript.
 //!
 //! A short scan of the text finds the words, the texts, and the comments. The scan runs
 //! again after every change, so the editor scans only the beginning of a very long text.
+
+mod statements;
 
 use std::{ops::Range, rc::Rc};
 
@@ -16,12 +18,15 @@ use gpui_kit::{
         Rope,
     },
 };
+use yorozu_core::StoreKind;
 
 /// The languages of the highlighter.
 pub(super) const CYPHER: &str = "cypher";
 pub(super) const REDIS: &str = "redis";
 pub(super) const JAVASCRIPT: &str = "javascript";
 pub(in crate::ui) const SEARCH: &str = "search";
+pub(in crate::ui) const PARTIQL: &str = "partiql";
+pub(in crate::ui) const CQL: &str = "cql";
 
 /// The largest text with colors in bytes. A scan of a longer text delays the next letter.
 const SCAN_LIMIT: usize = 200_000;
@@ -116,6 +121,15 @@ const LONG_QUOTE: &str = "\"\"\"";
 /// A part of the text with the name of its style.
 type Token = (Range<usize>, &'static str);
 
+/// Returns whether an editor needs the highlighters of the module for a text that it only shows.
+/// The highlighter of the library knows JavaScript, and shows more parts of it.
+pub(in crate::ui) fn is_own_language(kind: StoreKind) -> bool {
+    matches!(
+        kind,
+        StoreKind::Search | StoreKind::DynamoDb | StoreKind::Cassandra
+    )
+}
+
 /// Creates the highlighters of the editor.
 pub(in crate::ui) fn factory() -> InputHighlighterFactory {
     Rc::new(|language| {
@@ -124,6 +138,8 @@ pub(in crate::ui) fn factory() -> InputHighlighterFactory {
             REDIS => (REDIS, redis),
             JAVASCRIPT => (JAVASCRIPT, javascript),
             SEARCH => (SEARCH, search),
+            PARTIQL => (PARTIQL, statements::partiql),
+            CQL => (CQL, statements::cql),
             _ => return None,
         };
         Some(Box::new(Highlighter {

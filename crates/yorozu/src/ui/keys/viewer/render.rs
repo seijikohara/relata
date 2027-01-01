@@ -26,7 +26,7 @@ use crate::{
     ui::{
         elements::{
             NARROW_BAR_PADDING, alert, bar_end, caption, code_editor, command_bar, copy,
-            icon_button, top_bar,
+            icon_button, readable, top_bar,
         },
         keys::{bytes, hex, size},
     },
@@ -52,7 +52,7 @@ impl Viewer {
                     .truncate()
                     .text_size(BODY)
                     .font_semibold()
-                    .child(shown.label.clone()),
+                    .child(readable(shown.label.clone())),
             )
             .children(length.map(|length| caption(length, cx).flex_none()))
             .child(
@@ -132,13 +132,14 @@ impl Viewer {
                             .map(|index| {
                                 let (position, numbers, characters) = hex::line(bytes, index);
                                 h_flex()
+                                    .id(("line", index))
                                     .h(px(HEX_LINE_HEIGHT))
                                     .px_3()
                                     .gap_4()
                                     .whitespace_nowrap()
-                                    .child(div().text_color(muted).child(position))
-                                    .child(div().w(px(360.)).flex_none().child(numbers))
-                                    .child(div().text_color(muted).child(characters))
+                                    .child(div().text_color(muted).child(readable(position)))
+                                    .child(div().w(px(360.)).flex_none().child(readable(numbers)))
+                                    .child(div().text_color(muted).child(readable(characters)))
                             })
                             .collect()
                     }),
@@ -159,7 +160,7 @@ impl Viewer {
             Some(problem) => div()
                 .text_size(CAPTION)
                 .text_color(cx.theme().red)
-                .child(problem.clone()),
+                .child(readable(problem.clone())),
             None => caption(bytes::LINES_HINT, cx),
         };
         v_flex()

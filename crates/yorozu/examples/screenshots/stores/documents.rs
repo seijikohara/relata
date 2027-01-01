@@ -284,6 +284,10 @@ impl Documents for Sample<Collections> {
         Ok(changes::settle(content, is_new, &mut self.data().next))
     }
 
+    fn compares_document(&self, before: &Document, after: &Data) -> bool {
+        changes::compares_document(&before.value, after)
+    }
+
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {
         Ok(ChangePlan {
             commands: write_changes(place, changes)?,

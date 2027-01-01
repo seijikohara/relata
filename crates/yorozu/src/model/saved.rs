@@ -95,3 +95,43 @@ impl SavedConnection {
 fn new_id() -> ConnectionId {
     format!("{:x}", Timestamp::now().as_nanosecond()).into()
 }
+
+#[cfg(test)]
+mod tests {
+    use yorozu_core::{Server, StoreKind, Tls};
+
+    use super::*;
+
+    #[test]
+    fn the_stores_with_a_region_or_a_keyspace_survive_a_restart() {
+        let server = |host: &str, port, database: Option<&str>| Server {
+            host: host.to_owned(),
+            port,
+            user: String::new(),
+            database: database.map(str::to_owned),
+            tls: Tls::Verified { ca_file: None },
+            tunnel: None,
+        };
+        let host = "dynamodb.eu-west-1.amazonaws.com";
+        for (target, kind, address) in [
+            (
+                Target::DynamoDb(server(host, 443, Some("eu-west-1"))),
+                StoreKind::DynamoDb,
+                "dynamodb.eu-west-1.amazonaws.com:443",
+            ),
+            (
+                Target::Cassandra(server("db", 9042, None)),
+                StoreKind::Cassandra,
+                "db:9042",
+            ),
+        ] {
+            let mut saved = SavedConnection::new("Shop", 1, Profile::new(target));
+            saved.password = PasswordSource::Command("print-key".to_owned());
+            let text = serde_json::to_string(&saved).unwrap();
+            let read: SavedConnection = serde_json::from_str(&text).unwrap();
+            assert_eq!(read, saved);
+            assert_eq!(read.kind(), DatabaseKind::Store(kind));
+            assert_eq!(read.address(), address);
+        }
+    }
+}

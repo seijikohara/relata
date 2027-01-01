@@ -56,6 +56,7 @@ pub fn apply(
     Ok(ChangeReport {
         applied: changes.len(),
         failure: None,
+        refused: None,
         undo,
     })
 }
@@ -312,6 +313,7 @@ fn change_items(
                 field: field.clone(),
                 before: after.clone(),
                 after: before.clone(),
+                source: after.as_ref().and(before.as_ref()).map(|_| field.clone()),
             }
         }
         (

@@ -2,9 +2,13 @@
 //!
 //! ⌘Q, the command Quit of the Dock, and a logout all lead to `terminate:` of
 //! AppKit. AppKit then asks [`QuitQuestion`]. The window has the answer, because it
-//! knows the unfinished work. The app quits on its own after its window closed.
+//! knows the unfinished work. After its window closed, the app ends the connections, and quits
+//! on its own.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity};
 
@@ -15,6 +19,10 @@ use crate::ui::Shell;
 pub struct QuitQuestion {
     /// `None` means that the app has no window, so nothing can delay the end.
     window: Rc<RefCell<Option<Window>>>,
+    /// Whether the app ends the connections without a window.
+    is_ending: Rc<Cell<bool>>,
+    /// Whether the user opened the app during the end of the connections.
+    starts_again: Rc<Cell<bool>>,
 }
 
 #[derive(Clone)]
@@ -33,23 +41,51 @@ impl QuitQuestion {
         }
     }
 
-    /// Asks the window from now on, and quits the app after the window closed.
+    /// Asks the window from now on. Quits the app after the window closed and the connections
+    /// ended.
     pub fn follow(&self, handle: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App) {
         *self.window.borrow_mut() = Some(Window {
             handle,
             shell: shell.clone(),
             app: cx.to_async(),
         });
-        let window = self.window.clone();
+        let this = self.clone();
         cx.on_window_closed(move |cx, _| {
-            *window.borrow_mut() = None;
-            // No command opens the window again. AppKit asks a second time.
-            cx.quit();
+            let window = this.window.borrow_mut().take();
+            let ending = window.and_then(|window| {
+                let shell = window.shell;
+                shell.update(cx, |shell, _| shell.take_ending())
+            });
+            this.is_ending.set(ending.is_some());
+            let this = this.clone();
+            cx.spawn(async move |cx| {
+                if let Some(ending) = ending {
+                    ending.await;
+                }
+                this.is_ending.set(false);
+                cx.update(|cx| {
+                    if this.starts_again.get() {
+                        cx.restart();
+                    }
+                    // No command opens the window again, so the app also quits if GPUI cannot
+                    // prepare its next start. AppKit asks a second time.
+                    cx.quit();
+                });
+            })
+            .detach();
         })
         .detach();
     }
 
+    /// Starts the app again after the end of the connections, because the user opened the app
+    /// meanwhile. Earlier, the app has a window, and macOS shows the window.
+    pub fn start_again(&self) {
+        self.starts_again.set(self.is_ending.get());
+    }
+
     /// Returns whether the app can quit now. Otherwise the window asks the user.
+    ///
+    /// A logout does not wait for the end of the connections.
     pub fn can_quit(&self) -> bool {
         let Some(mut window) = self.window.borrow().clone() else {
             return true;

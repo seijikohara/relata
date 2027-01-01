@@ -13,8 +13,8 @@ pub struct Applied {
     /// contain the values that the database chose, such as new numbers. They
     /// stop if another user changed the rows in the meantime.
     ///
-    /// The value is `None` if Yorozu cannot find a changed row again. An example
-    /// is a trigger that changes the key.
+    /// The value is `None` if Yorozu cannot find a changed row again, or cannot
+    /// restore a deleted row. An example is a trigger that changes the key.
     pub undo: Option<Vec<Change>>,
 }
 
@@ -41,8 +41,9 @@ impl Session {
 
 /// What Yorozu knows about the undo of a change before it reads the new rows.
 enum Undo {
-    /// Adds the deleted row again.
-    Insert(String),
+    /// Adds the deleted row again. The statement is missing if the database
+    /// would create another number for the row.
+    Insert(Option<String>),
     /// Sets the old values again. The row did not exist if the old row is
     /// missing.
     Update { old: Option<Row>, key: String },
@@ -73,7 +74,8 @@ impl ChangeSet {
                     // The condition contains all values, so the row is the
                     // current one.
                     let writer = self.writer();
-                    Undo::Insert(writer.insert(&writer.stored_cells(row)))
+                    let insert = || writer.insert(&writer.stored_cells(row));
+                    Undo::Insert(self.can_restore(row).then(insert))
                 }
                 Planned::Update(row, cells) => {
                     transaction.change(change())?;
@@ -99,7 +101,7 @@ impl ChangeSet {
         let mut undo = Vec::with_capacity(items.len());
         for (item, new) in items.into_iter().zip(new_rows).rev() {
             let text = match (item, new) {
-                (Undo::Insert(text), _) => text,
+                (Undo::Insert(Some(text)), _) => text,
                 (Undo::Update { old: Some(old), .. }, Some(new)) => {
                     let columns: Vec<usize> = self
                         .writer()
@@ -202,10 +204,15 @@ impl ChangeSet {
                 values[*column] = Some(value);
             }
         }
+        // Another row can have the number that the database replaced.
+        let known = |column: &usize| {
+            let value = values[*column].as_ref();
+            value.filter(|value| !self.replaces(*column, value))
+        };
         let key: Option<Vec<(usize, &Value)>> = self
             .key
             .iter()
-            .map(|column| Some((*column, values[*column].as_ref()?)))
+            .map(|column| Some((*column, known(column)?)))
             .collect();
         Ok(key
             .filter(|key| key.iter().all(|(_, value)| !value.is_null()))

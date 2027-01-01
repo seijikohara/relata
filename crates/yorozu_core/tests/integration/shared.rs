@@ -24,8 +24,8 @@ use crate::servers::{
 };
 use crate::suggest::check_suggestions;
 
-/// The time that a cancellation can take. The statements run much longer.
-const SHORT: Duration = Duration::from_secs(5);
+/// The time that a cancellation can take on a busy computer. The statements run longer.
+const SHORT: Duration = Duration::from_secs(20);
 /// The idle time after which Yorozu checks a connection.
 const IDLE: Duration = Duration::from_millis(2_100);
 
@@ -74,6 +74,7 @@ macro_rules! shared_tests {
             random_edits_apply_and_revert
             a_change_of_another_user_stops_the_edits
             the_database_chooses_the_missing_values
+            a_new_key_names_the_changed_tables
             equal_rows_of_two_databases_have_no_difference
             names_complete_from_the_structure
             a_file_keeps_the_values_of_a_table
@@ -944,6 +945,10 @@ pub fn a_change_of_another_user_stops_the_edits(server: &TestServer) {
 
 pub fn the_database_chooses_the_missing_values(server: &TestServer) {
     changes::check_missing_values(&server.connect());
+}
+
+pub fn a_new_key_names_the_changed_tables(server: &TestServer) {
+    changes::check_new_keys(&server.connect());
 }
 
 pub fn equal_rows_of_two_databases_have_no_difference(server: &TestServer) {

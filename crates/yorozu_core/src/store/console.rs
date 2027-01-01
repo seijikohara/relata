@@ -16,6 +16,11 @@ pub enum Language {
     Cypher,
     /// Requests with a method, a path, and a JSON body, such as `GET /orders/_search`.
     SearchRequests,
+    /// Statements of PartiQL, and operations of the DynamoDB API with a JSON body, such as
+    /// `DescribeTable {"TableName": "orders"}`.
+    PartiQl,
+    /// Statements of the Cassandra Query Language with semicolons between them.
+    Cql,
 }
 
 /// A command that the user wants to run.
@@ -98,6 +103,14 @@ pub trait Console: Send + Sync {
     ) -> Result<Option<Data>, Error> {
         let _ = (command, place, control);
         Ok(None)
+    }
+
+    /// Returns whether a command can create, rename, or remove a place. The app then reads the
+    /// names again.
+    ///
+    /// By default, every change counts, because the first document can create its collection.
+    fn changes_names(&self, command: &Command) -> bool {
+        command.access == Access::Write
     }
 
     /// Suggests names for the position of the cursor in bytes. The function uses the names

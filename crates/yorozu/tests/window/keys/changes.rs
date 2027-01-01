@@ -197,6 +197,33 @@ fn a_list_can_get_other_elements(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn only_a_value_from_the_server_keeps_its_expiry(cx: &mut TestAppContext) {
+    let mut desk = Browser::new(cx);
+    let server = desk.open_keys();
+    server.put("h", KeyItems::Hash(vec![("a".into(), "1".into())]));
+    desk.open_key("h");
+    // The note names the command that keeps the expiry of a field.
+    let note = ("plan-note", 0_usize);
+    desk.edit_element(0, 1, "2");
+    desk.press("cmd-s");
+    assert!(desk.label(note).unwrap().contains("HPEXPIREAT"));
+    desk.click("close-changes");
+
+    // The user adds another value with the name of the removed field.
+    desk.select_element(0, 0);
+    desk.press("cmd-backspace");
+    desk.click("add-element");
+    desk.write("a");
+    desk.press("tab");
+    desk.write("3");
+    desk.click("perform");
+    assert_eq!(desk.pending(), ["HSET h a 3"]);
+    desk.press("cmd-s");
+    assert!(desk.has("apply-changes"));
+    assert_eq!(desk.label(note), None);
+}
+
+#[gpui_kit::test]
 fn an_unclear_end_changes_the_explanation(cx: &mut TestAppContext) {
     let mut desk = Browser::new(cx);
     let server = desk.open_keys();

@@ -222,7 +222,9 @@ fn table(schema: &str, columns: &[&str]) -> TableStructure {
             on_delete: "CASCADE".to_owned(),
         }],
         referenced_by: Vec::new(),
+        distant_references: Vec::new(),
         triggers: Vec::new(),
+        has_conflict_rules: false,
     }
 }
 

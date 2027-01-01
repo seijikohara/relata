@@ -31,9 +31,12 @@ pub(super) async fn together(
         }
     }
     match channel.commit().await {
-        Ok(()) => Ok(report(steps, None)),
+        Ok(()) => Ok(report(steps)),
         // The primary server has all changes, so the user can reverse them.
-        Err(failure) if failure.is_saved => Ok(report(steps, Some(failure.error))),
+        Err(failure) if failure.is_saved => Ok(Report {
+            failure: Some(failure.error),
+            ..report(steps)
+        }),
         Err(failure) => Err(failure),
     }
 }
@@ -54,9 +57,13 @@ pub(super) async fn each(
             return Err(failure);
         }
         steps.truncate(applied);
-        return Ok(report(steps, Some(failure.error)));
+        return Ok(Report {
+            failure: Some(failure.error),
+            refused: (!failure.is_saved).then_some(index),
+            ..report(steps)
+        });
     }
-    Ok(report(steps, None))
+    Ok(report(steps))
 }
 
 async fn send(channel: &mut Channel, database: &str, step: &Step) -> Result<(), Failure> {
@@ -71,12 +78,14 @@ async fn send(channel: &mut Channel, database: &str, step: &Step) -> Result<(), 
     }
 }
 
-fn report(steps: Vec<Step>, failure: Option<Error>) -> Report {
+/// Reports that the server performed all steps.
+fn report(steps: Vec<Step>) -> Report {
     let applied = steps.len();
     let undo: Option<Vec<_>> = steps.into_iter().rev().map(|step| step.undo).collect();
     ChangeReport {
         applied,
-        failure,
+        failure: None,
+        refused: None,
         // A list with a gap could create a state that did not exist.
         undo: undo.unwrap_or_default(),
     }
@@ -98,10 +107,10 @@ mod tests {
 
     #[test]
     fn a_report_reverses_all_changes_or_none() {
-        let undo = |steps: Vec<Step>| report(steps, None).undo;
+        let undo = |steps: Vec<Step>| report(steps).undo;
         let expected = [2, 1].map(|number| DocumentChange::Insert(Data::integer(number)));
         assert_eq!(undo(vec![step(Some(1)), step(Some(2))]), expected);
         assert_eq!(undo(vec![step(Some(1)), step(None), step(Some(3))]), []);
-        assert_eq!(report(vec![step(None)], None).applied, 1);
+        assert_eq!(report(vec![step(None)]).applied, 1);
     }
 }

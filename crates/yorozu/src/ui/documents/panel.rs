@@ -2,7 +2,8 @@
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window,
+    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
         alert::AlertVariant,
@@ -225,7 +226,9 @@ impl DocumentsTab {
         let editing = self.panel.editing.as_ref().ok_or("The text is closed.")?;
         let mut value = match &editing.subject {
             Subject::New => with_fields(&self.blank(), new, self.words)?,
-            Subject::Row(origin) => with_fields(&origin.value, new, self.words)?,
+            Subject::Row(origin) => {
+                origin.with_server_values(with_fields(&origin.value, new, self.words)?)
+            }
         };
         if let (Data::Relationship(relationship), Some(ends)) = (&mut value, &editing.ends) {
             let [start, end] = ends
@@ -309,7 +312,7 @@ impl DocumentsTab {
                 .into_any_element();
         }
         let Some(row) = self.selected_row(cx) else {
-            let text = format!("Select a {} to see all of its fields.", self.words.one);
+            let text = format!("Select {} to see all of its fields.", self.words.an);
             return panel.child(caption(text, cx).p_4()).into_any_element();
         };
         let refusal = self.document_refusal(&row.key);
@@ -407,11 +410,15 @@ impl DocumentsTab {
 }
 
 fn panel_title(text: impl Into<SharedString>) -> impl IntoElement {
+    let text = text.into();
     div()
+        .id("panel-title")
+        .role(Role::Heading)
+        .aria_label(text.clone())
         .flex_1()
         .min_w_0()
         .truncate()
         .text_size(BODY)
         .font_semibold()
-        .child(text.into())
+        .child(text)
 }

@@ -146,11 +146,10 @@ impl ConsoleTab {
         };
         let control = destination.control.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
-            let place = destination.place.clone();
-            let has_changes = run_all(commands, destination, &this, cx).await;
+            let has_new_names = run_all(commands, destination, &this, cx).await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(place) = place.filter(|_| has_changes) {
-                    this.find_created(&place, cx);
+                if has_new_names {
+                    this.read_names(cx);
                 }
                 this.finish(cx);
             });
@@ -158,11 +157,11 @@ impl ConsoleTab {
         self.start("Running…", control, task, cx);
     }
 
-    /// Reads the databases again if a change can have created the selected one.
-    fn find_created(&self, place: &Place, cx: &mut Context<Self>) {
-        if let Some(id) = self.id.clone().filter(|_| self.is_missing(place, cx)) {
+    /// Reads the names in the sidebar again.
+    fn read_names(&self, cx: &mut Context<Self>) {
+        if let Some(id) = self.id.clone() {
             self.connections
-                .update(cx, |connections, cx| connections.read_places(&id, None, cx));
+                .update(cx, |connections, cx| connections.refresh(&id, cx));
         }
     }
 
@@ -337,21 +336,23 @@ impl ConsoleTab {
     }
 }
 
-/// Runs the commands until the first error. Returns whether one of them changed something.
+/// Runs the commands until the first error. Returns whether one of them can have changed the
+/// names in the sidebar.
 async fn run_all(
     commands: Vec<Command>,
     destination: Destination,
     this: &WeakEntity<ConsoleTab>,
     cx: &mut AsyncWindowContext,
 ) -> bool {
-    let mut has_changes = false;
+    let mut has_new_names = false;
     for command in &commands {
         let running = cx.background_spawn({
             let (command, destination) = (command.clone(), destination.clone());
             async move { run(&command, &destination) }
         });
         let finished = running.await;
-        has_changes |= command.access == Access::Write && finished.result.is_ok();
+        has_new_names |=
+            finished.result.is_ok() && destination.store.console().changes_names(command);
         let can_continue = this.update_in(cx, |this, window, cx| {
             this.receive(command, &destination, finished, window, cx)
         });
@@ -359,7 +360,7 @@ async fn run_all(
             break;
         }
     }
-    has_changes
+    has_new_names
 }
 
 /// Runs a command. Only a change gets the permission.

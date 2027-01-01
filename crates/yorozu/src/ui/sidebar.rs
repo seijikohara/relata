@@ -1,6 +1,9 @@
 //! The tree with the connections, and the names in their databases.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -25,7 +28,7 @@ use yorozu_core::{
     RoutineKind, StoreKind, TableName,
 };
 
-use super::elements::{caption, icon_button, quiet_icon, tag};
+use super::elements::{button_caption, button_tag, caption, icon_button, open_state, quiet_icon};
 use crate::{
     actions::{AddConnection, Confirm, TREE_CONTEXT, dispatch},
     assets::IconName,
@@ -51,6 +54,7 @@ const SYSTEM_GROUP: &str = "System";
 pub enum SidebarEvent {
     Connect(ConnectionId),
     Disconnect(ConnectionId),
+    ReadNames(ConnectionId),
     Edit(ConnectionId),
     Duplicate(ConnectionId),
     Delete(ConnectionId),
@@ -115,10 +119,10 @@ pub struct Sidebar {
     tree: Entity<TreeState>,
     /// The connections that the user closed in the tree.
     closed: HashSet<ConnectionId>,
-    /// The schemas, the databases, and the titles whose state differs from the default. The
-    /// default is open for the first schema or database of a connection, and for each title
-    /// except the one of the product.
-    toggled: HashSet<String>,
+    /// Whether the user opened or closed a schema, a database, or a title. Without a choice,
+    /// the first schema or database of a connection is open, and each title except the one of
+    /// the product.
+    chosen: HashMap<String, bool>,
     /// The visible rows, in the same order as the entries of `tree`.
     rows: Vec<Row>,
     /// The key of the selected row. The tree can be without this row for a time.
@@ -187,25 +191,58 @@ impl Row {
         }
     }
 
-    /// Returns the name for VoiceOver.
+    /// Returns the texts for VoiceOver. The component `Tree` accepts only a name for a row, so
+    /// the name also contains the state.
     fn label(&self, connections: &Connections) -> SharedString {
+        let name = self.name(connections);
+        let open_state = self.is_open().map(|is_open| open_state(is_open).to_owned());
+        let texts = [name.to_string()].into_iter().chain(open_state);
+        let texts: Vec<_> = texts.chain(self.state(connections)).collect();
+        texts.join(", ").into()
+    }
+
+    /// Returns what the row shows after its name, as VoiceOver reads it.
+    fn state(&self, connections: &Connections) -> Vec<String> {
+        let reading = |is_reading: bool| is_reading.then(|| "reading the names".to_owned());
         match self {
-            Self::Connection { connection, .. } => match connections.entry(connection) {
-                Some(entry) => {
-                    let state = match entry.state {
-                        State::Open(_) | State::Store(_) => "connected",
-                        State::Connecting(_) => "connecting",
-                        State::Closed => "not connected",
-                    };
-                    let protected = if entry.is_protected() {
-                        ", protected"
-                    } else {
-                        ""
-                    };
-                    format!("{}, {state}{protected}", entry.saved.name).into()
-                }
-                None => SharedString::default(),
-            },
+            Self::Connection { connection, .. } => {
+                let Some(entry) = connections.entry(connection) else {
+                    return Vec::new();
+                };
+                let state = match entry.state {
+                    State::Open(_) | State::Store(_) => "connected",
+                    State::Connecting(_) => "connecting",
+                    State::Closed => "not connected",
+                };
+                let protection = match entry.saved.profile.is_protected {
+                    true if entry.is_protected() => Some("protected"),
+                    true => Some("changes allowed"),
+                    false => None,
+                };
+                let product = entry.saved.kind().name();
+                let texts = [Some(state), protection, Some(product)];
+                texts.into_iter().flatten().map(ToOwned::to_owned).collect()
+            }
+            Self::Schema { is_reading, .. } => reading(*is_reading).into_iter().collect(),
+            Self::Place { entry, .. } if self.is_open().is_none() => {
+                entry.count.map(format::rough).into_iter().collect()
+            }
+            Self::Place { is_reading, .. } => reading(*is_reading).into_iter().collect(),
+            Self::Relation { relation, .. } => {
+                let rows = relation.estimated_rows.map(format::rough);
+                rows.into_iter().collect()
+            }
+            Self::Message { .. } | Self::Routine { .. } | Self::Group { .. } => Vec::new(),
+        }
+    }
+
+    /// Returns the name with the kind of the row.
+    fn name(&self, connections: &Connections) -> SharedString {
+        match self {
+            Self::Connection { connection, .. } => connections
+                .entry(connection)
+                .map(|entry| entry.saved.name.clone())
+                .unwrap_or_default(),
             Self::Message { text, .. } => text.clone(),
             Self::Schema { name, .. } => format!("Schema {name}").into(),
             Self::Relation { relation, .. } => {
@@ -255,22 +292,25 @@ fn kind_mark(kind: DatabaseKind) -> &'static str {
         DatabaseKind::Store(StoreKind::Redis) => "Re",
         DatabaseKind::Store(StoreKind::Neo4j) => "Neo",
         DatabaseKind::Store(StoreKind::Search) => "ES",
+        DatabaseKind::Store(StoreKind::DynamoDb) => "Dy",
+        DatabaseKind::Store(StoreKind::Cassandra) => "Ca",
     }
 }
 
 /// Returns the icon of a part of a database without SQL.
 pub fn place_icon(kind: PlaceKind) -> IconName {
     match kind {
-        PlaceKind::Database => IconName::Database,
+        PlaceKind::Database | PlaceKind::Namespace => IconName::Database,
         PlaceKind::Collection => IconName::Braces,
         PlaceKind::TimeSeries => IconName::ChartLine,
         PlaceKind::View => IconName::Eye,
         PlaceKind::KeySpace => IconName::KeyRound,
         PlaceKind::Label => IconName::CircleDot,
         PlaceKind::RelationshipType => IconName::MoveRight,
-        PlaceKind::Index => IconName::Braces,
+        PlaceKind::Index | PlaceKind::SecondaryIndex => IconName::Braces,
         PlaceKind::Alias => IconName::Link,
         PlaceKind::DataStream => IconName::Layers,
+        PlaceKind::Table => IconName::Table2,
     }
 }
 
@@ -282,9 +322,11 @@ pub fn place_group(kind: PlaceKind) -> &'static str {
         PlaceKind::View => "Views",
         PlaceKind::Label => "Labels",
         PlaceKind::RelationshipType => "Relationships",
-        PlaceKind::Index => "Indexes",
+        PlaceKind::Index | PlaceKind::SecondaryIndex => "Indexes",
         PlaceKind::Alias => "Aliases",
         PlaceKind::DataStream => "Data streams",
+        PlaceKind::Namespace => "Keyspaces",
+        PlaceKind::Table => "Tables",
     }
 }
 
@@ -343,6 +385,22 @@ fn empty_text(kind: StoreKind) -> &'static str {
         StoreKind::Redis => "The server has no database.",
         StoreKind::Neo4j => "No nodes yet. Create one in a console.",
         StoreKind::Search => "No indexes yet. Create one in a console.",
+        StoreKind::DynamoDb => "No tables yet. Create one in a console.",
+        StoreKind::Cassandra => "No keyspaces yet. Create one in a console.",
+    }
+}
+
+/// Explains a tree without tables of the user below a connection. Returns `None` if the app
+/// could not read a schema, because nobody knows then whether the schema has a table.
+fn empty_schemas_text(open: &Open) -> Option<&'static str> {
+    let schemas = open.schemas.iter().filter(|entry| !entry.schema.is_system);
+    let unread: Vec<_> = schemas.filter(|entry| entry.content.is_none()).collect();
+    if open.schemas.is_empty() || unread.iter().any(|entry| entry.is_reading) {
+        Some("Reading the tables…")
+    } else {
+        unread
+            .is_empty()
+            .then_some("No tables yet. Create one with SQL.")
     }
 }
 
@@ -372,7 +430,7 @@ impl Sidebar {
             filter,
             tree,
             closed: HashSet::new(),
-            toggled: HashSet::new(),
+            chosen: HashMap::new(),
             rows: Vec::new(),
             selected: None,
             _subscriptions: subscriptions,
@@ -470,8 +528,11 @@ impl Sidebar {
     fn schema_rows(&self, entry: &Entry, open: &Open, query: &str) -> Vec<Row> {
         let id = &entry.saved.id;
         let mut rows = Vec::new();
+        // Whether the rows contain more than the schemas of the server.
+        let mut has_own_rows = false;
         if let Some(problem) = &open.problem {
             rows.push(message(id, problem.clone(), 1));
+            has_own_rows = true;
         }
         // A level with only one schema gives no information.
         let user_schemas = open
@@ -498,7 +559,7 @@ impl Sidebar {
                 continue;
             }
             let is_open = if query.is_empty() {
-                !has_header || (Some(name) == first) != self.toggled.contains(&schema_key(id, name))
+                !has_header || self.is_open(&schema_key(id, name), Some(name) == first)
             } else {
                 true
             };
@@ -518,12 +579,22 @@ impl Sidebar {
                     is_reading: schema.is_reading && schema.content.is_none(),
                 });
             }
+            has_own_rows |= !schema.schema.is_system && (has_header || !content.is_empty());
             rows.extend(content);
         }
-        if rows.is_empty() && query.is_empty() {
-            rows.push(message(id, self.empty_text(open), 1));
+        if !has_own_rows
+            && query.is_empty()
+            && let Some(text) = empty_schemas_text(open)
+        {
+            rows.insert(0, message(id, text.into(), 1));
         }
         rows
+    }
+
+    /// Returns whether the content of a row is visible. `default` counts until the user opens
+    /// or closes the row.
+    fn is_open(&self, key: &str, default: bool) -> bool {
+        self.chosen.get(key).copied().unwrap_or(default)
     }
 
     /// Returns the databases and the collections of a database without SQL.
@@ -540,10 +611,12 @@ impl Sidebar {
         };
         let mut rows = Vec::new();
         let mut is_reading = false;
-        let mut read = |parent: Option<&Place>, depth: usize, rows: &mut Vec<Row>| {
-            let list = open.places(parent);
+        let mut read = |parent: Option<&PlaceEntry>, depth: usize, rows: &mut Vec<Row>| {
+            let list = open.places(parent.map(|entry| &entry.place));
             let entries = list.and_then(|list| list.entries.clone());
-            is_reading |= entries.is_none() && list.is_none_or(|list| list.is_reading);
+            let is_system = parent.is_some_and(|entry| entry.is_system);
+            is_reading |=
+                !is_system && entries.is_none() && list.is_none_or(|list| list.is_reading);
             if let Some(problem) = list.and_then(|list| list.problem.clone()) {
                 rows.push(message(id, problem, depth));
             }
@@ -567,8 +640,8 @@ impl Sidebar {
             if members.peek().is_none() {
                 continue;
             }
-            let is_toggled = self.toggled.contains(&group_key(id, title));
-            let is_open = !query.is_empty() || (title != SYSTEM_GROUP) != is_toggled;
+            let is_open =
+                !query.is_empty() || self.is_open(&group_key(id, title), title != SYSTEM_GROUP);
             rows.push(Row::Group {
                 connection: id.clone(),
                 title,
@@ -585,14 +658,14 @@ impl Sidebar {
                 continue;
             }
             let has_header = !is_flat || entry.is_system;
-            let is_toggled = self.toggled.contains(&place_key(id, &entry.place));
+            let is_first = Some(&entry.place) == first.as_ref();
             let is_open = !query.is_empty()
                 || !has_header
-                || (Some(&entry.place) == first.as_ref()) != is_toggled;
+                || self.is_open(&place_key(id, &entry.place), is_first);
             let mut inner = Vec::new();
             if is_open {
                 let depth = if has_header { 2 } else { 1 };
-                let places = read(Some(&entry.place), depth, &mut inner).unwrap_or_default();
+                let places = read(Some(entry), depth, &mut inner).unwrap_or_default();
                 inner.extend(places.iter().filter(has).map(|entry| content(entry, depth)));
             }
             if !query.is_empty() && inner.is_empty() {
@@ -611,11 +684,13 @@ impl Sidebar {
             rows.extend(inner);
         }
         // The names of the product do not show the user how to start.
-        let has_only_system = matches!(
-            rows.as_slice(),
-            [Row::Group { title, .. }, ..] if *title == SYSTEM_GROUP
-        );
-        if (rows.is_empty() || has_only_system) && query.is_empty() {
+        let is_system = |row: &Row| match row {
+            Row::Group { title, .. } => *title == SYSTEM_GROUP,
+            Row::Place { entry, .. } => entry.is_system,
+            _ => false,
+        };
+        let has_only_system = rows.iter().filter(|row| row.depth() == 1).all(is_system);
+        if has_only_system && query.is_empty() {
             let text = if is_reading {
                 "Reading the names…"
             } else {
@@ -624,19 +699,6 @@ impl Sidebar {
             rows.insert(0, message(id, text.into(), 1));
         }
         rows
-    }
-
-    fn empty_text(&self, open: &Open) -> SharedString {
-        let is_reading = open.schemas.is_empty()
-            || open
-                .schemas
-                .iter()
-                .any(|schema| schema.is_reading && schema.content.is_none());
-        if is_reading {
-            "Reading the tables…".into()
-        } else {
-            "No tables yet. Create one with SQL.".into()
-        }
     }
 
     fn select_first_match(&mut self, cx: &mut Context<Self>) {
@@ -715,9 +777,7 @@ impl Sidebar {
             }
             return;
         }
-        if !self.toggled.remove(&key) {
-            self.toggled.insert(key);
-        }
+        self.chosen.insert(key, row.is_open() != Some(true));
         self.connections.update(cx, |connections, cx| match row {
             Row::Schema {
                 connection, name, ..
@@ -727,7 +787,7 @@ impl Sidebar {
             } => {
                 let open = connections.store(&connection);
                 let list = open.and_then(|open| open.places(Some(&entry.place)));
-                if list.is_none_or(|list| list.entries.is_none()) {
+                if list.is_none_or(|list| list.entries.is_none() && !list.is_reading) {
                     connections.read_places(&connection, Some(entry.place), cx);
                 }
             }
@@ -765,7 +825,7 @@ impl Sidebar {
                 .when(is_reading, |this| this.child(Spinner::new().xsmall()))
         };
         let number = |number: u64| {
-            caption(format::rough(number), cx)
+            button_caption(format::rough(number), cx)
                 .flex_none()
                 .font_family(cx.theme().mono_font_family.clone())
         };
@@ -780,7 +840,7 @@ impl Sidebar {
             Row::Message { text, depth, .. } => line(*depth)
                 // The icon of the row above is over the text.
                 .child(div().flex_none().w_1())
-                .child(caption(text.clone(), cx).truncate()),
+                .child(button_caption(text.clone(), cx).truncate()),
             Row::Schema {
                 name,
                 is_open,
@@ -855,7 +915,7 @@ fn render_connection(entry: &Entry, is_open: bool, line: Div, cx: &App) -> Div {
     let is_connected = entry.is_open();
     line.child(chevron(is_open, cx))
         .child(
-            tag(kind_mark(entry.saved.kind()), color)
+            button_tag(kind_mark(entry.saved.kind()), color)
                 .min_w(MARK_WIDTH)
                 .justify_center(),
         )
@@ -971,6 +1031,10 @@ fn row_menu(menu: PopupMenu, sidebar: &Entity<Sidebar>, row: &Row, cx: &App) -> 
                     editor,
                     SidebarEvent::OpenEditor(id.clone(), None),
                 ))
+                .when(entry.is_some_and(Entry::is_open), |menu| {
+                    let event = SidebarEvent::ReadNames(id.clone());
+                    menu.item(item(IconName::RefreshCw, "Read the names again", event))
+                })
                 .separator()
                 .item(item(
                     IconName::Pencil,

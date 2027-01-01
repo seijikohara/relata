@@ -45,18 +45,9 @@ impl Desk<'_> {
         server
     }
 
-    fn reading_problem(&mut self) -> Option<String> {
-        self.of_documents(|tab, _| tab.reading_problem().map(str::to_owned))
-    }
-
     fn text_of(&mut self, row: usize, name: &str) -> String {
         let value = self.document_value(row, name);
         value.unwrap().as_text().unwrap().to_owned()
-    }
-
-    fn search_commands(&mut self) -> String {
-        self.click("copy-commands");
-        self.copied()
     }
 }
 
@@ -163,7 +154,7 @@ fn the_changes_of_an_index_go_to_the_server_and_back(cx: &mut TestAppContext) {
     );
 
     desk.press("cmd-s");
-    let commands = desk.search_commands();
+    let commands = desk.written_commands();
     let update = format!("PUT /products/_doc/{first}?if_seq_no=");
     assert!(commands.contains(&update), "{commands}");
     let deletion = format!("\n\nDELETE /products/_doc/{second}?if_seq_no=");
@@ -256,10 +247,7 @@ fn the_fields_with_the_address_do_not_change(cx: &mut TestAppContext) {
     desk.open_search();
     desk.open_place(SEARCH, &alias());
     for name in ["_id", "_index"] {
-        // A new notice replaces the previous one, so the previous one ends first.
-        desk.cx.executor().advance_clock(Duration::from_secs(10));
-        desk.cx.run_until_parked();
-        assert_eq!(desk.notice_count(), 0);
+        desk.end_notices();
         desk.select_document(0, name);
         desk.press("enter");
         assert_eq!(desk.of_grid(Grid::field_text), None, "{name}");
@@ -295,7 +283,7 @@ fn a_new_document_needs_a_place_and_a_new_identifier(cx: &mut TestAppContext) {
     desk.write_text(r#"{"_id": "new", "status": "open"}"#);
     desk.press("cmd-s");
     assert!(
-        desk.search_commands()
+        desk.written_commands()
             .starts_with("PUT /orders/_create/new\n")
     );
     desk.click("apply-changes");
@@ -324,7 +312,7 @@ fn a_data_stream_accepts_new_documents(cx: &mut TestAppContext) {
     desk.write_text(r#"{"_id": "v", "@timestamp": "2026-12-31T00:00:00Z", "path": "/"}"#);
     desk.press("cmd-s");
     assert!(
-        desk.search_commands()
+        desk.written_commands()
             .starts_with("PUT /page-views/_create/v\n")
     );
     desk.click("apply-changes");

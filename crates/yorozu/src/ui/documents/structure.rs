@@ -109,11 +109,13 @@ impl DocumentsTab {
                         match kind {
                             StoreKind::MongoDb => editor.language("javascript"),
                             StoreKind::Search => editor.language(highlight::SEARCH),
+                            StoreKind::DynamoDb => editor.language(highlight::PARTIQL),
+                            StoreKind::Cassandra => editor.language(highlight::CQL),
                             StoreKind::Redis | StoreKind::Neo4j => editor,
                         }
                     })
                 });
-                if let (StoreKind::Search, Some(editor)) = (kind, &editor) {
+                if let Some(editor) = editor.as_ref().filter(|_| highlight::is_own_language(kind)) {
                     editor.update(cx, |editor, cx| {
                         editor.set_highlighter_factory(highlight::factory(), cx);
                     });
@@ -182,6 +184,7 @@ fn heading(text: &str) -> impl IntoElement + use<> {
     div()
         .id(text.clone())
         .role(Role::Heading)
+        .aria_label(text.clone())
         .text_size(BODY)
         .font_semibold()
         .child(text)
@@ -190,7 +193,7 @@ fn heading(text: &str) -> impl IntoElement + use<> {
 fn render_listing(index: usize, listing: &Listing, cx: &App) -> AnyElement {
     let hidden = listing.rows.len().saturating_sub(SHOWN_ROWS);
     let titles = listing.columns.iter().map(|title| {
-        let title = readable(title.clone()).flex_1().min_w_0();
+        let title = div().flex_1().min_w_0().child(readable(title.clone()));
         TableHead::new().min_w_0().child(title)
     });
     let header = TableHeader::new().child(TableRow::new().children(titles));

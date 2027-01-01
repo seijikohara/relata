@@ -3,12 +3,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{Context, Window};
-use yorozu_core::{Data, Document, PlaceKind, StoreKind, field};
+use yorozu_core::{Data, DataStore, Document, Place, PlaceKind, StoreKind, field};
 
 use super::{
     DocumentsTab,
-    columns::{ADDRESS, ID, INDEX, ROUTING},
-    edits::Origin,
+    aligned::{aligned_change, find_key},
+    columns::{ADDRESS, ID, INDEX, ROUTING, has_key_fields},
+    documents,
     grid::Body,
     pending::{Change, Key},
     reading::Stored,
@@ -16,7 +17,7 @@ use super::{
 use crate::{
     format,
     ui::{
-        changes::{changed_fields, stored_form},
+        changes::{changed_fields, sorted, stored_form},
         notices,
     },
 };
@@ -33,7 +34,30 @@ pub(super) enum Finding {
     Unknown,
 }
 
-/// Compares a change with the document on the server.
+/// Compares a change with the document on the server. The comparison ignores the differences
+/// without an effect.
+fn compare(store: &DataStore, place: &Place, change: &Change, document: &Document) -> Finding {
+    let change = aligned_change(store, place, document, change);
+    match &change {
+        Change::Added { .. } => {
+            let document = own_version(store, place, document);
+            find(store.kind(), &change, Some(&document))
+        }
+        _ => find(store.kind(), &change, Some(document)),
+    }
+}
+
+/// Returns a document without the values that it shares with other ones. A new row has the static
+/// values of its partition, which the user did not write.
+fn own_version(store: &DataStore, place: &Place, document: &Document) -> Document {
+    let own = documents(store).map(|all| all.copy(place, &document.value));
+    Document {
+        value: own.unwrap_or_else(|_| document.value.clone()),
+        ..document.clone()
+    }
+}
+
+/// Compares a change with the content that the server has.
 fn find(kind: StoreKind, change: &Change, present: Option<&Document>) -> Finding {
     let Some(present) = present else {
         return Finding::Unknown;
@@ -55,11 +79,12 @@ fn find(kind: StoreKind, change: &Change, present: Option<&Document>) -> Finding
         }
         Change::Deleted { .. } => Finding::Absent,
     };
-    match finding {
+    match (finding, kind) {
         // A search shows the earlier content until the server refreshes the index, so the
-        // server can have the change already.
-        Finding::Absent if kind == StoreKind::Search => Finding::Unknown,
-        finding => finding,
+        // server can have the change already. Cassandra can complete a conditional statement
+        // after the end of the time for its answer.
+        (Finding::Absent, StoreKind::Search | StoreKind::Cassandra) => Finding::Unknown,
+        (finding, _) => finding,
     }
 }
 
@@ -105,7 +130,12 @@ fn keeps_order(before: &Data, after: &Data) -> bool {
 /// Returns the content as the server writes it. The user can write a number with other digits,
 /// and the fields in another order.
 fn comparable(kind: StoreKind, value: &Data) -> Data {
-    let mut value = stored_form(value).into_owned();
+    let mut value = stored_form(kind, value).into_owned();
+    if has_key_fields(kind) {
+        // A server can write a number with other digits, such as 1.5 for 1.50. The result then
+        // stays unclear, because other digits can also be another change.
+        return sorted(&value);
+    }
     if kind == StoreKind::Search {
         // The connection puts the address at the start. The server keeps the text of the numbers,
         // so two numbers with many digits stay different.
@@ -204,9 +234,16 @@ fn find_added<'a>(
     found.next().filter(|_| found.next().is_none())
 }
 
-/// Returns the row that a change has after the server performed it.
-fn stored_key(change: &Change) -> Option<Key> {
+/// Returns the row that a change has after the server performed it. `keys` contains the names of
+/// the fields that identify a document.
+fn stored_key(kind: StoreKind, keys: &[&str], change: &Change) -> Option<Key> {
     match change {
+        Change::Added { value, .. } if has_key_fields(kind) => {
+            let part = |name: &&str| Some(((*name).to_owned(), value.get(name)?.clone()));
+            let key: Option<Vec<_>> = keys.iter().map(part).collect();
+            let key = key.filter(|key| !key.is_empty())?;
+            Some(Key::Stored(Data::Object(key).to_text()))
+        }
         // Neo4j assigns the identifier, so the change does not tell it.
         Change::Added { value, .. } => value.get(ID).map(|id| Key::Stored(id.to_text())),
         _ => Some(change.key()),
@@ -255,17 +292,29 @@ impl DocumentsTab {
             .iter()
             .map(|stored| (&stored.key, stored))
             .collect();
-        let place = self.place.kind;
+        let (store, place) = (&*self.store, &self.place);
+        let keys: Vec<&str> = self.content.columns.keys().collect();
         let present = |change: &Change, earlier: &[Arc<Document>]| match change {
             Change::Added { value, .. } if kind == StoreKind::Search => {
-                find_added(value, place, earlier, documents)
+                find_added(value, place.kind, earlier, documents)
             }
-            _ => stored_key(change).and_then(|key| rows.get(&key).copied()),
+            _ => {
+                let key = stored_key(kind, &keys, change);
+                let stored = key.and_then(|key| rows.get(&key).copied());
+                match change {
+                    Change::Added { value, .. } if stored.is_none() => {
+                        find_key(store, place, &keys, value, documents)
+                    }
+                    _ => stored,
+                }
+            }
         };
-        let found = self.pending.resolve(|change, earlier| {
-            let document = present(change, earlier).map(|stored| &*stored.document);
-            find(kind, change, document)
-        });
+        let found = self
+            .pending
+            .resolve(|change, earlier| match present(change, earlier) {
+                Some(stored) => compare(store, place, change, &stored.document),
+                None => find(kind, change, None),
+            });
         if found.is_empty() {
             return;
         }
@@ -275,7 +324,8 @@ impl DocumentsTab {
             .collect();
         for (change, stored) in found.iter().zip(rows) {
             if let Some(stored) = stored {
-                self.follow_change(change, &stored.key, &stored.document, cx);
+                let change = aligned_change(&self.store, &self.place, &stored.document, change);
+                self.follow_change(&change, &stored.key, &stored.document, cx);
             }
         }
         let (title, text) = describe(found.len(), self.pending.changes().len());
@@ -293,7 +343,6 @@ impl DocumentsTab {
     ) {
         let kind = self.store.kind();
         let before = match change {
-            // The document has the same content, and possibly more parts of the address.
             Change::Added { .. } => document.clone(),
             Change::Updated { after, .. }
                 if comparable(kind, after) == comparable(kind, &document.value) =>
@@ -307,18 +356,28 @@ impl DocumentsTab {
             }),
             Change::Deleted { .. } => return,
         };
-        // An edit must not remove the parts of the address that the server added.
-        let has_address = kind == StoreKind::Search && matches!(change, Change::Added { .. });
+        // An edit must not remove or change the values that the server chose for a new document.
+        let new = match change {
+            Change::Added { value, .. } => Some(value),
+            _ => None,
+        };
         let earlier = change.key();
-        let field = self.field.as_mut().map(|field| &mut field.origin);
-        let origins: [Option<&mut Origin>; 2] = [field, self.panel.origin_mut()];
-        for origin in origins.into_iter().flatten() {
-            if origin.key == earlier {
-                origin.key = key.clone();
-                origin.before = Some(before.clone());
-                if has_address {
-                    origin.value = Body::Stored(before.clone());
-                }
+        if let Some(field) = &mut self.field
+            && field.origin.key == earlier
+        {
+            field.origin.key = key.clone();
+            field.origin.before = Some(before.clone());
+            if new.is_some() {
+                field.origin.value = Body::Stored(before.clone());
+            }
+        }
+        if let Some(origin) = self.panel.origin_mut()
+            && origin.key == earlier
+        {
+            origin.key = key.clone();
+            match new {
+                Some(new) => origin.follow(new, before),
+                None => origin.before = Some(before),
             }
         }
         self.grid
@@ -489,6 +548,7 @@ mod tests {
             number: 1,
             value: data("{a: 1, _id: 7}").into(),
         };
+        let stored_key = |change| stored_key(StoreKind::MongoDb, &["_id"], change);
         assert_eq!(stored_key(&change), Some(Key::Stored("7".to_owned())));
         let of = |text: &str| find(&change, Some(&document(text)));
         assert_eq!(of("{_id: 7, a: 1}"), Finding::Present);
@@ -498,6 +558,60 @@ mod tests {
             value: data("{a: 1}").into(),
         };
         assert_eq!(stored_key(&without), None);
+    }
+
+    #[test]
+    fn an_item_has_no_order() {
+        let find = |kind, change: &Change, text: &str| {
+            let value = data(text);
+            let id = Data::Object(vec![("id".to_owned(), value.get("id").unwrap().clone())]);
+            let document = Document {
+                id,
+                value,
+                version: None,
+            };
+            super::find(kind, change, Some(&document))
+        };
+        let new = |text: &str| Change::Added {
+            number: 1,
+            value: data(text).into(),
+        };
+        let item = new(r#"{n: 1.50, tags: StringSet(["b", "a"]), id: "7", note: null}"#);
+        let keys = ["id"];
+        assert_eq!(
+            stored_key(StoreKind::DynamoDb, &keys, &item),
+            Some(Key::Stored(r#"{"id": "7"}"#.to_owned()))
+        );
+        assert_eq!(
+            stored_key(StoreKind::DynamoDb, &["id", "sort"], &item),
+            None
+        );
+        assert_eq!(stored_key(StoreKind::DynamoDb, &[], &item), None);
+        let of = |text: &str| find(StoreKind::DynamoDb, &item, text);
+        assert_eq!(
+            of(r#"{id: "7", n: 1.50, note: null, tags: StringSet(["a", "b"])}"#),
+            Finding::Present
+        );
+        // Other digits can be another change, so the app does not decide.
+        assert_eq!(
+            of(r#"{id: "7", n: 1.5, note: null, tags: StringSet(["a", "b"])}"#),
+            Finding::Unknown
+        );
+        // In DynamoDB, NULL is a value.
+        assert_eq!(
+            of(r#"{id: "7", n: 1.50, tags: StringSet(["a", "b"])}"#),
+            Finding::Unknown
+        );
+        // In Cassandra, null is a missing value.
+        let row = new(r#"{total: 1, id: "7"}"#);
+        let of = |text: &str| find(StoreKind::Cassandra, &row, text);
+        assert_eq!(of(r#"{id: "7", note: null, total: 1}"#), Finding::Present);
+        assert_eq!(of(r#"{id: "7", note: "x", total: 1}"#), Finding::Unknown);
+
+        let change = update("{_id: 1, a: {x: 1, y: 2}}", "{_id: 1, a: {y: 5, x: 1}}");
+        let of = |text: &str| super::find(StoreKind::DynamoDb, &change, Some(&document(text)));
+        assert_eq!(of("{_id: 1, a: {x: 1, y: 5}}"), Finding::Present);
+        assert_eq!(of("{_id: 1, b: 1, a: {y: 2, x: 1}}"), Finding::Absent);
     }
 
     #[test]

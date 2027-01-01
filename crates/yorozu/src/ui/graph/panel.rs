@@ -15,7 +15,7 @@ use crate::{
     theme::{BODY, CAPTION},
     ui::{
         data_tree::preview::labels,
-        elements::{caption, icon_button},
+        elements::{caption, icon_button, readable},
     },
 };
 
@@ -50,7 +50,7 @@ impl GraphView {
                 .text_size(CAPTION)
                 .text_color(color)
                 .child(Icon::new(icon).xsmall().text_color(color))
-                .child(div().flex_1().min_w_0().child(outcome.text))
+                .child(div().flex_1().min_w_0().child(readable(outcome.text)))
         });
         let panel = v_flex()
             .size_full()
@@ -72,7 +72,12 @@ impl GraphView {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().text_size(BODY).font_semibold().child(title))
+                                    .child(
+                                        div()
+                                            .text_size(BODY)
+                                            .font_semibold()
+                                            .child(readable(title)),
+                                    )
                                     .child(caption(detail, cx)),
                             )
                             .child(
