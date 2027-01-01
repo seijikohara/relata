@@ -46,6 +46,7 @@ The workflow [`servers.yml`](../.github/workflows/servers.yml) runs the tests on
    | `YOROZU_TEST_VALKEY` | The path of `valkey-server` with TLS | `stores::redis::` |
    | `YOROZU_TEST_NEO4J` | The folder of Neo4j with `bin/neo4j`. The server needs Java 21 or later. | `stores::neo4j::` |
    | `YOROZU_TEST_OPENSEARCH` | The folder of OpenSearch with `bin/opensearch` and its own Java in `jdk`. The plugin `opensearch-security` must be present. | `stores::search::` |
+   | `YOROZU_TEST_CASSANDRA` | The folder of Apache Cassandra 5 with `bin/cassandra`, its settings in `conf`, and Java 17 in `jdk` | `stores::cassandra::` |
 
 3. Run the tests of the server:
 
@@ -121,9 +122,9 @@ SQL Server runs only on Linux and Windows. Use a server for tests, for example i
 - **Permission:** The user needs the permission to create databases.
 - **Databases:** The tests create databases with names that start with `yorozu_test_`, and delete the databases.
 
-#### MongoDB, Neo4j, Redis, Valkey, and OpenSearch
+#### MongoDB, Neo4j, Redis, Valkey, OpenSearch, and Cassandra
 
-Nobody has run the tests with the five servers on a Mac. The workflow `servers.yml` is the tested way.
+Nobody has run the tests with the six servers on a Mac. The workflow `servers.yml` is the tested way.
 
 ## Measure the speed
 
