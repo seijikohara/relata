@@ -39,6 +39,9 @@ use crate::{
 /// The connections for requests. A large answer does not delay a small one on the other
 /// connection. The driver opens one more connection for its own requests.
 const CONNECTIONS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+/// The number of the keyspaces with connections of their own. The connections of the keyspace
+/// that nobody used for the longest time end first.
+const MAX_KEYSPACES: usize = 4;
 /// The name in the list of the clients of the server.
 const APPLICATION: &str = "Yorozu";
 
@@ -54,10 +57,54 @@ impl fmt::Debug for Link {
     }
 }
 
+/// The connections of the last keyspaces. The protocol selects the keyspace for a complete
+/// connection, so two keyspaces never share one.
+#[derive(Debug)]
+pub(super) struct Recent<L>(Vec<(Option<String>, L)>);
+
+impl<L> Default for Recent<L> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<L: Clone> Recent<L> {
+    /// Returns the connections of a keyspace. `None` stands for connections without a keyspace.
+    pub fn get(&mut self, keyspace: Option<&str>) -> Option<L> {
+        let index = self.position(keyspace)?;
+        let entry = self.0.remove(index);
+        let link = entry.1.clone();
+        self.0.push(entry);
+        Some(link)
+    }
+
+    /// Replaces the connections of a keyspace.
+    pub fn insert(&mut self, keyspace: Option<&str>, link: L) {
+        if let Some(index) = self.position(keyspace) {
+            self.0.remove(index);
+        }
+        self.0.push((keyspace.map(str::to_owned), link));
+        // Every operation except the console uses the connections without a keyspace.
+        let count = self.0.iter().filter(|(name, _)| name.is_some()).count();
+        if count > MAX_KEYSPACES
+            && let Some(index) = self.0.iter().position(|(name, _)| name.is_some())
+        {
+            self.0.remove(index);
+        }
+    }
+
+    fn position(&self, keyspace: Option<&str>) -> Option<usize> {
+        self.0
+            .iter()
+            .position(|(name, _)| name.as_deref() == keyspace)
+    }
+}
+
 impl Link {
-    /// Signs in. The caller limits the time.
+    /// Signs in. The caller limits the time. The keyspace is for tables without a keyspace.
     pub async fn connect(
         connector: &Connector,
+        keyspace: Option<&str>,
         password: Option<&SecretString>,
         token: &CancellationToken,
     ) -> Result<Self, Error> {
@@ -95,6 +142,10 @@ impl Link {
         if !server.user.is_empty() {
             let password = password.map_or("", |password| password.expose_secret());
             builder = builder.user(&server.user, password);
+        }
+        if let Some(keyspace) = keyspace {
+            // The driver selects the keyspace also for each later connection.
+            builder = builder.use_keyspace(keyspace, true);
         }
         let session = builder.build().await;
         let session = session.map_err(|error| failure::sign_in(connector, error))?;
@@ -148,6 +199,22 @@ impl HostFilter for OneServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_last_keyspaces_keep_their_connections() {
+        let mut links = Recent::default();
+        links.insert(None, 0);
+        for (number, keyspace) in ["a", "b", "c", "d"].into_iter().enumerate() {
+            links.insert(Some(keyspace), number + 1);
+        }
+        assert_eq!(links.get(Some("a")), Some(1));
+        links.insert(Some("e"), 5);
+        assert_eq!(links.get(Some("b")), None);
+        assert_eq!(links.get(None), Some(0));
+        links.insert(Some("a"), 6);
+        let left = ["a", "c", "d", "e"].map(|keyspace| links.get(Some(keyspace)));
+        assert_eq!(left, [Some(6), Some(3), Some(4), Some(5)]);
+    }
 
     #[test]
     fn the_driver_uses_one_server() {

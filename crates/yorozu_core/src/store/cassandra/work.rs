@@ -28,6 +28,8 @@ pub(super) struct Work<'a> {
     pub api: &'a Api,
     /// Stops the password command and the start of the SSH tunnel.
     pub token: CancellationToken,
+    /// The keyspace for tables without a keyspace.
+    pub keyspace: Option<String>,
 }
 
 /// The answer to a statement.
@@ -37,6 +39,8 @@ pub(super) struct Answer {
     pub rows: Option<QueryRowsResult>,
     /// Where the next part of the rows starts.
     pub next: Option<PagingState>,
+    /// What the server wants the user to know.
+    pub warnings: Vec<String>,
 }
 
 impl Answer {
@@ -88,6 +92,9 @@ impl Work<'_> {
             rows.extend(answer.values()?);
             start = answer.next;
             if start.is_none() {
+                if let Some(list) = read.list() {
+                    self.api.names.learn(list, &rows);
+                }
                 return Ok(rows);
             }
         }
@@ -151,6 +158,7 @@ impl Work<'_> {
     ) -> Result<Answer, Fault> {
         let result = link.session.query_single_page(statement, &(), start).await;
         let (result, next) = result.map_err(failure::classify)?;
+        let warnings = result.warnings().map(str::to_owned).collect();
         let rows = match result.is_rows() {
             true => Some(result.into_rows_result().map_err(Fault::unreadable)?),
             false => None,
@@ -159,13 +167,23 @@ impl Work<'_> {
             PagingStateResponse::HasMorePages { state } => Some(state),
             PagingStateResponse::NoMorePages => None,
         };
-        Ok(Answer { rows, next })
+        Ok(Answer {
+            rows,
+            next,
+            warnings,
+        })
+    }
+
+    /// Opens the connections before the first statement needs them.
+    pub async fn connect(&self) -> Result<(), Error> {
+        self.link(None).await.map(|_| ())
     }
 
     /// Returns the connections. Signs in if none exist, or if `failed` are the current ones.
     async fn link(&self, failed: Option<&Arc<Link>>) -> Result<Arc<Link>, Error> {
+        let keyspace = self.keyspace.as_deref();
         let current = || {
-            let link = lock(&self.api.link).clone();
+            let link = lock(&self.api.links).get(keyspace);
             link.filter(|link| failed.is_none_or(|failed| !Arc::ptr_eq(link, failed)))
         };
         if let Some(link) = current() {
@@ -177,10 +195,10 @@ impl Work<'_> {
         }
         let connector = &self.api.context.connector;
         let link = connector.sign_in_with(&self.token, async |password| {
-            Link::connect(connector, password, &self.token).await
+            Link::connect(connector, keyspace, password, &self.token).await
         });
         let link = Arc::new(link.await?);
-        *lock(&self.api.link) = Some(link.clone());
+        lock(&self.api.links).insert(keyspace, link.clone());
         Ok(link)
     }
 }

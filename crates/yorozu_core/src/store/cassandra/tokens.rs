@@ -32,6 +32,15 @@ impl Token {
     pub fn is_word(&self, text: &str, word: &str) -> bool {
         self.kind == TokenKind::Word && text[self.range.clone()].eq_ignore_ascii_case(word)
     }
+
+    /// Returns whether the token is a comment, also without an end.
+    pub fn is_comment(&self, text: &str) -> bool {
+        match self.kind {
+            TokenKind::Comment => true,
+            TokenKind::Open => text[self.range.clone()].starts_with("/*"),
+            _ => false,
+        }
+    }
 }
 
 /// Returns the parts of a text.
@@ -68,7 +77,8 @@ pub(super) fn tokens(text: &str) -> Vec<Token> {
     tokens
 }
 
-fn is_part(character: char) -> bool {
+/// Returns whether a character belongs to a word.
+pub(super) fn is_part(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
