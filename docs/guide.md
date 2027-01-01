@@ -150,7 +150,7 @@ In a protected SQL connection, Yorozu also refuses `COMMIT` and the other statem
 
 - **Numbers:** The number beside a name is the estimated number of rows or documents.
 - **Schemas:** The sidebar shows schemas only if the database has more than one schema of users. Schemas of the system are at the end.
-- **Later tables:** Yorozu reads the names when you connect. To see a table that appeared later, disconnect, and connect again.
+- **Later tables:** Yorozu reads the names when you connect, and again after you change the structure in an SQL editor or data in a console. To see a table that another user created, right-click the connection, and select **Read the names again**.
 - **Many schemas:** At first, Yorozu reads only the first 20 schemas. Yorozu reads another schema when you open the schema.
 - **Groups of a search engine:** The groups are **Indexes**, **Aliases**, **Data streams**, and **System**. **System** is closed at first.
 
@@ -670,7 +670,7 @@ Press <kbd>⌘,</kbd> to open the settings. Each change has an effect at once.
 | **You have no permission to read the key** | The administrator of the server can add the permission to your user. |
 | **Yorozu cannot read all connections** | Read the name of the file in the message. The file contains the connections that Yorozu could not read. |
 | **Yorozu cannot change the Keychain: …** | Unlock the Keychain of your account, and save the connection again. |
-| A table is missing in the sidebar | Right-click the connection, and select **Disconnect**. Then click the connection to read the names again. |
+| A table is missing in the sidebar | Right-click the connection, and select **Read the names again**. In an open transaction, commit the changes first. |
 
 ## Keyboard shortcuts
 
