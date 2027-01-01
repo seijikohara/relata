@@ -356,7 +356,7 @@ impl DocumentsTab {
             }),
             Change::Deleted { .. } => return,
         };
-        // An edit must not remove the values that the server added to a new document.
+        // An edit must not remove or change the values that the server chose for a new document.
         let new = match change {
             Change::Added { value, .. } => Some(value),
             _ => None,

@@ -32,43 +32,48 @@ pub(super) struct Origin {
     pub value: Body,
     /// The document in the database, or `None` for a new one.
     pub before: Option<Arc<Document>>,
-    /// The names of the values that the server added to a new document while its text was open,
-    /// such as the parts of its address and the static values of its partition.
-    pub added: Vec<String>,
+    /// The names of the values that the server stored in another way than the user wrote them, such
+    /// as the parts of the address and the static values of the partition. The list is empty
+    /// unless the server stored a new document while its text was open.
+    pub server_values: Vec<String>,
 }
 
 impl Origin {
     /// Follows a new document that the server has now.
     pub fn follow(&mut self, new: &Data, stored: Arc<Document>) {
-        let has_value = |name: &str| new.get(name).is_some_and(|value| *value != Data::Null);
         let fields = stored.fields().iter();
-        let added = fields.filter(|(name, value)| *value != Data::Null && !has_value(name));
-        self.added = added.map(|(name, _)| name.clone()).collect();
+        let fields = fields.filter(|(name, value)| !is_same(Some(value), new.get(name)));
+        self.server_values = fields.map(|(name, _)| name.clone()).collect();
         self.before = Some(stored);
     }
 
-    /// Adds the values of the server to the text of a new document, unless the user wrote other
-    /// ones. The text does not have them, because the user opened it before the server had the
-    /// document.
-    pub fn with_added(&self, mut value: Data) -> Data {
+    /// Puts the values of the server into the text of a new document, unless the user changed
+    /// them in the text. The text does not have them, because the user opened it before the server
+    /// had the document.
+    pub fn with_server_values(&self, mut value: Data) -> Data {
         let (Some(before), Data::Object(fields)) = (&self.before, &mut value) else {
             return value;
         };
-        let stored = before.fields().iter().enumerate();
-        for (position, (name, stored)) in stored.filter(|(_, (name, _))| self.added.contains(name))
-        {
+        for (position, (name, stored)) in before.fields().iter().enumerate() {
             let written = fields.iter().position(|(other, _)| other == name);
-            match written.map(|index| &mut fields[index].1) {
+            let own = written.map(|index| &fields[index].1);
+            if !self.server_values.contains(name) || !is_same(own, self.value.get(name)) {
+                continue;
+            }
+            match written {
+                Some(index) => fields[index].1 = stored.clone(),
                 None => fields.insert(position.min(fields.len()), (name.clone(), stored.clone())),
-                // The user wrote the null before the server had the document.
-                Some(own) if *own == Data::Null && self.value.get(name) == Some(own) => {
-                    *own = stored.clone();
-                }
-                Some(_) => {}
             }
         }
         value
     }
+}
+
+/// Compares two values of a field. A new document without a field is the same as one with the null,
+/// because a server can store both in the same way.
+fn is_same(one: Option<&Data>, other: Option<&Data>) -> bool {
+    let value = |value: Option<&Data>| value.filter(|value| **value != Data::Null).cloned();
+    value(one) == value(other)
 }
 
 impl DocumentsTab {
@@ -78,7 +83,7 @@ impl DocumentsTab {
             key: row.key.clone(),
             value: row.value.clone(),
             before: self.stored(&row.key),
-            added: Vec::new(),
+            server_values: Vec::new(),
         }
     }
 
@@ -497,64 +502,107 @@ mod tests {
         Data::parse(text).unwrap()
     }
 
-    /// Opens the text of a new row, and edits it after the server has the row.
-    fn edit(opened: &str, text: &str) -> Data {
+    /// Opens the text of a new document, and edits it after the server has the document.
+    fn edit(opened: &str, stored: &str, text: &str) -> Data {
         let new = data(opened);
         let mut origin = Origin {
             key: Key::New(1),
             value: Body::Changed(new.clone().into()),
             before: None,
-            added: Vec::new(),
+            server_values: Vec::new(),
         };
-        let stored = data(r#"{"id": 1, "city": "Osaka", "note": null, "name": "Books"}"#);
         let stored = Document {
             id: data("1"),
-            value: stored,
+            value: data(stored),
             version: None,
         };
         origin.follow(&new, stored.into());
-        origin.with_added(data(text))
+        origin.with_server_values(data(text))
     }
 
     #[test]
-    fn a_text_gets_the_values_that_the_server_added() {
-        let opened = r#"{"id": 1, "note": null, "name": "Books"}"#;
-        for (text, edited) in [
+    fn a_text_gets_the_values_of_the_server() {
+        const STORED: &str = r#"{"id": 1, "city": "Osaka", "note": null, "name": "Books"}"#;
+        for (opened, text, edited) in [
             (
+                r#"{"id": 1, "note": null, "name": "Books"}"#,
                 r#"{"id": 1, "note": null, "name": "Maps"}"#,
                 r#"{"id": 1, "city": "Osaka", "note": null, "name": "Maps"}"#,
             ),
             // The user removed a field and a null.
-            (r#"{"id": 1}"#, r#"{"id": 1, "city": "Osaka"}"#),
+            (
+                r#"{"id": 1, "note": null, "name": "Books"}"#,
+                r#"{"id": 1}"#,
+                r#"{"id": 1, "city": "Osaka"}"#,
+            ),
             // The user wrote another value.
             (
+                r#"{"id": 1, "name": "Books"}"#,
                 r#"{"id": 1, "name": "Books", "city": "Nara"}"#,
                 r#"{"id": 1, "name": "Books", "city": "Nara"}"#,
+            ),
+            // A new document with the null has no value.
+            (
+                r#"{"id": 1, "name": "Books"}"#,
+                r#"{"id": 1, "name": "Books", "city": null}"#,
+                r#"{"id": 1, "name": "Books", "city": "Osaka"}"#,
             ),
             (
-                r#"{"id": 1, "name": "Books", "city": null}"#,
-                r#"{"id": 1, "name": "Books", "city": null}"#,
+                r#"{"id": 1, "city": null, "name": "Books"}"#,
+                r#"{"id": 1, "city": null, "name": "Maps"}"#,
+                r#"{"id": 1, "city": "Osaka", "name": "Maps"}"#,
+            ),
+            (
+                r#"{"id": 1, "city": null, "name": "Books"}"#,
+                r#"{"id": 1}"#,
+                r#"{"id": 1, "city": "Osaka"}"#,
+            ),
+            (
+                r#"{"id": 1, "city": null, "name": "Books"}"#,
+                r#"{"id": 1, "city": "Nara"}"#,
+                r#"{"id": 1, "city": "Nara"}"#,
             ),
         ] {
-            assert_eq!(edit(opened, text), data(edited), "{text}");
+            assert_eq!(edit(opened, STORED, text), data(edited), "{text}");
         }
     }
 
     #[test]
-    fn a_null_of_a_new_row_is_no_value() {
-        let opened = r#"{"id": 1, "city": null, "name": "Books"}"#;
+    fn a_text_gets_the_values_that_the_server_changed() {
+        const OPENED: &str = r#"{"_index": "old", "_id": "a", "path": "/", "time": 1}"#;
+        const STORED: &str = r#"{"_index": "new", "_id": "a", "path": "/", "time": 2}"#;
         for (text, edited) in [
+            (OPENED, STORED),
             (
-                r#"{"id": 1, "city": null, "name": "Maps"}"#,
-                r#"{"id": 1, "city": "Osaka", "name": "Maps"}"#,
+                r#"{"_index": "old", "_id": "a", "path": "/help", "time": 3}"#,
+                r#"{"_index": "new", "_id": "a", "path": "/help", "time": 3}"#,
             ),
-            (r#"{"id": 1}"#, r#"{"id": 1, "city": "Osaka"}"#),
+            // The user removed the values of the server and another one.
+            (r#"{"_id": "a"}"#, r#"{"_id": "a"}"#),
             (
-                r#"{"id": 1, "city": "Nara"}"#,
-                r#"{"id": 1, "city": "Nara"}"#,
+                r#"{"_index": "other", "_id": "a"}"#,
+                r#"{"_index": "other", "_id": "a"}"#,
             ),
         ] {
-            assert_eq!(edit(opened, text), data(edited), "{text}");
+            assert_eq!(edit(OPENED, STORED, text), data(edited), "{text}");
         }
+    }
+
+    /// The text of a document that the server had before contains the earlier changes of the user.
+    #[test]
+    fn a_text_keeps_the_earlier_changes() {
+        let stored = Document {
+            id: data("1"),
+            value: data(r#"{"id": 1, "name": "Books", "city": "Osaka"}"#),
+            version: None,
+        };
+        let origin = Origin {
+            key: Key::New(1),
+            value: Body::Changed(data(r#"{"id": 1, "name": "Maps"}"#).into()),
+            before: Some(stored.into()),
+            server_values: Vec::new(),
+        };
+        let text = data(r#"{"id": 1, "name": "Maps", "note": "a"}"#);
+        assert_eq!(origin.with_server_values(text.clone()), text);
     }
 }

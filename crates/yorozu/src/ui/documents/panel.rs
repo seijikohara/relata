@@ -226,7 +226,9 @@ impl DocumentsTab {
         let editing = self.panel.editing.as_ref().ok_or("The text is closed.")?;
         let mut value = match &editing.subject {
             Subject::New => with_fields(&self.blank(), new, self.words)?,
-            Subject::Row(origin) => origin.with_added(with_fields(&origin.value, new, self.words)?),
+            Subject::Row(origin) => {
+                origin.with_server_values(with_fields(&origin.value, new, self.words)?)
+            }
         };
         if let (Data::Relationship(relationship), Some(ends)) = (&mut value, &editing.ends) {
             let [start, end] = ends
