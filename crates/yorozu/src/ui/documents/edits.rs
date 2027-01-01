@@ -7,6 +7,7 @@ use yorozu_core::{Data, Document, DocumentChange};
 
 use super::{
     DocumentsTab, View,
+    aligned::aligned,
     columns::{Column, has_key_fields},
     documents,
     grid::{Body, Row},
@@ -14,7 +15,7 @@ use super::{
     pending::{Change, Key, copy_of, with_value},
 };
 use crate::ui::{
-    changes::{self, DocumentChanges, ReviewEvent, align},
+    changes::{self, DocumentChanges, ReviewEvent},
     grid::RowMark,
     notices,
 };
@@ -122,26 +123,6 @@ impl DocumentsTab {
             .map_err(|error| error.to_string())
     }
 
-    /// Returns the new content of a document without the differences that have no effect. The
-    /// fields of DynamoDB and of Cassandra have no order, for example.
-    fn aligned(&self, before: &Arc<Document>, after: Data) -> Data {
-        let kind = self.store.kind();
-        if !has_key_fields(kind) {
-            return after;
-        }
-        let after = align(kind, after, &before.value);
-        let change = DocumentChange::Replace {
-            before: (**before).clone(),
-            after: after.clone(),
-        };
-        // The list explains the reason of a refusal later.
-        let plan = documents(&self.store).and_then(|all| all.plan(&self.place, &[change]));
-        match plan {
-            Ok(plan) if plan.commands.is_empty() => before.value.clone(),
-            _ => after,
-        }
-    }
-
     /// Replaces the content of a document. The user learns whether the document changed after
     /// the start of the edit.
     ///
@@ -157,7 +138,7 @@ impl DocumentsTab {
     ) -> Result<(), String> {
         let value = self.settled(value, matches!(origin.key, Key::New(_)))?;
         let value = Arc::new(match &origin.before {
-            Some(before) => self.aligned(before, value),
+            Some(before) => aligned(&self.store, &self.place, before, value),
             None => value,
         });
         let change = match (&origin.key, &origin.before) {

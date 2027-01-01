@@ -7,6 +7,7 @@ use yorozu_core::{Data, Document, PlaceKind, StoreKind, field};
 
 use super::{
     DocumentsTab,
+    aligned::{aligned_change, find_key},
     columns::{ADDRESS, ID, INDEX, ROUTING, has_key_fields},
     edits::Origin,
     grid::Body,
@@ -267,17 +268,30 @@ impl DocumentsTab {
             .iter()
             .map(|stored| (&stored.key, stored))
             .collect();
-        let place = self.place.kind;
+        let (store, place) = (&*self.store, &self.place);
         let keys: Vec<&str> = self.content.columns.keys().collect();
         let present = |change: &Change, earlier: &[Arc<Document>]| match change {
             Change::Added { value, .. } if kind == StoreKind::Search => {
-                find_added(value, place, earlier, documents)
+                find_added(value, place.kind, earlier, documents)
             }
-            _ => stored_key(kind, &keys, change).and_then(|key| rows.get(&key).copied()),
+            _ => {
+                let key = stored_key(kind, &keys, change);
+                let stored = key.and_then(|key| rows.get(&key).copied());
+                match change {
+                    Change::Added { value, .. } if stored.is_none() => {
+                        find_key(store, place, &keys, value, documents)
+                    }
+                    _ => stored,
+                }
+            }
         };
         let found = self.pending.resolve(|change, earlier| {
-            let document = present(change, earlier).map(|stored| &*stored.document);
-            find(kind, change, document)
+            let Some(stored) = present(change, earlier) else {
+                return find(kind, change, None);
+            };
+            let document = &*stored.document;
+            let change = aligned_change(store, place, document, change);
+            find(kind, &change, Some(document))
         });
         if found.is_empty() {
             return;
@@ -288,7 +302,8 @@ impl DocumentsTab {
             .collect();
         for (change, stored) in found.iter().zip(rows) {
             if let Some(stored) = stored {
-                self.follow_change(change, &stored.key, &stored.document, cx);
+                let change = aligned_change(&self.store, &self.place, &stored.document, change);
+                self.follow_change(&change, &stored.key, &stored.document, cx);
             }
         }
         let (title, text) = describe(found.len(), self.pending.changes().len());
