@@ -64,12 +64,14 @@ impl OpenStore {
     ///
     /// The server can omit the database of the connection from its list, for example
     /// before the first document. The function never replaces it with another database. A
-    /// search engine has no databases, and each request contains the name of its index.
+    /// search engine and DynamoDB have no databases. Each of their commands contains the name
+    /// of an index or a table.
     pub fn default_place(&self) -> Option<Place> {
         let kind = match self.store.kind() {
             StoreKind::Redis => PlaceKind::KeySpace,
             StoreKind::MongoDb | StoreKind::Neo4j => PlaceKind::Database,
-            StoreKind::Search => return None,
+            StoreKind::Cassandra => PlaceKind::Namespace,
+            StoreKind::Search | StoreKind::DynamoDb => return None,
         };
         if let Some(name) = self.store.info().database {
             return Some(Place::new(kind, [name]));

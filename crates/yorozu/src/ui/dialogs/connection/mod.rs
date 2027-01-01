@@ -518,6 +518,8 @@ impl Form {
                 DatabaseKind::Store(StoreKind::Redis) => Target::Redis(server),
                 DatabaseKind::Store(StoreKind::Neo4j) => Target::Neo4j(server),
                 DatabaseKind::Store(StoreKind::Search) => Target::Search(server),
+                DatabaseKind::Store(StoreKind::DynamoDb) => Target::DynamoDb(server),
+                DatabaseKind::Store(StoreKind::Cassandra) => Target::Cassandra(server),
             }
         };
         let startup = self.startup.read(cx).value();

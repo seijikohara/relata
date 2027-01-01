@@ -495,5 +495,7 @@ fn language(kind: StoreKind) -> &'static str {
         StoreKind::Neo4j => highlight::CYPHER,
         StoreKind::Redis => highlight::REDIS,
         StoreKind::Search => highlight::SEARCH,
+        StoreKind::DynamoDb => highlight::PARTIQL,
+        StoreKind::Cassandra => highlight::CQL,
     }
 }

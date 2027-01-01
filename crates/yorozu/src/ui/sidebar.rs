@@ -255,22 +255,25 @@ fn kind_mark(kind: DatabaseKind) -> &'static str {
         DatabaseKind::Store(StoreKind::Redis) => "Re",
         DatabaseKind::Store(StoreKind::Neo4j) => "Neo",
         DatabaseKind::Store(StoreKind::Search) => "ES",
+        DatabaseKind::Store(StoreKind::DynamoDb) => "Dy",
+        DatabaseKind::Store(StoreKind::Cassandra) => "Ca",
     }
 }
 
 /// Returns the icon of a part of a database without SQL.
 pub fn place_icon(kind: PlaceKind) -> IconName {
     match kind {
-        PlaceKind::Database => IconName::Database,
+        PlaceKind::Database | PlaceKind::Namespace => IconName::Database,
         PlaceKind::Collection => IconName::Braces,
         PlaceKind::TimeSeries => IconName::ChartLine,
         PlaceKind::View => IconName::Eye,
         PlaceKind::KeySpace => IconName::KeyRound,
         PlaceKind::Label => IconName::CircleDot,
         PlaceKind::RelationshipType => IconName::MoveRight,
-        PlaceKind::Index => IconName::Braces,
+        PlaceKind::Index | PlaceKind::SecondaryIndex => IconName::Braces,
         PlaceKind::Alias => IconName::Link,
         PlaceKind::DataStream => IconName::Layers,
+        PlaceKind::Table => IconName::Table2,
     }
 }
 
@@ -282,9 +285,11 @@ pub fn place_group(kind: PlaceKind) -> &'static str {
         PlaceKind::View => "Views",
         PlaceKind::Label => "Labels",
         PlaceKind::RelationshipType => "Relationships",
-        PlaceKind::Index => "Indexes",
+        PlaceKind::Index | PlaceKind::SecondaryIndex => "Indexes",
         PlaceKind::Alias => "Aliases",
         PlaceKind::DataStream => "Data streams",
+        PlaceKind::Namespace => "Keyspaces",
+        PlaceKind::Table => "Tables",
     }
 }
 
@@ -343,6 +348,8 @@ fn empty_text(kind: StoreKind) -> &'static str {
         StoreKind::Redis => "The server has no database.",
         StoreKind::Neo4j => "No nodes yet. Create one in a console.",
         StoreKind::Search => "No indexes yet. Create one in a console.",
+        StoreKind::DynamoDb => "No tables yet. Create one in a console.",
+        StoreKind::Cassandra => "No keyspaces yet. Create one in a console.",
     }
 }
 

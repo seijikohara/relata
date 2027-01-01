@@ -337,7 +337,11 @@ fn excerpt(commands: &[String], kind: StoreKind) -> (String, Option<String>) {
 fn separator(kind: StoreKind) -> &'static str {
     match kind {
         StoreKind::Redis => "\n",
-        StoreKind::MongoDb | StoreKind::Neo4j | StoreKind::Search => "\n\n",
+        StoreKind::MongoDb
+        | StoreKind::Neo4j
+        | StoreKind::Search
+        | StoreKind::DynamoDb
+        | StoreKind::Cassandra => "\n\n",
     }
 }
 
@@ -373,10 +377,12 @@ fn show<S: Subject>(
         match kind {
             StoreKind::MongoDb => editor.language("javascript"),
             StoreKind::Search => editor.language(highlight::SEARCH),
+            StoreKind::DynamoDb => editor.language(highlight::PARTIQL),
+            StoreKind::Cassandra => editor.language(highlight::CQL),
             StoreKind::Redis | StoreKind::Neo4j => editor,
         }
     });
-    if kind == StoreKind::Search {
+    if highlight::is_own_language(kind) {
         editor.update(cx, |editor, cx| {
             editor.set_highlighter_factory(highlight::factory(), cx);
         });
