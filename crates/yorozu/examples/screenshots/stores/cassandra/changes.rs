@@ -3,7 +3,7 @@
 use yorozu_core::{ChangeReport, Data, Document, DocumentChange, Error, Place, PlaceKind, field};
 
 use super::{
-    super::shop::NOW,
+    super::shop::{CUSTOMER_COUNT, NOW},
     Keyspaces, content,
     cql::{self, name},
     is_system, path_of,
@@ -46,7 +46,8 @@ pub fn settle(content: Data, next: &mut usize) -> Result<Data, Error> {
                 "UUID" | "TimeUUID" => {
                     *next += 1;
                     let version = if typed.name == "UUID" { 4 } else { 1 };
-                    content::uuid(*next, version)
+                    // The first identifiers belong to the customers.
+                    content::uuid(CUSTOMER_COUNT + *next, version)
                 }
                 "Timestamp" => content::timestamp(NOW),
                 _ => Data::Typed(typed),

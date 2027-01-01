@@ -253,6 +253,19 @@ fn the_changes_have_the_statements_of_the_connection() {
 }
 
 #[test]
+fn a_new_identifier_belongs_to_no_row() {
+    let server = TimelineServer::new();
+    let rows = read(&server, &table(CUSTOMERS), "");
+    for _ in 0..rows.len() {
+        let row = Data::parse("{id: UUID()}").unwrap();
+        let row = server.settle(row, true).unwrap();
+        let id = row.get("id").unwrap();
+        let is_known = rows.iter().any(|known| known.value.get("id") == Some(id));
+        assert!(!is_known, "{id:?}");
+    }
+}
+
+#[test]
 fn some_rows_cannot_change() {
     let server = TimelineServer::new();
     let refusal = |place: &Place, change: DocumentChange| {
