@@ -249,7 +249,7 @@ fn several_partitions_can_have_one_order() {
     let store = server.open();
     let shell = shell(&store, "ordered");
     let text = "SELECT at FROM t WHERE customer IN ('a', 'b') ORDER BY at DESC";
-    for (limit, count) in [(100, 60), (50, 50)] {
+    for (limit, count) in [(5_000, 60), (100, 60), (50, 50)] {
         let replies = shell.run(&format!("{text} LIMIT {limit}"));
         let [Reply::Rows { rows, .. }] = replies.as_slice() else {
             panic!("{replies:?}");
@@ -257,9 +257,33 @@ fn several_partitions_can_have_one_order() {
         let numbers = rows.iter().map(|row| row[0].as_integer().unwrap());
         assert!(numbers.eq((60 - count..60).rev()), "{rows:?}");
     }
-    // The server sorts the partitions only if it can read all rows at once.
-    let error = shell.error(text);
-    assert!(error.to_string().contains("ORDER BY"), "{error}");
+    let replies = shell.try_run(&format!("{text} LIMIT 50"), 10, &Control::default());
+    let replies = replies.unwrap();
+    assert_eq!(row_count(&replies), 10);
+    assert!(replies.contains(&Reply::Truncated));
+    // Without a small limit, one answer with all rows could be too large.
+    for text in [text.to_owned(), format!("{text} LIMIT 5001")] {
+        let error = shell.error(&text);
+        assert!(error.to_string().contains("Cannot page"), "{error}");
+    }
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_search_for_vectors_has_no_warning() {
+    let server = TestServer::shared();
+    let cql = server.prepare("vectors", "id int PRIMARY KEY, v vector<float, 2>");
+    cql.run("CREATE INDEX ON vectors.t (v) USING 'sai'");
+    for id in 0..30 {
+        cql.run(&format!(
+            "INSERT INTO vectors.t (id, v) VALUES ({id}, [1, {id}])"
+        ));
+    }
+    let store = server.open();
+    let replies =
+        shell(&store, "vectors").run("SELECT id FROM t ORDER BY v ANN OF [1, 2] LIMIT 25");
+    assert_eq!(row_count(&replies), 25);
+    assert_eq!(messages(&replies), Vec::<&str>::new());
 }
 
 #[test]

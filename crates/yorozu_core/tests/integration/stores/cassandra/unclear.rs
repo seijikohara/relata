@@ -193,11 +193,13 @@ fn a_read_settles_an_unknown_result() {
     // The read has an end, and the error of the change stays.
     let slow = ("LIMIT 1", Reaction::Pass(4 * SLOW));
     let failing = ("LIMIT 1", Reaction::Reject(SERVER_ERROR));
-    for (reaction, is_canceled, limit) in [
-        (failing, false, SLOW),
-        (slow, true, SLOW),
-        (slow, false, 3 * SLOW),
+    for (keyspace, reaction, is_canceled, limit) in [
+        ("settled_wrong", failing, false, SLOW),
+        ("settled_canceled", slow, true, SLOW),
+        ("settled_late", slow, false, 3 * SLOW),
     ] {
+        // The relay holds the later requests of a slow connection back too.
+        let stage = Stage::new(&server, keyspace);
         let start = Instant::now();
         let error = stage.apply(&changes, &[rejected("SET total"), reaction], is_canceled);
         assert!(matches!(error, Err(Error::Unclear(_))), "{error:?}");

@@ -122,7 +122,7 @@ impl Work<'_> {
     /// Sends a statement that only reads. `start` is the value of [`Answer::next`]. After the
     /// loss of the connection, the statement starts one more time.
     pub async fn read(&self, read: &Read, start: Option<PagingState>) -> Result<Answer, Error> {
-        let start = start.unwrap_or_default();
+        let start = read.has_pages().then(|| start.unwrap_or_default());
         let link = self.link(None).await?;
         let reason = match self.send(&link, read.statement(), start.clone()).await {
             Err(Fault::NotSent(reason) | Fault::Lost(reason)) => reason,
@@ -145,7 +145,7 @@ impl Work<'_> {
         let send = async |link: &Link| {
             is_sent.set(true);
             let start = PagingState::start();
-            let result = self.send(link, write.statement(), start).await;
+            let result = self.send(link, write.statement(), Some(start)).await;
             is_sent.set(!matches!(result, Err(Fault::NotSent(_))));
             result
         };
@@ -167,19 +167,27 @@ impl Work<'_> {
         let Some(link) = lock(&self.api.links).get(self.keyspace.as_deref()) else {
             return;
         };
-        let read = self.send(&link, row.statement(), PagingState::start());
+        let read = self.send(&link, row.statement(), Some(PagingState::start()));
         if !matches!(timeout(SETTLE_LIMIT, read).await, Ok(Ok(_))) {
             log::debug!("The server did not settle the result of the change");
         }
     }
 
+    /// Sends a statement one time. `start` is `None` if the answer must not have pages.
     async fn send(
         &self,
         link: &Link,
         statement: Statement,
-        start: PagingState,
+        start: Option<PagingState>,
     ) -> Result<Answer, Fault> {
-        let result = link.session.query_single_page(statement, &(), start).await;
+        let session = &link.session;
+        let result = match start {
+            Some(start) => session.query_single_page(statement, &(), start).await,
+            None => {
+                let result = session.query_unpaged(statement, &()).await;
+                result.map(|result| (result, PagingStateResponse::NoMorePages))
+            }
+        };
         let (result, next) = result.map_err(failure::classify)?;
         let warnings = result.warnings().map(str::to_owned).collect();
         let rows = match result.is_rows() {

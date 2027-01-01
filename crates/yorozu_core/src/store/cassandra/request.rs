@@ -22,7 +22,8 @@ pub(super) const PAGE_SIZE: usize = 5_000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Read {
     text: String,
-    page_size: usize,
+    /// The number of rows in one answer. `None` asks for all rows at once.
+    page_size: Option<usize>,
     /// Where the condition of the user starts, in bytes.
     condition: usize,
     /// The list that the answer contains, if it is complete.
@@ -65,7 +66,7 @@ impl Read {
             is_serial: false,
             condition: text.len(),
             text,
-            page_size: PAGE_SIZE,
+            page_size: Some(PAGE_SIZE),
         }
     }
 
@@ -142,7 +143,7 @@ impl Read {
             false => format!(" ORDER BY {}", sort.join(", ")),
         };
         Self {
-            page_size,
+            page_size: Some(page_size),
             ..Self::select("*", place, condition, &sort)
         }
     }
@@ -185,9 +186,21 @@ impl Read {
     /// Returns the statement with another number of rows in one answer.
     pub fn with_page_size(&self, page_size: usize) -> Self {
         Self {
-            page_size,
+            page_size: Some(page_size),
             ..self.clone()
         }
+    }
+
+    /// Returns the statement for one answer with all rows. The statement has to limit them.
+    pub fn without_pages(&self) -> Self {
+        Self {
+            page_size: None,
+            ..self.clone()
+        }
+    }
+
+    pub fn has_pages(&self) -> bool {
+        self.page_size.is_some()
     }
 
     pub fn text(&self) -> &str {
@@ -205,8 +218,10 @@ impl Read {
     }
 
     pub fn statement(&self) -> Statement {
-        let page_size = i32::try_from(self.page_size).unwrap_or(i32::MAX);
-        let mut statement = Statement::new(&self.text).with_page_size(page_size.max(1));
+        let mut statement = Statement::new(&self.text);
+        if let Some(page_size) = self.page_size {
+            statement.set_page_size(i32::try_from(page_size).unwrap_or(i32::MAX).max(1));
+        }
         if self.is_serial {
             statement.set_consistency(Consistency::LocalSerial);
         }
