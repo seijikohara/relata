@@ -5,7 +5,7 @@ use std::error::Error as StdError;
 use scylla::errors::{
     BrokenConnectionError, BrokenConnectionErrorKind, ConnectionError, ConnectionPoolError,
     ConnectionSetupRequestErrorKind, DbError, ExecutionError, MetadataError, NewSessionError,
-    RequestAttemptError,
+    RequestAttemptError, UseKeyspaceError,
 };
 
 use crate::{Access, Error, ServerError, connection::Connector, tls};
@@ -126,6 +126,21 @@ pub(super) fn sign_in(connector: &Connector, error: NewSessionError) -> Error {
                 last_connection_error,
             },
         )) => connection(connector, last_connection_error),
+        NewSessionError::UseKeyspaceError(error) => keyspace(connector, error),
+        error => connector.unreachable(sentence(&error.to_string())),
+    }
+}
+
+/// Explains why the driver cannot select the keyspace for tables without a keyspace.
+fn keyspace(connector: &Connector, error: UseKeyspaceError) -> Error {
+    match error {
+        UseKeyspaceError::RequestError(RequestAttemptError::DbError(error, reason)) => {
+            rejection(&error, reason)
+        }
+        UseKeyspaceError::BadKeyspaceName(error) => Error::NotPossible(format!(
+            "Yorozu cannot select the keyspace: {} Write the keyspace before each table.",
+            sentence(&error.to_string())
+        )),
         error => connector.unreachable(sentence(&error.to_string())),
     }
 }

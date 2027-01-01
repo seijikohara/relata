@@ -7,30 +7,74 @@ use scylla::statement::Statement;
 
 use super::{
     Permit, Place, PlaceKind,
+    console::reads,
     cql::{name, text},
     filter::Condition,
 };
-use crate::Direction;
+use crate::{Direction, Error};
 
 /// The rows in one answer for a list of the structure, or for a count.
-const PAGE_SIZE: usize = 5_000;
+pub(super) const PAGE_SIZE: usize = 5_000;
 
 /// A statement that cannot change anything. Only the functions of the module create the
-/// value, and each one writes a `SELECT` or a `DESCRIBE`.
+/// value. Each one writes a `SELECT` or a `DESCRIBE`, except [`Read::command`], which examines
+/// the statement of the user.
 #[derive(Clone, Debug)]
 pub(super) struct Read {
     text: String,
     page_size: usize,
     /// Where the condition of the user starts, in bytes.
     condition: usize,
+    /// The list that the answer contains, if it is complete.
+    list: Option<List>,
+}
+
+/// A list of names, for the suggestions of the console.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct List {
+    /// The keyspace and the name of the table with the names.
+    source: (&'static str, &'static str),
+    /// The keyspace with the tables. `None` stands for the list of the keyspaces.
+    pub keyspace: Option<String>,
+}
+
+impl List {
+    /// Recognizes the requests for all keyspaces, and for all tables or views of a keyspace.
+    fn of(
+        source: (&'static str, &'static str),
+        columns: &[&'static str],
+        conditions: &[(&'static str, &str)],
+    ) -> Option<Self> {
+        let keyspace = match (source.1, columns, conditions) {
+            ("keyspaces", ["keyspace_name"], []) => None,
+            ("tables" | "views", ["table_name" | "view_name"], [("keyspace_name", keyspace)]) => {
+                Some((*keyspace).to_owned())
+            }
+            _ => return None,
+        };
+        Some(Self { source, keyspace })
+    }
 }
 
 impl Read {
     fn new(text: String) -> Self {
         Self {
+            list: None,
             condition: text.len(),
             text,
             page_size: PAGE_SIZE,
+        }
+    }
+
+    /// Accepts a statement of the user that only reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protected`] for every other statement.
+    pub fn command(text: &str) -> Result<Self, Error> {
+        match reads(text) {
+            true => Ok(Self::new(text.to_owned())),
+            false => Err(Error::Protected),
         }
     }
 
@@ -51,6 +95,7 @@ impl Read {
         columns: &[&'static str],
         conditions: &[(&'static str, &str)],
     ) -> Self {
+        let list = List::of((schema, table), columns, conditions);
         let columns = columns.join(", ");
         let conditions: Vec<String> = conditions
             .iter()
@@ -58,9 +103,12 @@ impl Read {
             .collect();
         let start = if conditions.is_empty() { "" } else { " WHERE " };
         let conditions = conditions.join(" AND ");
-        Self::new(format!(
-            "SELECT {columns} FROM {schema}.{table}{start}{conditions}"
-        ))
+        Self {
+            list,
+            ..Self::new(format!(
+                "SELECT {columns} FROM {schema}.{table}{start}{conditions}"
+            ))
+        }
     }
 
     /// Asks for the statements that create a table or a view.
@@ -128,6 +176,11 @@ impl Read {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Returns the list that the answer contains.
+    pub fn list(&self) -> Option<&List> {
+        self.list.as_ref()
     }
 
     /// Returns where the condition of the user starts, in bytes.
