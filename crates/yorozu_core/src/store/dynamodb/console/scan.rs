@@ -196,6 +196,12 @@ pub(super) fn scan(text: &str) -> Script {
     }
 }
 
+/// Splits a statement or an expression into its parts.
+pub(super) fn tokens(text: &str) -> Vec<Token> {
+    let first = token_after(text, 0, false);
+    successors(first, |token| token_after(text, token.range.end, false)).collect()
+}
+
 /// Reads the next part. JSON has other rules for quotation marks than PartiQL.
 fn token_after(text: &str, position: usize, is_json: bool) -> Option<Token> {
     let rest = text[position..].trim_start();
@@ -264,11 +270,7 @@ fn json_end(rest: &str) -> Option<usize> {
 ///
 /// A comment is not certain, because the server could find another end of it.
 pub(in super::super) fn is_selection(statement: &str) -> bool {
-    let first = token_after(statement, 0, false);
-    let tokens = successors(first, |token| {
-        token_after(statement, token.range.end, false)
-    });
-    let tokens: Vec<Token> = tokens.collect();
+    let tokens = tokens(statement);
     // The server can ignore a semicolon at the end.
     let end = tokens.len() - usize::from(tokens.last().is_some_and(|last| last.is_sign(';')));
     let is_certain =
