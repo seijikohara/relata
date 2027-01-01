@@ -85,7 +85,7 @@ fn an_insertion_adds_no_values_that_the_row_does_not_have() {
     );
     assert!(insertion.notes.is_empty());
     assert_eq!(insertion.subject, "the row shop = 'it''s; --', id = 1");
-    let undo = insertion.steps[0].undo.clone().unwrap();
+    let undo = insertion.steps[0].undo.clone();
     let deletion = draft(undo).unwrap().unwrap();
     assert_eq!(
         texts(&deletion),
@@ -97,11 +97,16 @@ fn an_insertion_adds_no_values_that_the_row_does_not_have() {
 }
 
 #[test]
-fn a_static_value_of_a_new_row_has_no_reversal() {
-    let value = r#"{"shop": "a", "id": 1, "city": "Chiba"}"#;
-    let insertion = draft(DocumentChange::Insert(data(value))).unwrap().unwrap();
-    assert!(insertion.notes[0].contains("city is static"));
-    assert_eq!(insertion.steps[0].undo, None);
+fn a_new_row_has_no_static_value() {
+    let value = data(r#"{"shop": "a", "id": 1, "city": "Chiba", "total": 5}"#);
+    let refusal = reason(draft(DocumentChange::Insert(value.clone())));
+    assert!(refusal.contains("The column city is static"), "{refusal}");
+    let copy = copy(&table(), &value);
+    assert_eq!(copy, data(r#"{"shop": "a", "id": 1, "total": 5}"#));
+    for value in [copy, data(r#"{"shop": "a", "id": 1, "city": null}"#)] {
+        let insertion = draft(DocumentChange::Insert(value)).unwrap().unwrap();
+        assert!(!insertion.steps[0].text.contains("city"));
+    }
 }
 
 #[test]
@@ -131,7 +136,7 @@ fn a_replacement_compares_the_changed_columns() {
           IF \"Note\" = 'x' AND tags = ['y']"
         ]
     );
-    let undo = draft(replacement.steps[0].undo.clone().unwrap());
+    let undo = draft(replacement.steps[0].undo.clone());
     assert_eq!(
         texts(&undo.unwrap().unwrap()),
         [
@@ -175,7 +180,7 @@ fn a_static_column_has_a_statement_of_its_own() {
     assert!(replacement.notes[0].contains("static"));
     // After the first statement, the reversal does not touch the static column.
     let undo = |index: usize| {
-        let undo = replacement.steps[index].undo.clone().unwrap();
+        let undo = replacement.steps[index].undo.clone();
         draft(undo).unwrap().unwrap()
     };
     assert_eq!(
@@ -218,7 +223,7 @@ fn a_deletion_keeps_the_static_values() {
     let document = row(r#"{"shop": "a", "id": 1, "city": "b", "total": 4}"#);
     let deletion = draft(DocumentChange::Delete(document)).unwrap().unwrap();
     assert!(!deletion.steps[0].text.contains("city"));
-    let Some(DocumentChange::Insert(value)) = &deletion.steps[0].undo else {
+    let DocumentChange::Insert(value) = &deletion.steps[0].undo else {
         panic!("the reversal inserts the row");
     };
     assert_eq!(value.get("city"), None);

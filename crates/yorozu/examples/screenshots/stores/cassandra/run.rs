@@ -163,8 +163,8 @@ fn is_direct(table: &Table, tests: &[Test<'_>]) -> bool {
         .iter()
         .all(|column| match (find(column), column.role) {
             (_, Role::Partition) => true,
-            (Some(_), Role::Regular) => false,
-            (None, Role::Regular) => true,
+            (Some(_), Role::Regular | Role::Static) => false,
+            (None, Role::Regular | Role::Static) => true,
             (None, _) => {
                 is_open = false;
                 true

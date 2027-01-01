@@ -176,6 +176,11 @@ impl Sample<Keyspaces> {
         Self::with(content::create_empty())
     }
 
+    /// Adds the table `shelves` with a static column. The images do not need it.
+    pub fn add_shelves(&self) {
+        self.data().add(KEYSPACE, "shelves", content::shelves());
+    }
+
     /// Runs a statement like another user, and returns the rows.
     pub fn execute(&self, text: &str) -> Vec<Vec<Data>> {
         let answer = self.data().run(text, None);
@@ -277,6 +282,12 @@ impl Documents for Sample<Keyspaces> {
 
     fn settle(&self, content: Data, _: bool) -> Result<Data, Error> {
         changes::settle(content, &mut self.data().next)
+    }
+
+    fn copy(&self, place: &Place, content: &Data) -> Data {
+        let data = self.data();
+        let table = data.known(&path_of(place));
+        table.map_or_else(|| content.clone(), |table| changes::copy(table, content))
     }
 
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {

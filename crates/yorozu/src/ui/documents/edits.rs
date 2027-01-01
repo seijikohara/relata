@@ -257,18 +257,19 @@ impl DocumentsTab {
             return;
         }
         let keeps_key = has_key_fields(self.store.kind());
-        let copies: Vec<Data> = self
-            .selected_rows(cx)
-            .iter()
-            .map(|row| match keeps_key {
-                true => (*row.value).clone(),
-                false => copy_of(&row.value),
-            })
-            .collect();
-        if copies.is_empty() {
+        let rows = self.selected_rows(cx);
+        if rows.is_empty() {
             return;
         }
-        match self.add(copies, window, cx) {
+        let copy = |row: &Row| match keeps_key {
+            // The rows of a partition can share a value, which the copy must not change.
+            true => documents(&self.store)
+                .map(|all| all.copy(&self.place, &row.value))
+                .map_err(|error| error.to_string()),
+            false => Ok(copy_of(&row.value)),
+        };
+        let copies: Result<Vec<Data>, String> = rows.iter().map(copy).collect();
+        match copies.and_then(|copies| self.add(copies, window, cx)) {
             Ok(()) if keeps_key => {
                 let title = format!("Each new {} has the key of its original", self.words.one);
                 notices::inform(title, COPIED_KEY, window, cx);

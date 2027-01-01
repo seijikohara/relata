@@ -44,7 +44,11 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Partition,
-    Clustering { is_descending: bool },
+    Clustering {
+        is_descending: bool,
+    },
+    /// All rows of a partition have the same value.
+    Static,
     Regular,
 }
 
@@ -61,7 +65,7 @@ impl Column {
     }
 
     pub fn is_key(&self) -> bool {
-        self.role != Role::Regular
+        matches!(self.role, Role::Partition | Role::Clustering { .. })
     }
 
     /// Returns the value of a row.

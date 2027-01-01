@@ -74,6 +74,32 @@ pub fn create() -> Keyspaces {
     keyspaces
 }
 
+/// Creates the shelves of two stores. All shelves of a store share its city.
+pub fn shelves() -> Table {
+    let clustering = Role::Clustering {
+        is_descending: false,
+    };
+    let shelf = |store: &str, number, city: &str| {
+        row([
+            ("store", Data::text(store)),
+            ("number", Data::integer(number)),
+            ("city", Data::text(city)),
+            ("category", Data::text("Books")),
+        ])
+    };
+    Table {
+        comment: "",
+        columns: vec![
+            Column::new("store", Kind::Text, Role::Partition),
+            Column::new("number", Kind::Int, clustering),
+            Column::new("city", Kind::Text, Role::Static),
+            Column::new("category", Kind::Text, Role::Regular),
+        ],
+        rows: vec![shelf("east", 1, "Tokyo"), shelf("west", 1, "Osaka")],
+        source: None,
+    }
+}
+
 /// Creates a server that has only its own keyspaces.
 pub fn create_empty() -> Keyspaces {
     let mut keyspaces = Keyspaces::default();

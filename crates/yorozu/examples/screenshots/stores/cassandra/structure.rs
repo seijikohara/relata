@@ -147,7 +147,16 @@ fn create([keyspace, table_name]: &[String; 2], table: &Table) -> String {
             true => " PRIMARY KEY",
             false => "",
         };
-        format!("    {} {}{key}", name(column.name), column.kind.name())
+        let role = if column.role == Role::Static {
+            " static"
+        } else {
+            ""
+        };
+        format!(
+            "    {} {}{role}{key}",
+            name(column.name),
+            column.kind.name()
+        )
     });
     let columns = columns.collect::<Vec<_>>().join(",\n");
     let key = match is_single {
@@ -165,6 +174,7 @@ pub fn describe(keyspaces: &Keyspaces, path: &[String; 2], table: &Table) -> Str
                 is_descending: true,
             } => "Clustering key, descending",
             Role::Clustering { .. } => "Clustering key",
+            Role::Static => "Static",
             Role::Regular => "",
         };
         [column.name, column.kind.name(), role].map(str::to_owned)

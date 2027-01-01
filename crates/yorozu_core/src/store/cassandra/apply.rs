@@ -18,9 +18,8 @@ const CLOSED: &str = "The connection was closed before the server answered.";
 struct Progress {
     /// The number of complete changes.
     applied: Cell<usize>,
-    /// The reversal of each change that the server performed. `None` if the previous state is
-    /// unknown.
-    undo: RefCell<Vec<Option<DocumentChange>>>,
+    /// The reversal of each change that the server performed.
+    undo: RefCell<Vec<DocumentChange>>,
     /// Whether a statement waits for its answer.
     is_waiting: Cell<bool>,
 }
@@ -62,12 +61,7 @@ impl CassandraStore {
                 applied: progress.applied.get(),
                 refused: failure.is_some().then(|| progress.applied.get()),
                 failure,
-                // A list with a gap could create a state that did not exist.
-                undo: undo
-                    .into_iter()
-                    .rev()
-                    .collect::<Option<_>>()
-                    .unwrap_or_default(),
+                undo: undo.into_iter().rev().collect(),
             }),
         }
     }
