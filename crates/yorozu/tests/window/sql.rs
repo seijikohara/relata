@@ -204,6 +204,28 @@ fn the_keys_stop_a_statement_in_the_editor(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_statement_that_fails_shows_only_the_rows_before_the_failure(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let cases: [(&str, &[usize]); 2] = [
+        (
+            "SELECT abs(column1) FROM (VALUES (-9223372036854775808), (1))",
+            &[],
+        ),
+        (
+            "SELECT abs(column1) FROM (VALUES (1), (-9223372036854775808))",
+            &[1],
+        ),
+    ];
+    for (statement, expected) in cases {
+        let sql = desk.open_sql("staging", statement);
+        desk.press("cmd-enter");
+        let (messages, rows) = desk.answers(&sql);
+        assert_eq!(messages, ["integer overflow (1)"], "{statement}");
+        assert_eq!(rows, expected, "{statement}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_running_statement_keeps_its_tab(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let sql = desk.open_sql("staging", "SELECT 7");
