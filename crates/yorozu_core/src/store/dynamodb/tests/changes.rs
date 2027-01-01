@@ -60,6 +60,14 @@ fn canceled(codes: &[&str]) -> Answer {
     )
 }
 
+/// Returns the failure of a change that the server refused before it performed any other one.
+fn refusal(result: Result<ChangeReport<DocumentChange>, Error>, position: usize) -> Error {
+    let report = result.unwrap();
+    assert_eq!((report.applied, report.refused), (0, Some(position)));
+    assert_eq!(report.undo, []);
+    report.failure.unwrap()
+}
+
 fn token(request: &Received) -> String {
     let token = request.body["ClientRequestToken"].as_str();
     token.unwrap().to_owned()
@@ -75,9 +83,12 @@ fn a_failed_condition_names_the_item() {
         }
     });
     let control = Control::default();
-    let error = apply(&host, &[insert(1), delete(2), delete(3)], &control).unwrap_err();
+    let error = refusal(
+        apply(&host, &[insert(1), delete(2), delete(3)], &control),
+        1,
+    );
     assert_eq!(error, Error::Conflict(r#"the item {"id": "2"}"#.to_owned()));
-    let error = apply(&host, &[insert(1), insert(2)], &control).unwrap_err();
+    let error = refusal(apply(&host, &[insert(1), insert(2)], &control), 1);
     assert!(
         error
             .to_string()
@@ -89,7 +100,8 @@ fn a_failed_condition_names_the_item() {
 #[test]
 fn another_reason_names_the_item_too() {
     let host = changing(|_| canceled(&["None", "ValidationError"]));
-    let error = apply(&host, &[insert(1), insert(2)], &Control::default()).unwrap_err();
+    let changes = [insert(1), insert(2)];
+    let error = refusal(apply(&host, &changes, &Control::default()), 1);
     assert_eq!(
         error.to_string(),
         "The reason (ValidationError)\nThe reason belongs to the item {\"id\": \"2\"}."
@@ -105,7 +117,7 @@ fn a_later_request_can_fail() {
     });
     let changes: Vec<DocumentChange> = (0..102).map(delete).collect();
     let report = apply(&host, &changes, &Control::default()).unwrap();
-    assert_eq!(report.applied, 100);
+    assert_eq!((report.applied, report.refused), (100, Some(101)));
     let expected = Error::Conflict(r#"the item {"id": "101"}"#.to_owned());
     assert_eq!(report.failure, Some(expected));
     assert_eq!(report.undo.len(), 100);
@@ -194,11 +206,6 @@ fn a_canceled_change_waits_for_its_answer() {
     assert_eq!(host.requests(OPERATION).len(), 1);
 }
 
-/// Returns the failure of changes that the server did not perform.
-fn refusal(result: Result<ChangeReport<DocumentChange>, Error>) -> Error {
-    result.unwrap_err()
-}
-
 #[test]
 fn a_deletion_keeps_the_new_attributes_of_another_user() {
     let host = changing_with(
@@ -213,7 +220,7 @@ fn a_deletion_keeps_the_new_attributes_of_another_user() {
         |_| ok(json!({})),
     );
     let changes = [insert(7), delete(1), delete(2), delete(3)];
-    let error = refusal(apply(&host, &changes, &Control::default()));
+    let error = refusal(apply(&host, &changes, &Control::default()), 2);
     assert_eq!(error, Error::Conflict(r#"the item {"id": "2"}"#.to_owned()));
     assert!(host.requests(OPERATION).is_empty());
     let requests = host.requests(COMPARISON);
@@ -244,7 +251,7 @@ fn the_reversal_of_an_insertion_keeps_new_attributes() {
     let report = apply(&host, &[change], &Control::default()).unwrap();
     assert_eq!((report.applied, &report.failure), (1, &None));
     assert!(host.requests(COMPARISON).is_empty());
-    let error = refusal(apply(&host, &report.undo, &Control::default()));
+    let error = refusal(apply(&host, &report.undo, &Control::default()), 0);
     assert!(matches!(error, Error::Conflict(_)), "{error:?}");
     assert_eq!(host.requests(OPERATION).len(), 1);
 }
@@ -267,7 +274,10 @@ fn a_comparison_reads_all_items() {
         },
         |_| ok(json!({})),
     );
-    let error = refusal(apply(&host, &[delete(1), delete(2)], &Control::default()));
+    let error = refusal(
+        apply(&host, &[delete(1), delete(2)], &Control::default()),
+        1,
+    );
     assert_eq!(error, Error::Conflict(r#"the item {"id": "2"}"#.to_owned()));
     let requests = host.requests(COMPARISON);
     assert_eq!(requests.len(), 2);
@@ -284,11 +294,96 @@ fn a_deletion_needs_the_comparison() {
         || ok(json!({"Responses": {"orders": [{"id": {"S": "9"}}]}})),
     ] {
         let host = changing_with(move |_| answer(), |_| ok(json!({})));
-        let error = refusal(apply(&host, &[delete(1)], &Control::default()));
+        let error = apply(&host, &[delete(1)], &Control::default()).unwrap_err();
         assert!(
             matches!(error, Error::Server(_) | Error::NotPossible(_)),
             "{error:?}"
         );
         assert!(host.requests(OPERATION).is_empty());
     }
+}
+
+#[test]
+fn a_position_counts_the_changes_without_a_request() {
+    let host = changing(|_| canceled(&["None", "ConditionalCheckFailed"]));
+    let same = DocumentChange::Replace {
+        before: document("{id: '9'}"),
+        after: Data::parse("{id: '9'}").unwrap(),
+    };
+    let changes = [same.clone(), insert(1), same.clone(), insert(2)];
+    refusal(apply(&host, &changes, &Control::default()), 3);
+    let report = apply(&host, &[same], &Control::default()).unwrap();
+    assert_eq!((report.applied, report.failure), (1, None));
+    assert_eq!(host.requests(OPERATION).len(), 1);
+}
+
+#[test]
+fn a_request_has_one_result_for_all_its_changes() {
+    let count = AtomicUsize::new(0);
+    let host = changing(move |_| match count.fetch_add(1, SeqCst) {
+        0 => ok(json!({})),
+        _ => ok(json!([])),
+    });
+    let changes: Vec<DocumentChange> = (0..102).map(insert).collect();
+    let report = apply(&host, &changes, &Control::default()).unwrap();
+    assert!(
+        matches!(report.failure, Some(Error::Unclear(_))),
+        "{:?}",
+        report.failure
+    );
+    assert_eq!((report.applied, report.refused), (100, None));
+    assert_eq!(report.undo.len(), 100);
+    // The first request has the same end.
+    let error = apply(&host, &changes, &Control::default()).unwrap_err();
+    assert!(matches!(error, Error::Unclear(_)), "{error:?}");
+}
+
+/// Applies changes, and cancels them during the request with a number. The server never answers
+/// the request.
+fn apply_without_an_end(
+    changes: Vec<DocumentChange>,
+    operation: &'static str,
+    number: usize,
+) -> Result<ChangeReport<DocumentChange>, Error> {
+    let (sender, receiver) = mpsc::channel();
+    let count = AtomicUsize::new(0);
+    let sender = Mutex::new(sender);
+    let host = Host::start(move |request| {
+        if request.operation == operation && count.fetch_add(1, SeqCst) == number {
+            lock(&sender).send(()).unwrap();
+            thread::sleep(Duration::from_secs(60));
+        }
+        ok(json!({}))
+    });
+    let control = Control::default();
+    thread::scope(|scope| {
+        let work = scope.spawn(|| apply(&host, &changes, &control));
+        receiver.recv().unwrap();
+        control.cancel();
+        work.join().unwrap()
+    })
+}
+
+#[test]
+fn a_missing_answer_keeps_the_earlier_results() {
+    let changes = || (0..102).map(insert).collect::<Vec<_>>();
+    thread::scope(|scope| {
+        // Each of them waits until the end of the time for an answer.
+        let later = scope.spawn(|| apply_without_an_end(changes(), OPERATION, 1));
+        let first = scope.spawn(|| apply_without_an_end(changes(), OPERATION, 0));
+        // The server did not receive the deletion.
+        let compared = scope.spawn(|| apply_without_an_end(vec![delete(1)], COMPARISON, 0));
+        let report = later.join().unwrap().unwrap();
+        assert!(
+            matches!(report.failure, Some(Error::Unclear(_))),
+            "{:?}",
+            report.failure
+        );
+        assert_eq!((report.applied, report.refused), (100, None));
+        assert_eq!(report.undo.len(), 100);
+        let error = first.join().unwrap().unwrap_err();
+        assert!(matches!(error, Error::Unclear(_)), "{error:?}");
+        let error = compared.join().unwrap().unwrap_err();
+        assert_eq!(error, Error::Canceled);
+    });
 }

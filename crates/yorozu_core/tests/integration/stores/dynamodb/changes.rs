@@ -21,6 +21,14 @@ fn apply_all(store: &DataStore, place: &Place, changes: &[DocumentChange]) -> Ve
     report.undo
 }
 
+/// Returns the failure of changes that the server refuses because of the one at a position.
+fn refusal(store: &DataStore, place: &Place, changes: &[DocumentChange], position: usize) -> Error {
+    let report = apply(store, place, changes).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!((report.applied, report.refused), (0, Some(position)));
+    assert_eq!(report.undo, []);
+    report.failure.unwrap()
+}
+
 pub(super) fn insert(store: &DataStore, place: &Place, item: Data) {
     let documents = store.documents().unwrap();
     let item = documents.settle(item, true).unwrap();
@@ -116,7 +124,7 @@ fn a_conflict_changes_nothing() {
         ),
     ] {
         let changes = [add.clone(), replace(&one, r#"{"id": "1", "n": 2}"#), late];
-        let error = apply(&store, &place, &changes).unwrap_err();
+        let error = refusal(&store, &place, &changes, 2);
         assert_eq!(error, Error::Conflict(r#"the item {"id": "2"}"#.to_owned()));
         assert_eq!(contents(&store, &place), start);
     }
@@ -124,7 +132,7 @@ fn a_conflict_changes_nothing() {
     apply_all(&store, &place, &[replace(&two, r#"{"id": "2", "n": 2}"#)]);
     let now = find(&store, &place, "2").unwrap();
     assert_eq!(now.value, parse(r#"{"id": "2", "n": 2, "new": 5}"#));
-    let error = apply(&store, &place, &[DocumentChange::Delete(two)]).unwrap_err();
+    let error = refusal(&store, &place, &[DocumentChange::Delete(two)], 0);
     assert!(matches!(error, Error::Conflict(_)), "{error:?}");
 
     apply_all(&store, &place, &[DocumentChange::Delete(now.clone())]);
@@ -133,12 +141,12 @@ fn a_conflict_changes_nothing() {
         replace(&now, r#"{"id": "2", "n": 3, "new": 5}"#),
         DocumentChange::Delete(now),
     ] {
-        let error = apply(&store, &place, &[add.clone(), gone]).unwrap_err();
+        let error = refusal(&store, &place, &[add.clone(), gone], 1);
         assert!(matches!(error, Error::Conflict(_)), "{error:?}");
         assert_eq!(contents(&store, &place), start);
     }
     let again = DocumentChange::Insert(one.value);
-    let error = apply(&store, &place, &[add, again]).unwrap_err();
+    let error = refusal(&store, &place, &[add, again], 1);
     assert!(error.to_string().contains("already contains"), "{error}");
     assert_eq!(contents(&store, &place), start);
 }
@@ -169,8 +177,8 @@ fn a_deletion_keeps_the_new_attributes_of_another_user() {
         DocumentChange::Delete(one.clone()),
         DocumentChange::Delete(two),
     ];
-    for (changes, id) in [(&deletions[..], "2"), (&undo, "3")] {
-        let error = apply(&store, &place, changes).unwrap_err();
+    for (changes, position, id) in [(&deletions[..], 1, "2"), (&undo, 0, "3")] {
+        let error = refusal(&store, &place, changes, position);
         let expected = format!(r#"the item {{"id": "{id}"}}"#);
         assert_eq!(error, Error::Conflict(expected));
         assert_eq!(contents(&store, &place), start);
@@ -209,6 +217,31 @@ fn many_changes_need_several_requests() {
     apply_all(&store, &place, &back);
     apply_all(&store, &place, &undo);
     assert!(read(&store, &place, &all()).is_empty());
+}
+
+#[test]
+#[ignore = "needs a server, see docs/development.md"]
+fn a_later_request_keeps_the_earlier_ones() {
+    let server = TestServer::shared();
+    let place = server.create("parts");
+    let store = server.open();
+    insert(&store, &place, parse(r#"{"id": "101", "n": 1}"#));
+    let start = contents(&store, &place);
+    let changes: Vec<DocumentChange> = (0..103)
+        .map(|id| DocumentChange::Insert(parse(&format!(r#"{{"id": "{id}"}}"#))))
+        .collect();
+    let report = apply(&store, &place, &changes).unwrap();
+    // The first request has 100 changes, and the second one fails completely.
+    assert_eq!((report.applied, report.refused), (100, Some(101)));
+    let error = report.failure.unwrap().to_string();
+    assert!(
+        error.contains(r#"already contains the item {"id": "101"}"#),
+        "{error}"
+    );
+    assert_eq!(contents(&store, &place).len(), 101);
+    assert_eq!(report.undo.len(), 100);
+    apply_all(&store, &place, &report.undo);
+    assert_eq!(contents(&store, &place), start);
 }
 
 #[test]
