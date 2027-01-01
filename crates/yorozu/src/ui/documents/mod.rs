@@ -1,5 +1,6 @@
 //! A tab with the documents of a collection, or with the parts of a graph.
 
+mod aligned;
 mod bar;
 mod cells;
 pub mod columns;

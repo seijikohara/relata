@@ -1,7 +1,9 @@
 //! The tab with the documents of a collection, or with the parts of a graph.
 
+mod cassandra;
 mod changes;
 mod columns;
+mod dynamodb;
 mod editing;
 mod files;
 mod graph;
@@ -22,6 +24,8 @@ use super::{
 
 /// The number of documents of a page.
 const PAGE: usize = 500;
+/// The time after which a message without a command ends.
+const NOTICE_TIME: Duration = Duration::from_secs(10);
 
 fn collection(name: &str) -> Place {
     Place::new(PlaceKind::Collection, ["shop", name])
@@ -136,10 +140,58 @@ impl Desk<'_> {
     }
 
     fn change_label(&mut self) -> String {
+        self.change_labels().remove(0)
+    }
+
+    /// Returns the description of each change on the sheet.
+    fn change_labels(&mut self) -> Vec<String> {
         self.act(|window, _| {
-            let row = window.find(("change", 0_usize));
-            row.label().map(ToString::to_string).unwrap()
+            let rows = (0_usize..).map_while(|index| window.try_find(("change", index)));
+            rows.map(|row| row.label().map(ToString::to_string).unwrap())
+                .collect()
         })
+    }
+
+    /// Returns the commands of the sheet.
+    fn written_commands(&mut self) -> String {
+        self.click("copy-commands");
+        self.copied()
+    }
+
+    fn reading_problem(&mut self) -> Option<String> {
+        self.of_documents(|tab, _| tab.reading_problem().map(str::to_owned))
+    }
+
+    fn total(&mut self) -> Option<u64> {
+        self.of_documents(|tab, _| tab.total())
+    }
+
+    fn show_view(&mut self, view: View) {
+        let tab = self.documents();
+        self.act(|window, cx| tab.update(cx, |tab, cx| tab.show(view, window, cx)));
+    }
+
+    /// Returns the definition of the place. The page does not show the button before a movement,
+    /// but the keyboard reaches it.
+    fn definition(&mut self) -> String {
+        self.focus_on("copy-definition");
+        self.press("enter");
+        self.copied()
+    }
+
+    /// Returns whether VoiceOver reads a text in the window.
+    fn says(&mut self, text: &str) -> bool {
+        let text = serde_json::json!(text).to_string();
+        let tree = self.accessibility_tree().to_string();
+        tree.contains(text.trim_matches('"'))
+    }
+
+    /// Waits until the earlier messages end. A new message replaces the previous one, so their
+    /// number stays the same without the pause.
+    fn end_notices(&mut self) {
+        self.cx.executor().advance_clock(NOTICE_TIME);
+        self.cx.run_until_parked();
+        assert_eq!(self.notice_count(), 0);
     }
 }
 
