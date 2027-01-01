@@ -119,7 +119,7 @@ To trust your own certificate authority, select the file of the certificate belo
 - **Tabs after a disconnection:** Yorozu closes the tabs with tables, documents, and keys of the connection. Editors and comparisons stay open.
 - **Password of an existing connection:** To keep the password, leave the field empty.
 - **Unfinished work:** Yorozu asks a question before you lose changes, for example if you close a tab or quit the app.
-- **End of the app:** The window closes at once. Yorozu then ends the connections, and quits within a few seconds. If you open Yorozu in the meantime, Yorozu starts again.
+- **End of the app:** The window closes at once. Yorozu then ends the connections, and quits within a few seconds. If you open Yorozu or a file in the meantime, Yorozu starts again. Open the file again after the start.
 
 ## Protect a connection
 

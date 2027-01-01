@@ -56,18 +56,22 @@ pub fn run() {
     let app = gpui_kit::application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit);
-    // The Dock and the Finder send files, also at the start of the app.
-    app.on_open_urls(move |urls| {
-        for file in urls
-            .iter()
-            .filter_map(|url| yorozu_macos::file_from_url(url))
-        {
-            // The receiver exists until the window closes.
-            let _ = sender.unbounded_send(file);
-        }
-    });
     let question = QuitQuestion::default();
     question.install();
+    // The Dock and the Finder send files, also at the start of the app.
+    app.on_open_urls({
+        let question = question.clone();
+        move |urls| {
+            for file in urls
+                .iter()
+                .filter_map(|url| yorozu_macos::file_from_url(url))
+            {
+                // The receiver exists until the window closes.
+                let _ = sender.unbounded_send(file);
+            }
+            question.start_again();
+        }
+    });
     app.on_reopen({
         let question = question.clone();
         move |cx| {

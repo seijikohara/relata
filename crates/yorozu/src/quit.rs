@@ -63,10 +63,13 @@ impl QuitQuestion {
                     ending.await;
                 }
                 this.is_ending.set(false);
-                // No command opens the window again. AppKit asks a second time.
-                cx.update(|cx| match this.starts_again.get() {
-                    true => cx.restart(),
-                    false => cx.quit(),
+                cx.update(|cx| {
+                    if this.starts_again.get() {
+                        cx.restart();
+                    }
+                    // No command opens the window again, so the app also quits if GPUI cannot
+                    // prepare its next start. AppKit asks a second time.
+                    cx.quit();
                 });
             })
             .detach();
