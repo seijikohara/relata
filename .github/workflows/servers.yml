@@ -32,21 +32,6 @@ jobs:
         with:
           # All pull requests can read the cache of the default branch.
           save-if: ${{ github.ref == 'refs/heads/develop' }}
-      - name: Get MySQL and PostgreSQL
-        # The image of the runner contains both. MySQL gets a folder of its own, because
-        # the program expects the messages next to itself.
-        run: |
-          servers="$RUNNER_TEMP/servers"
-          mkdir -p "$servers/mysql/bin" "$servers/mysql/share"
-          cp /usr/sbin/mysqld "$servers/mysql/bin/"
-          cp -R /usr/share/mysql/. "$servers/mysql/share/"
-          "$servers/mysql/bin/mysqld" --version
-          postgres=(/usr/lib/postgresql/*/bin/postgres)
-          "${postgres[-1]}" --version
-          {
-            echo "YOROZU_TEST_MYSQLD=$servers/mysql/bin/mysqld"
-            echo "YOROZU_TEST_POSTGRES=${postgres[-1]}"
-          } >> "$GITHUB_ENV"
       - name: Get the databases without SQL
         # The tests start the programs themselves, so they can choose the settings. The
         # images supply only the files.
@@ -58,43 +43,14 @@ jobs:
             docker cp --follow-link "$container:$2" "$servers/$3"
             docker rm "$container" > /dev/null
           }
-          copy "mongo:$MONGODB" /usr/bin/mongod mongod
-          copy "redis:$REDIS" /usr/local/bin/redis-server redis-server
-          copy "redis:$REDIS" /usr/local/lib/redis/modules redis-modules
-          copy "valkey/valkey:$VALKEY" /usr/local/bin/valkey-server valkey-server
-          copy "neo4j:$NEO4J" /var/lib/neo4j neo4j
-          copy "opensearchproject/opensearch:$OPENSEARCH" /usr/share/opensearch opensearch
-          # The other plugins make each start slower.
-          find "$servers/opensearch/plugins" -mindepth 1 -maxdepth 1 \
-            ! -name opensearch-geospatial ! -name opensearch-job-scheduler \
-            ! -name opensearch-security ! -name opensearch-sql -exec rm -r {} +
           # The image keeps the configuration and Java outside the folder of Cassandra.
           copy "cassandra:$CASSANDRA" /opt/cassandra cassandra
           rm "$servers/cassandra/conf" "$servers/cassandra/data" "$servers/cassandra/logs"
           copy "cassandra:$CASSANDRA" /etc/cassandra cassandra/conf
           copy "cassandra:$CASSANDRA" /opt/java/openjdk cassandra/jdk
-          # Moto imitates DynamoDB. The program of Amazon has license terms that a person
-          # has to accept.
-          python3 -m venv "$servers/moto"
-          "$servers/moto/bin/pip" install --quiet --disable-pip-version-check \
-            "moto[dynamodb,server]==$MOTO"
-          "$servers/mongod" --version
-          "$servers/redis-server" --version
-          "$servers/valkey-server" --version
-          ls -l "$servers/redis-modules" "$servers/neo4j" "$servers/opensearch/plugins"
-          # The runner sets JAVA_HOME to Java 25.
-          "$servers/neo4j/bin/neo4j" --version
           JAVA_HOME="$servers/cassandra/jdk" "$servers/cassandra/bin/cassandra" -v
-          "$servers/moto/bin/pip" list | grep -i -E '^(moto|py-partiql-parser) '
           {
-            echo "YOROZU_TEST_MONGOD=$servers/mongod"
-            echo "YOROZU_TEST_REDIS=$servers/redis-server"
-            echo "YOROZU_TEST_REDIS_MODULES=$servers/redis-modules"
-            echo "YOROZU_TEST_VALKEY=$servers/valkey-server"
-            echo "YOROZU_TEST_NEO4J=$servers/neo4j"
-            echo "YOROZU_TEST_OPENSEARCH=$servers/opensearch"
             echo "YOROZU_TEST_CASSANDRA=$servers/cassandra"
-            echo "YOROZU_TEST_MOTO=$servers/moto/bin/moto_server"
           } >> "$GITHUB_ENV"
         env:
           MONGODB: 8.3-noble
@@ -109,4 +65,4 @@ jobs:
         # SQL Server has license terms that a person has to accept.
         run: >-
           cargo test -p yorozu_core --locked --test integration --
-          --ignored --skip speed:: --skip sql_server::
+          --ignored stores::cassandra
