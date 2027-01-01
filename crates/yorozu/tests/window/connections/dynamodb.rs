@@ -26,6 +26,16 @@ fn server(saved: &SavedConnection) -> &Server {
 }
 
 impl Desk<'_> {
+    /// Returns the names of the places for the secret key or the password.
+    fn sources(&mut self) -> Vec<String> {
+        self.act(|window, _| {
+            let sources = (0_usize..4).map(|index| window.within("source").find(index));
+            sources
+                .map(|source| source.label().unwrap().to_string())
+                .collect()
+        })
+    }
+
     fn add_dynamodb(&mut self) {
         self.press("cmd-n");
         self.select_value("kinds", DYNAMO_DB);
@@ -50,13 +60,26 @@ fn the_fields_have_the_words_of_aws(cx: &mut TestAppContext) {
         assert_eq!(desk.example(name), None, "{name}");
     }
 
+    assert_eq!(
+        desk.sources(),
+        [
+            "Keep in the Keychain",
+            "Ask each time",
+            "Run a command",
+            "No secret access key",
+        ]
+    );
+
     desk.select_value("source", COMMAND);
     let example = desk.example("Command").unwrap();
     assert_eq!(example, "aws configure export-credentials --profile <name>");
     let explanation = desk.label("command-explanation").unwrap();
     assert!(explanation.contains(&example), "{explanation}");
 
+    assert!(!explanation.contains("password"), "{explanation}");
+
     desk.select_value("kinds", POSTGRE_SQL);
+    assert_eq!(desk.sources()[3], "No password");
     for (name, example) in [
         ("Host", "127.0.0.1"),
         ("User", "User"),
