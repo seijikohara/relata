@@ -96,7 +96,13 @@ impl Progress {
         match (step, unknown) {
             (0, None) => error,
             // The server performs one statement completely or not at all.
-            (0, Some(reason)) => Error::Unclear(reason.to_owned()),
+            (0, Some(reason)) => Error::Unclear(match draft.steps.get(1) {
+                Some(next) => format!(
+                    "{reason} Yorozu did not send the statement for the static columns: {}.",
+                    next.text
+                ),
+                None => reason.to_owned(),
+            }),
             (_, None) => Error::Incomplete(format!(
                 "Yorozu changed {subject}, but not its static columns with the statement {}. \
                  {error}",

@@ -18,6 +18,13 @@ fn draft() -> Option<Draft> {
     })
 }
 
+/// Creates a change with one statement.
+fn draft_of_a_row() -> Option<Draft> {
+    let mut draft = draft();
+    draft.iter_mut().for_each(|draft| draft.steps.truncate(1));
+    draft
+}
+
 /// Returns the state during the statement `step` of the change after `applied` ones.
 fn progress(applied: usize, step: usize, is_sent: bool) -> Progress {
     let change = DocumentChange::Insert(Data::Null);
@@ -38,8 +45,13 @@ fn the_position_of_a_statement_decides_its_unknown_result() {
         (true, Error::Canceled, CANCELED),
         (true, Error::Closed, CLOSED),
     ] {
-        let report = progress(0, 0, is_sent).report(Err(error.clone()), &[draft()]);
+        let report = progress(0, 0, is_sent).report(Err(error.clone()), &[draft_of_a_row()]);
         assert_eq!(report.unwrap_err(), Error::Unclear(reason.to_owned()));
+        // The server certainly does not have the second statement.
+        let report = progress(0, 0, is_sent).report(Err(error.clone()), &[draft()]);
+        let text =
+            format!("{reason} Yorozu did not send the statement for the static columns: UPDATE 2.");
+        assert_eq!(report.unwrap_err(), Error::Unclear(text));
 
         let report = progress(0, 1, is_sent).report(Err(error), &[draft()]);
         let report = report.unwrap();
@@ -95,6 +107,7 @@ fn a_cancellation_after_a_failure_does_not_replace_it() {
     state
         .failure
         .replace(Some(Error::Incomplete("No answer.".to_owned())));
-    let error = state.report(Err(Error::Canceled), &[draft()]).unwrap_err();
-    assert_eq!(error, Error::Unclear("No answer.".to_owned()));
+    let report = state.report(Err(Error::Canceled), &[draft_of_a_row()]);
+    let expected = Error::Unclear("No answer.".to_owned());
+    assert_eq!(report.unwrap_err(), expected);
 }
