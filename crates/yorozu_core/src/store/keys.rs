@@ -156,9 +156,10 @@ pub enum KeyChange {
         before: Option<Vec<u8>>,
         /// The new value, or `None` to remove the name.
         after: Option<Vec<u8>>,
-        /// The name that the value has on the server before the changes, if the user gave the
-        /// value another name. The value keeps the expiry of the earlier name.
-        renamed_from: Option<Vec<u8>>,
+        /// The field that the new value is from, or `None` for a value that the user added.
+        /// The new value keeps the expiry of the field. Another field than `field` itself is
+        /// the one on the server before all changes.
+        source: Option<Vec<u8>>,
     },
     /// Replaces or removes an element of a list.
     SetItem {

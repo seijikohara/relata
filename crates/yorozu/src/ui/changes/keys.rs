@@ -449,7 +449,7 @@ mod tests {
             field: b"city".into(),
             before: Some(b"Osaka".into()),
             after: None,
-            renamed_from: None,
+            source: None,
         };
         let item = KeyChange::SetItem {
             name: name(),

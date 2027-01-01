@@ -10,12 +10,13 @@ fn field(before: Option<&str>, after: Option<&str>) -> KeyChange {
         field: b"f".to_vec(),
         before: before.map(Into::into),
         after: after.map(Into::into),
-        renamed_from: None,
+        source: before.and(after).map(|_| "f".into()),
     }
 }
 
-/// Changes the name and the value of a field. A removed field has no new value.
-fn renamed(
+/// Gives a field a value from another field, or from the user. A removed field has no new
+/// value.
+fn changed(
     field: &str,
     before: Option<&str>,
     after: Option<&str>,
@@ -26,15 +27,15 @@ fn renamed(
         field: field.into(),
         before: before.map(Into::into),
         after: after.map(Into::into),
-        renamed_from: source.map(Into::into),
+        source: source.map(Into::into),
     }
 }
 
 /// Returns the changes of one new name, like the edit of a cell.
 fn rename(from: &str, to: &str, value: &str) -> [KeyChange; 2] {
     [
-        renamed(from, Some(value), None, None),
-        renamed(to, None, Some(value), Some(from)),
+        changed(from, Some(value), None, None),
+        changed(to, None, Some(value), Some(from)),
     ]
 }
 
@@ -88,27 +89,58 @@ fn the_first_value_removes_the_change() {
 fn a_value_remembers_the_name_on_the_server() {
     let mut changes = Pending::default();
     changes.add_all(rename("a", "b", "1"));
-    changes.add(renamed("b", Some("1"), Some("2"), None));
+    changes.add(changed("b", Some("1"), Some("2"), Some("b")));
     changes.add_all(rename("b", "c", "2"));
-    let removal = renamed("a", Some("1"), None, None);
-    let expected = [renamed("c", None, Some("2"), Some("a")), removal.clone()];
+    let removal = changed("a", Some("1"), None, None);
+    let expected = [changed("c", None, Some("2"), Some("a")), removal.clone()];
     assert_eq!(changes.ordered(), expected);
 
     // The first name leaves only the new value.
     changes.add_all(rename("c", "a", "2"));
-    let expected = [renamed("a", Some("1"), Some("2"), None)];
+    let expected = [changed("a", Some("1"), Some("2"), Some("a"))];
     assert_eq!(changes.ordered(), expected);
 
     // The value takes the place of a field that the user removed.
-    let mut changes = pending([renamed("b", Some("1"), None, None)]);
+    let mut changes = pending([changed("b", Some("1"), None, None)]);
     changes.add_all(rename("a", "b", "1"));
-    let expected = [renamed("b", Some("1"), Some("1"), Some("a")), removal];
+    let expected = [changed("b", Some("1"), Some("1"), Some("a")), removal];
     assert_eq!(changes.ordered(), expected);
 
     // The server does not have a new field.
-    let mut changes = pending([renamed("n", None, Some("1"), None)]);
-    changes.add_all(rename("n", "m", "1"));
-    assert_eq!(changes.ordered(), [renamed("m", None, Some("1"), None)]);
+    let mut changes = pending([changed("n", None, Some("1"), None)]);
+    changes.add(changed("n", Some("1"), Some("2"), Some("n")));
+    changes.add_all(rename("n", "m", "2"));
+    assert_eq!(changes.ordered(), [changed("m", None, Some("2"), None)]);
+    changes.add(changed("m", Some("2"), None, None));
+    assert!(changes.is_empty());
+}
+
+#[test]
+fn an_added_value_is_not_from_the_field_with_the_same_name() {
+    let (old, new) = (Some("1"), Some("9"));
+    let value_of_short = changed("new", None, old, Some("short"));
+    // The user adds the value with the free name, or gives the name to an added value.
+    let mut changes = Pending::default();
+    changes.add_all(rename("short", "new", "1"));
+    changes.add(changed("short", None, new, None));
+    let expected = [changed("short", old, new, None), value_of_short.clone()];
+    assert_eq!(changes.ordered(), expected);
+    changes.add(changed("short", new, Some("8"), Some("short")));
+    assert_eq!(changes.ordered()[0], changed("short", old, Some("8"), None));
+
+    let mut changes = pending([changed("n", None, new, None)]);
+    changes.add_all(rename("short", "new", "1"));
+    changes.add_all(rename("n", "short", "9"));
+    assert_eq!(changes.ordered(), expected);
+
+    // An equal value is also another value.
+    let mut changes = Pending::default();
+    changes.add_all(rename("short", "new", "1"));
+    changes.add(changed("short", None, old, None));
+    let expected = [changed("short", old, old, None), value_of_short];
+    assert_eq!(changes.ordered(), expected);
+    changes.add(changed("short", old, None, None));
+    assert_eq!(changes.ordered()[1], changed("short", old, None, None));
 }
 
 #[test]
@@ -125,17 +157,17 @@ fn a_name_can_belong_to_several_values_in_turn() {
     assert_eq!(
         list(&[rename("long", "new", "2"), rename("short", "long", "1")]),
         [
-            renamed("long", long, short, Some("short")),
-            renamed("new", None, long, Some("long")),
-            renamed("short", short, None, None),
+            changed("long", long, short, Some("short")),
+            changed("new", None, long, Some("long")),
+            changed("short", short, None, None),
         ]
     );
     assert_eq!(
         list(&[rename("short", "new", "1"), rename("long", "short", "2")]),
         [
-            renamed("short", short, long, Some("long")),
-            renamed("new", None, short, Some("short")),
-            renamed("long", long, None, None),
+            changed("short", short, long, Some("long")),
+            changed("new", None, short, Some("short")),
+            changed("long", long, None, None),
         ]
     );
     let exchange = [
@@ -146,8 +178,8 @@ fn a_name_can_belong_to_several_values_in_turn() {
     assert_eq!(
         list(&exchange),
         [
-            renamed("short", short, long, Some("long")),
-            renamed("long", long, short, Some("short")),
+            changed("short", short, long, Some("long")),
+            changed("long", long, short, Some("short")),
         ]
     );
     let back = [
@@ -163,10 +195,10 @@ fn a_kept_field_has_its_expiry_alone() {
     let mut changes = Pending::default();
     changes.add_all(rename("a", "b", "1"));
     // The user keeps the field with the earlier name too.
-    changes.add(renamed("a", Some("1"), Some("1"), None));
-    assert_eq!(changes.ordered(), [renamed("b", None, Some("1"), None)]);
+    changes.add(changed("a", Some("1"), Some("1"), Some("a")));
+    assert_eq!(changes.ordered(), [changed("b", None, Some("1"), None)]);
     assert!(changes.undo());
-    let source = renamed("b", None, Some("1"), Some("a"));
+    let source = changed("b", None, Some("1"), Some("a"));
     assert_eq!(changes.ordered()[0], source);
 }
 

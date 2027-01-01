@@ -49,8 +49,8 @@ fn set(name: &KeyName, kind: KeyKind, element: &Element, after: Option<Cell>) ->
             name,
             field: bytes(element, 0),
             before: Some(bytes(element, 1)),
+            source: after.as_ref().map(|_| bytes(element, 0)),
             after: after.and_then(as_bytes),
-            renamed_from: None,
         },
         KeyKind::List => KeyChange::SetItem {
             name,
@@ -193,7 +193,7 @@ fn rename(name: &KeyName, kind: KeyKind, element: &Element, new: Vec<u8>) -> Opt
             field: new,
             before: None,
             after: Some(value.clone()),
-            renamed_from: Some(bytes(element, 0)),
+            source: Some(bytes(element, 0)),
         },
         (KeyKind::SortedSet, Some(score)) => KeyChange::SetScore {
             name,
@@ -365,7 +365,7 @@ mod tests {
         sample.edit(0, 0, "c").unwrap();
         assert_eq!(sample.show(), ["-a|1", " b|2", "+c|1"]);
         let origin = sample.pending.iter().find_map(|change| match change {
-            KeyChange::SetField { renamed_from, .. } => renamed_from.clone(),
+            KeyChange::SetField { source, .. } => source.clone(),
             _ => None,
         });
         assert_eq!(origin, Some(b"a".to_vec()));

@@ -529,7 +529,7 @@ fn a_conflict_of_a_key_shows_the_present_value(cx: &mut TestAppContext) {
         field: b"f".into(),
         before: Some(b"old".into()),
         after: None,
-        renamed_from: None,
+        source: None,
     };
     // The second change of the key expects the result of the first one.
     let changes = vec![set_text("a", "1", "2"), set_text("a", "2", "3"), field];

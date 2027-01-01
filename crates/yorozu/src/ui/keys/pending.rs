@@ -52,12 +52,14 @@ pub fn key_of(change: &KeyChange) -> &KeyName {
 fn is_useless(change: &KeyChange) -> bool {
     match change {
         KeyChange::SetText { before, after, .. } => before == after,
+        // The same value from another field can have another expiry.
         KeyChange::SetField {
+            field,
             before,
             after,
-            renamed_from,
+            source,
             ..
-        } => before == after && renamed_from.is_none(),
+        } => before == after && (after.is_none() || source.as_ref() == Some(field)),
         KeyChange::SetItem { before, after, .. } => after.as_ref() == Some(before),
         KeyChange::SetScore { before, after, .. } => before == after,
         KeyChange::SetJson { before, after, .. } => before == after,
@@ -81,20 +83,22 @@ fn merge(old: &KeyChange, new: &KeyChange) -> Option<KeyChange> {
             KeyChange::SetField {
                 field: old,
                 before: first,
-                renamed_from: source,
+                after: last,
+                source: origin,
                 ..
             },
             KeyChange::SetField {
                 field,
                 before,
-                after,
-                renamed_from,
+                source,
                 ..
             },
         ) if old == field => {
             before.clone_from(first);
-            if renamed_from.is_none() && after.is_some() {
-                renamed_from.clone_from(source);
+            // The value of an edit is still from the same field. After a removal, the field
+            // itself returns.
+            if source.as_ref() == Some(field) && last.is_some() {
+                source.clone_from(origin);
             }
         }
         (
@@ -122,49 +126,43 @@ fn merge(old: &KeyChange, new: &KeyChange) -> Option<KeyChange> {
     Some(merged)
 }
 
-/// Replaces the earlier name of a field with the name on the server, because the user can
+/// Replaces the earlier name of a value with the field on the server, because the user can
 /// change a name several times. `list` contains the changes before the new name.
 fn find_source(list: &Changes, change: &mut KeyChange) {
     let KeyChange::SetField {
         name,
         field,
-        renamed_from,
+        source,
         ..
     } = change
     else {
         return;
     };
-    let Some(source) = renamed_from.take() else {
+    let Some(from) = source.as_ref().filter(|from| *from != field) else {
         return;
     };
     let origin = list.iter().find_map(|other| match &**other {
         KeyChange::SetField {
             name: key,
             field,
-            before,
-            renamed_from,
+            source,
             ..
-        } if key == name && *field == source => Some((before.is_some(), renamed_from.clone())),
+        } if key == name && field == from => Some(source.clone()),
         _ => None,
     });
-    *renamed_from = match origin {
-        Some((_, Some(origin))) => Some(origin),
-        // The server does not have the field.
-        Some((false, None)) => None,
-        _ => Some(source),
-    };
-    // The user can also return to the first name.
-    renamed_from.take_if(|source| source == field);
+    if let Some(origin) = origin {
+        *source = origin;
+    }
 }
 
 /// Separates the other fields from a field that stays. A value with a new name then is another
 /// value, without the expiry of the field.
-fn separate(list: &mut Changes, key: &KeyName, source: &[u8]) {
+fn separate(list: &mut Changes, key: &KeyName, kept: &[u8]) {
     for change in list.iter_mut().filter(|change| key_of(change) == key) {
-        if matches!(&**change, KeyChange::SetField { renamed_from: Some(name), .. } if name == source)
-            && let KeyChange::SetField { renamed_from, .. } = Rc::make_mut(change)
+        if matches!(&**change, KeyChange::SetField { source: Some(from), .. } if from == kept)
+            && let KeyChange::SetField { source, .. } = Rc::make_mut(change)
         {
-            *renamed_from = None;
+            *source = None;
         }
     }
 }

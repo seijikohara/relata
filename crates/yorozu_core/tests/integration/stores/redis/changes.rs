@@ -45,7 +45,7 @@ pub fn set_field(key: &str, field: &str, before: Option<&str>, after: Option<&st
         field: bytes(field),
         before: before.map(bytes),
         after: after.map(bytes),
-        renamed_from: None,
+        source: before.and(after).map(|_| bytes(field)),
     }
 }
 
@@ -470,7 +470,7 @@ fn a_new_name_of_a_field_keeps_the_expiry(product: Product) {
             field: bytes(to),
             before: old.map(bytes),
             after: Some(bytes(value)),
-            renamed_from: Some(bytes(from)),
+            source: Some(bytes(from)),
         };
         apply(
             &store,
@@ -502,24 +502,44 @@ fn a_new_name_of_a_field_keeps_the_expiry(product: Product) {
     // Each value keeps its own expiry if two fields exchange their names.
     run(&store, "HSET pair short 1 long 2");
     run(&store, "HEXPIRE pair 1000 FIELDS 1 short");
-    let take = |to: &str, old: &str, from: &str, value: &str| KeyChange::SetField {
+    let give = |to: &str, old: Option<&str>, value: &str, from: Option<&str>| KeyChange::SetField {
         name: name("pair"),
         field: bytes(to),
-        before: Some(bytes(old)),
+        before: old.map(bytes),
         after: Some(bytes(value)),
-        renamed_from: Some(bytes(from)),
+        source: from.map(bytes),
+    };
+    let check = |expected: &[(&str, &str, bool)]| {
+        let KeyItems::Hash(mut fields) = elements(&store, "pair") else {
+            panic!("the key is no hash");
+        };
+        fields.sort();
+        let values = expected.iter();
+        let values = values.map(|(field, text, _)| (bytes(field), bytes(text)));
+        assert_eq!(fields, values.collect::<Vec<_>>());
+        for (field, _, expires) in expected {
+            let time = field_time(&store, "pair", field);
+            assert_eq!(is_short(time), *expires, "{field}: {time}");
+        }
     };
     let exchange = [
-        take("short", "1", "long", "2"),
-        take("long", "2", "short", "1"),
+        give("short", Some("1"), "2", Some("long")),
+        give("long", Some("2"), "1", Some("short")),
     ];
     assert_eq!(apply(&store, &exchange), []);
-    for (field, text) in [("short", "2"), ("long", "1")] {
-        let answer = value(&store, &format!("HGET pair {field}"));
-        assert_eq!(answer.as_text(), Some(text));
-    }
-    assert_eq!(field_time(&store, "pair", "short"), -1);
-    assert!(is_short(field_time(&store, "pair", "long")));
+    check(&[("long", "1", true), ("short", "2", false)]);
+
+    // An added value does not get the expiry of the earlier value with the same name.
+    let replaced = [
+        give("long", Some("1"), "9", None),
+        give("tall", None, "1", Some("long")),
+    ];
+    assert_eq!(apply(&store, &replaced), []);
+    check(&[
+        ("long", "9", false),
+        ("short", "2", false),
+        ("tall", "1", true),
+    ]);
 }
 
 fn a_change_without_an_exact_undo_gives_none(product: Product) {

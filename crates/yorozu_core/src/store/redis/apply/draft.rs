@@ -223,12 +223,12 @@ impl<'a> Draft<'a> {
                 field,
                 before,
                 after,
-                renamed_from,
+                source,
                 ..
             } => {
                 let values = (before.as_ref(), after.as_ref());
                 let (undo, command) = self
-                    .set_field(name, &mut state, field, values, renamed_from.as_ref())
+                    .set_field(name, &mut state, field, values, source.as_ref())
                     .await?;
                 more.extend(command);
                 undo
@@ -413,15 +413,15 @@ impl<'a> Draft<'a> {
         }))
     }
 
-    /// Returns also a command that keeps the expiry of the field, or of the field on the server
-    /// that the value is from. The values are the earlier one and the new one.
+    /// Returns also a command that keeps the expiry of the source. The values are the earlier
+    /// one and the new one.
     async fn set_field(
         &mut self,
         name: &KeyName,
         state: &mut State,
         field: &Vec<u8>,
         (before, after): (Option<&Vec<u8>>, Option<&Vec<u8>>),
-        renamed_from: Option<&Vec<u8>>,
+        source: Option<&Vec<u8>>,
     ) -> Result<(Option<Undo>, Option<Vec<Vec<u8>>>), Error> {
         require(name, state, KeyKind::Hash)?;
         // A new field has no expiry of its own.
@@ -429,12 +429,12 @@ impl<'a> Draft<'a> {
             Some(_) => self.current_end(state, field).await?,
             None => None,
         };
-        let end = match (after, renamed_from, &state.origin) {
-            (Some(_), None, _) => earlier_end,
+        let end = match (after.and(source), &state.origin) {
+            (Some(source), _) if source == field => earlier_end,
             // An earlier change can have given the same name to another value already, so the
             // server tells the expiry from before the transaction.
-            (Some(_), Some(source), Some(origin)) => self.field_end(origin, source).await?,
-            (None, _, _) | (_, _, None) => None,
+            (Some(source), Some(origin)) => self.field_end(origin, source).await?,
+            _ => None,
         };
         let current = match (state.fields.get(field), &state.origin) {
             (Some(value), _) => value.clone(),
@@ -459,7 +459,7 @@ impl<'a> Draft<'a> {
                 field: field.clone(),
                 before: after.cloned(),
                 after: before.cloned(),
-                renamed_from: None,
+                source: after.and(before).map(|_| field.clone()),
             }),
         };
         match (before, after) {

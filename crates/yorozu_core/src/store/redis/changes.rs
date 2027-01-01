@@ -41,7 +41,7 @@ pub fn write_changes(changes: &[KeyChange], marker: &str) -> Vec<String> {
 /// tells the expiry of a key and of a field directly before the transaction.
 pub fn write_notes(changes: &[KeyChange]) -> Vec<String> {
     let mut notes = Vec::new();
-    // A new key and a new field have no expiry of a field.
+    // A new key and an added value have no expiry of a field.
     let mut new_keys: HashSet<&KeyName> = HashSet::new();
     let mut new_fields: HashSet<(&KeyName, &[u8])> = HashSet::new();
     for change in changes {
@@ -50,15 +50,14 @@ pub fn write_notes(changes: &[KeyChange]) -> Vec<String> {
             KeyChange::SetField {
                 name,
                 field,
-                before,
                 after: Some(_),
-                renamed_from,
+                source,
+                ..
             } => {
-                // A value with an earlier name brings its expiry into a new field.
-                if renamed_from.is_some() {
-                    new_fields.remove(&(name, field));
-                } else if before.is_none() {
-                    new_fields.insert((name, field));
+                match source {
+                    None => drop(new_fields.insert((name, field))),
+                    Some(source) if source != field => drop(new_fields.remove(&(name, field))),
+                    Some(_) => {}
                 }
                 let is_new = new_keys.contains(name) || new_fields.contains(&(name, field));
                 (!is_new).then_some(FIELD_NOTE)
@@ -269,14 +268,14 @@ mod tests {
 
     #[test]
     fn the_notes_name_the_commands_that_depend_on_the_server() {
-        let field = |field: &str, before: Option<&str>, after: Option<&str>| {
+        let field = |field: &str, before: Option<&str>, after: Option<&str>, source| {
             let bytes = |text: Option<&str>| text.map(|text| text.as_bytes().to_vec());
             KeyChange::SetField {
                 name: name(),
                 field: field.into(),
                 before: bytes(before),
                 after: bytes(after),
-                renamed_from: None,
+                source: bytes(source),
             }
         };
         let json = || KeyChange::SetJson {
@@ -284,24 +283,20 @@ mod tests {
             before: Data::Null,
             after: Data::integer(1),
         };
-        let update = || field("a", Some("1"), Some("2"));
+        let update = || field("a", Some("1"), Some("2"), Some("a"));
         assert_eq!(write_notes(&[update(), update()]), [FIELD_NOTE]);
         let both = [json(), update(), json()];
         assert_eq!(write_notes(&both), [JSON_NOTE, FIELD_NOTE]);
-        // A new field, a removed field, and a new key have no expiry to keep.
-        let new = [field("a", None, Some("1")), update()];
-        assert_eq!(write_notes(&new), [""; 0]);
-        assert_eq!(write_notes(&[field("a", Some("1"), None)]), [""; 0]);
+        // An added value, a removed field, and a new key have no expiry to keep.
+        for before in [None, Some("0")] {
+            let new = [field("a", before, Some("1"), None), update()];
+            assert_eq!(write_notes(&new), [""; 0]);
+        }
+        assert_eq!(write_notes(&[field("a", Some("1"), None, None)]), [""; 0]);
         // A new name keeps the expiry of a field, also after another value got the earlier name.
-        let rename = || KeyChange::SetField {
-            name: name(),
-            field: "b".into(),
-            before: None,
-            after: Some("1".into()),
-            renamed_from: Some("a".into()),
-        };
+        let rename = || field("b", None, Some("1"), Some("a"));
         assert_eq!(write_notes(&[rename()]), [FIELD_NOTE]);
-        let new = [field("a", None, Some("1")), rename()];
+        let new = [field("a", Some("1"), Some("2"), None), rename()];
         assert_eq!(write_notes(&new), [FIELD_NOTE]);
         let create = KeyChange::Create {
             name: name(),
@@ -391,7 +386,7 @@ mod tests {
             field: b"f".into(),
             before,
             after,
-            renamed_from: None,
+            source: None,
         };
         let push = |is_first| KeyChange::Push {
             name: name(),

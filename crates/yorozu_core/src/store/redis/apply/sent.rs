@@ -123,19 +123,29 @@ fn field(key: &str, field: &str, before: Option<&str>) -> KeyChange {
         field: field.into(),
         before: before.map(Into::into),
         after: Some("2".into()),
-        renamed_from: None,
+        source: before.map(|_| field.into()),
     }
 }
 
-/// Gives a field of the key `hash` the value of another field, or removes the field. The
+/// Gives a field of the key `hash` the value 1 from another field, or from the user. The
 /// server has the value 1 for every field except of `new`.
 fn take(field: &str, source: Option<&str>) -> KeyChange {
     KeyChange::SetField {
         name: name("hash"),
         field: field.into(),
         before: (field != "new").then(|| "1".into()),
-        after: source.map(|_| "1".into()),
-        renamed_from: source.map(Into::into),
+        after: Some("1".into()),
+        source: source.map(Into::into),
+    }
+}
+
+fn remove(field: &str) -> KeyChange {
+    KeyChange::SetField {
+        name: name("hash"),
+        field: field.into(),
+        before: Some("1".into()),
+        after: None,
+        source: None,
     }
 }
 
@@ -161,7 +171,7 @@ async fn the_review_names_every_command_of_a_transaction() {
         vec![json("json")],
         vec![field("hash", "old", Some("1"))],
         vec![field("hash", "new", None), field("hash", "new", Some("2"))],
-        vec![take("new", Some("old")), take("old", None)],
+        vec![take("new", Some("old")), remove("old")],
         vec![
             create("new hash", KeyItems::Hash(vec![("a".into(), "1".into())])),
             field("new hash", "a", Some("1")),
@@ -212,10 +222,11 @@ async fn a_transaction_keeps_the_expiry_of_a_document_and_of_a_field() {
     let changed: BTreeSet<String> = names(&["HSET", "HPEXPIREAT"]);
     assert_eq!(sent(&[field("hash", "old", Some("1"))]).await, changed);
     let renamed: BTreeSet<String> = names(&["HSET", "HPEXPIREAT", "HDEL"]);
-    let rename = [take("new", Some("old")), take("old", None)];
+    let rename = [take("new", Some("old")), remove("old")];
     assert_eq!(sent(&rename).await, renamed);
     let added: BTreeSet<String> = names(&["HSET"]);
     assert_eq!(sent(&[field("hash", "new", None)]).await, added);
+    assert_eq!(sent(&[take("old", None)]).await, added);
 }
 
 #[tokio::test]
@@ -224,18 +235,21 @@ async fn the_expiry_stays_with_its_value_after_several_new_names() {
     let long_became_new = vec![
         take("long", Some("short")),
         take("new", Some("long")),
-        take("short", None),
+        remove("short"),
     ];
     let short_became_new = vec![
         take("short", Some("long")),
         take("new", Some("short")),
-        take("long", None),
+        remove("long"),
     ];
     let exchange = vec![take("short", Some("long")), take("long", Some("short"))];
+    // The user added another value with the name `short`.
+    let replaced = vec![take("short", None), take("new", Some("short"))];
     for (changes, expiring) in [
         (long_became_new, "long"),
         (short_became_new, "new"),
         (exchange, "long"),
+        (replaced, "new"),
     ] {
         let commands = transaction(&changes).await.into_iter();
         let fields: Vec<String> = commands
