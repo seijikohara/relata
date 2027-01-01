@@ -7,18 +7,24 @@ use serde::Deserialize;
 use super::sign::Credentials;
 use crate::{Error, Server};
 
-/// The end of the host names of AWS outside China.
+/// The end of the host names of AWS in most regions.
 const DOMAIN: &str = ".amazonaws.com";
 /// The end of the host names of AWS in China.
 const CHINA_DOMAIN: &str = ".amazonaws.com.cn";
 /// The start of the names of the regions in China.
 const CHINA_PREFIX: &str = "cn-";
+/// The end of the host names in the European Sovereign Cloud of AWS.
+const SOVEREIGN_DOMAIN: &str = ".amazonaws.eu";
+/// The start of the names of the regions in the European Sovereign Cloud.
+const SOVEREIGN_PREFIX: &str = "eusc-";
 /// The ends of the host names of AWS.
-const DOMAINS: [&str; 4] = [
+const DOMAINS: [&str; 6] = [
     DOMAIN,
     CHINA_DOMAIN,
+    SOVEREIGN_DOMAIN,
     ".api.aws",
     ".api.amazonwebservices.com.cn",
+    ".api.amazonwebservices.eu",
 ];
 /// The parts of a host name before the region.
 const SERVICES: [&str; 3] = ["dynamodb", "dynamodb-fips", "ddb"];
@@ -54,6 +60,8 @@ pub(super) fn region(server: &Server) -> Result<String, Error> {
 pub fn host_of_region(region: &str) -> String {
     let domain = if region.starts_with(CHINA_PREFIX) {
         CHINA_DOMAIN
+    } else if region.starts_with(SOVEREIGN_PREFIX) {
+        SOVEREIGN_DOMAIN
     } else {
         DOMAIN
     };
@@ -138,6 +146,14 @@ mod tests {
             ("dynamodb.eu-west-1.api.aws", Some("eu-west-1")),
             ("dynamodb.cn-north-1.amazonaws.com.cn", Some("cn-north-1")),
             (
+                "dynamodb.eusc-de-east-1.amazonaws.eu",
+                Some("eusc-de-east-1"),
+            ),
+            (
+                "dynamodb.eusc-de-east-1.api.amazonwebservices.eu",
+                Some("eusc-de-east-1"),
+            ),
+            (
                 "123456789012.ddb.us-east-2.amazonaws.com",
                 Some("us-east-2"),
             ),
@@ -161,6 +177,8 @@ mod tests {
         for (region, host) in [
             ("ap-northeast-1", "dynamodb.ap-northeast-1.amazonaws.com"),
             ("cn-north-1", "dynamodb.cn-north-1.amazonaws.com.cn"),
+            ("eusc-de-east-1", "dynamodb.eusc-de-east-1.amazonaws.eu"),
+            ("eu-west-1", "dynamodb.eu-west-1.amazonaws.com"),
         ] {
             assert_eq!(host_of_region(region), host);
             assert_eq!(region_of_host(host), Some(region));
