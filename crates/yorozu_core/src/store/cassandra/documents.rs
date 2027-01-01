@@ -24,7 +24,10 @@ use crate::{
 };
 
 /// The rows of the first answer. Their size tells how many rows the next answer can contain.
-const FIRST_ROWS: usize = 100;
+const FIRST_ROWS: usize = 20;
+/// The next answer can contain at most the number of rows multiplied by the factor. The first
+/// rows can be smaller than the other ones.
+const MAX_GROWTH: usize = 10;
 /// The size that Yorozu aims at for one answer, in bytes. The protocol limits an answer to 256
 /// MB, and a large answer also delays a cancellation.
 const ANSWER_BYTES: usize = 8 << 20;
@@ -55,8 +58,8 @@ impl Work<'_> {
         let mut size = 0;
         let mut count = FIRST_ROWS;
         loop {
-            let count_now = count.min(page_size - rows.values.len());
-            let read = read.with_page_size(count_now);
+            count = count.min(page_size - rows.values.len());
+            let read = read.with_page_size(count);
             let answer = self.read(&read, rows.next.take()).await?;
             rows.header = answer.header();
             rows.values.extend(answer.values()?);
@@ -66,7 +69,8 @@ impl Work<'_> {
                 return Ok(rows);
             }
             let average = size / rows.values.len().max(1);
-            count = (ANSWER_BYTES / average.max(1)).max(1);
+            let fitting = (ANSWER_BYTES / average.max(1)).max(1);
+            count = fitting.min(count.saturating_mul(MAX_GROWTH));
         }
     }
 }

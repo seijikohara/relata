@@ -1,7 +1,7 @@
 //! Opens the connections to one server.
 //!
-//! The driver finds all servers of the cluster, but this Mac often cannot reach them. Yorozu
-//! sends every request to the server of the connection settings.
+//! The driver finds all servers of the cluster, but the Mac of the user often cannot reach
+//! them. Yorozu sends every request to the server of the connection settings.
 
 use std::{
     fmt,

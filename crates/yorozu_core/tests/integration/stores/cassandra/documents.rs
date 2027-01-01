@@ -192,7 +192,10 @@ fn a_partition_has_two_orders() {
         sorted("id = 1", "a", Direction::Ascending),
     ] {
         match numbers(&query) {
-            Err(Error::Server(error)) => assert!(error.message.contains("rder"), "{error:?}"),
+            Err(Error::Server(error)) => {
+                let message = error.message.to_lowercase();
+                assert!(message.contains("order"), "{error:?}");
+            }
             other => panic!("{other:?} is no rejection"),
         }
     }
