@@ -8,12 +8,14 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window,
+    base::TestTextExt as _,
     component::{
+        ActiveTheme as _, Icon, IconName, Sizable as _,
         form::Field,
+        h_flex,
         input::{Input, InputState},
     },
     div,
-    prelude::FluentBuilder as _,
 };
 use yorozu_core::{KeyChange, KeyKind, KeyName};
 
@@ -27,16 +29,47 @@ use super::{
 };
 use crate::{
     theme::BODY,
-    ui::dialogs::{Dialog, choice, form, input_field},
+    ui::{
+        dialogs::{Dialog, choice, form, input_field},
+        elements::readable,
+    },
 };
 
 const EXPIRY_EXAMPLE: &str = "30 min";
 const EXPIRY_HINT: &str = "Use ms, s, min, h, or d, such as 1 h 30 min.";
 
+/// Adds the explanation of a field, or its problem. The component `Field` shows each of them as a
+/// plain string, and VoiceOver does not read such a text. `name` identifies the field in its form.
+fn explained(
+    field: Field,
+    name: &'static str,
+    explanation: &'static str,
+    problem: Option<SharedString>,
+) -> Field {
+    field.description_fn(move |_, cx| {
+        let line = h_flex()
+            .id(SharedString::from(format!("{name}-explanation")))
+            .min_w_0()
+            .gap_1();
+        match problem.clone() {
+            Some(problem) => line
+                .text_color(cx.theme().danger)
+                .child(Icon::new(IconName::CircleX).xsmall())
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(readable(problem.clone()))
+                        .test_text(problem),
+                ),
+            None => line.child(div().min_w_0().child(readable(explanation))),
+        }
+    })
+}
+
 /// Shows the key that the dialog changes. The list can select another key than the open one.
 fn target(name: &KeyName) -> Field {
     let name = shorten(&name.0);
-    Field::new().label("Key").child(
+    Field::new().label_fn(|_, _| readable("Key")).child(
         div()
             .id("changed-key")
             .role(Role::Label)
@@ -74,10 +107,11 @@ impl NameForm {
 impl Render for NameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let problem = self.read(cx).err();
-        let name = input_field("New name", Input::new(&self.name)).description(bytes::HINT);
+        let label = "New name";
+        let name = input_field(label, Input::new(&self.name));
         form()
             .child(target(&self.before))
-            .child(name.when_some(problem, Field::error))
+            .child(explained(name, label, bytes::HINT, problem))
     }
 }
 
@@ -120,16 +154,13 @@ impl Render for ExpiryForm {
                 cx.notify();
             }),
         );
-        let time = input_field(
-            "Time until the server deletes the key",
-            Input::new(&self.time),
-        )
-        .description(EXPIRY_HINT)
-        .visible(self.has_end);
+        let label = "Time until the server deletes the key";
+        let time = input_field(label, Input::new(&self.time)).visible(self.has_end);
+        let time = explained(time, label, EXPIRY_HINT, problem.map(SharedString::from));
         form()
             .child(target(&self.name))
             .child(Field::new().label("Expiry").child(expiry))
-            .child(time.when_some(problem, Field::error))
+            .child(time)
     }
 }
 

@@ -29,7 +29,7 @@ use crate::{
     theme::{BODY, CAPTION, connection_color, pending_color},
     ui::{
         changes::period,
-        elements::{button_caption, quiet_icon, tag},
+        elements::{button_caption, button_tag, open_state, quiet_icon},
         keys::{
             KeysTab,
             scan::now,
@@ -79,11 +79,12 @@ fn kind_color(kind: KeyKind, cx: &App) -> Hsla {
     connection_color(number, cx)
 }
 
-/// Shows a type with a word and a color.
+/// Shows a type with a word and a color. VoiceOver does not read the short word. The caller adds
+/// the name of the type to an element.
 pub fn kind_mark(kind: KeyKind, cx: &App) -> Tag {
     let color = kind_color(kind, cx);
     let word: SharedString = kind_word(&kind).to_owned().into();
-    tag(word, color)
+    button_tag(word, color)
         .justify_center()
         .min_w(MARK_WIDTH)
         .max_w(MAX_MARK_WIDTH)
@@ -260,7 +261,10 @@ impl KeysTab {
             .role(Role::TreeItem)
             .aria_level(depth + 1)
             .aria_selected(is_selected)
-            .when_some(is_open, |this, is_open| this.aria_expanded(is_open))
+            .when_some(is_open, |this, is_open| {
+                this.aria_expanded(is_open)
+                    .aria_description(open_state(is_open))
+            })
             .when(is_cursor, |this| this.aria_active_descendant())
             .w_full()
             .h(px(ROW_HEIGHT))
@@ -364,9 +368,14 @@ impl KeysTab {
             ListRow::Created(name) => {
                 let kind = self.pending.created(name).map(|(items, _)| items.kind());
                 let text = shorten(&name.0);
+                let mut label = text.to_string();
+                if let Some(kind) = kind {
+                    label.push_str(&format!(", {}", kind.name()));
+                }
+                label.push_str(", new");
                 let content = line(0)
                     .children(kind.map(|kind| kind_mark(kind, cx)))
-                    .child(div().flex_1().min_w_0().truncate().child(text.clone()))
+                    .child(div().flex_1().min_w_0().truncate().child(text))
                     .child(
                         div()
                             .flex_none()
@@ -374,7 +383,7 @@ impl KeysTab {
                             .text_color(pending_color(cx))
                             .child("New"),
                     );
-                return (content.into_any_element(), format!("{text}, new"), 0, None);
+                return (content.into_any_element(), label, 0, None);
             }
         };
         let entry = &key.entry;
