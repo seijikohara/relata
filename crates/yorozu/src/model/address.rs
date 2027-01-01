@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use yorozu_core::{DatabaseKind, Engine, StoreKind, Tls};
+use yorozu_core::{DatabaseKind, Engine, StoreKind, Tls, store::dynamodb::region_of_host};
 
 /// The port of Neo4j for its own protocol. Yorozu uses the HTTP API at another port.
 const BOLT_PORT: u16 = 7687;
@@ -71,9 +71,11 @@ pub fn parse_address(text: &str) -> Option<Address> {
         Some((user, password)) => (user, Some(decode(password))),
         None => (sign_in, None),
     };
-    // The other servers of a MongoDB cluster know the complete list.
+    // Each server of a cluster knows the complete list.
     let server = match kind {
-        DatabaseKind::Store(StoreKind::MongoDb) => server.split(',').next().unwrap_or(server),
+        DatabaseKind::Store(StoreKind::MongoDb | StoreKind::Cassandra) => {
+            server.split(',').next().unwrap_or(server)
+        }
         _ => server,
     };
     let (host, port) = split_port(server)?;
@@ -82,7 +84,9 @@ pub fn parse_address(text: &str) -> Option<Address> {
         "https" => Some(HTTPS_PORT),
         _ => None,
     };
+    let region = web_port.and_then(|_| region_of_host(&host).map(str::to_owned));
     let kind = match port {
+        _ if region.is_some() => DatabaseKind::Store(StoreKind::DynamoDb),
         Some(port) if web_port.is_some() && NEO4J_PORTS.contains(&port) => {
             DatabaseKind::Store(StoreKind::Neo4j)
         }
@@ -99,6 +103,7 @@ pub fn parse_address(text: &str) -> Option<Address> {
     if web_port.is_some() || kind == DatabaseKind::Store(StoreKind::Search) {
         // The path and the options of a web address do not describe a connection.
         address.problem = (!path.is_empty()).then_some(PATH_IGNORED);
+        address.database = region;
         return Some(address);
     }
     address.database = Some(decode(path)).filter(|name| !name.is_empty());
@@ -142,7 +147,9 @@ fn read_scheme(scheme: &str) -> Option<(DatabaseKind, Option<Tls>)> {
         "neo4j" | "bolt" => store(StoreKind::Neo4j, Tls::Off),
         "neo4j+s" | "bolt+s" => store(StoreKind::Neo4j, verified),
         "neo4j+ssc" | "bolt+ssc" => store(StoreKind::Neo4j, Tls::Unverified),
-        // The port of a web address decides between Neo4j and a search engine.
+        "cassandra" | "cql" => store(StoreKind::Cassandra, Tls::Off),
+        // The host and the port of a web address decide between DynamoDB, Neo4j, and a search
+        // engine.
         "elasticsearch" | "opensearch" | "es" | "http" => store(StoreKind::Search, Tls::Off),
         "https" => store(StoreKind::Search, verified),
         _ => return None,
@@ -205,6 +212,10 @@ impl Address {
                     }
                     _ => Some(Tls::Unverified),
                 };
+            }
+            // The option of the JDBC driver for Cassandra.
+            "enablessl" if value.eq_ignore_ascii_case("true") => {
+                self.tls = Some(Tls::Verified { ca_file: None });
             }
             "database" | "databasename" => self.database = Some(value.to_owned()),
             "user" => self.user = value.to_owned(),
@@ -390,6 +401,111 @@ mod tests {
     }
 
     #[test]
+    fn the_url_of_cassandra_has_its_first_server_and_its_keyspace() {
+        let verified = || Tls::Verified { ca_file: None };
+        let rows = [
+            ("cassandra://db", None, None, Tls::Off),
+            ("cql://db:9043/", Some(9043), None, Tls::Off),
+            ("CQL://db/shop", None, Some("shop"), Tls::Off),
+            (
+                "jdbc:cassandra://db:9042/shop?localdatacenter=dc1",
+                Some(9042),
+                Some("shop"),
+                Tls::Off,
+            ),
+            (
+                "cassandra://db:9043,db2:9044/shop?consistency=QUORUM",
+                Some(9043),
+                Some("shop"),
+                Tls::Off,
+            ),
+            (
+                "jdbc:cassandra://db/shop?localdatacenter=dc1&enableSsl=true",
+                None,
+                Some("shop"),
+                verified(),
+            ),
+            (
+                "cassandra://db/shop?enablessl=false",
+                None,
+                Some("shop"),
+                Tls::Off,
+            ),
+        ];
+        for (url, port, keyspace, tls) in rows {
+            let address = parse_address(url).unwrap();
+            assert_eq!(address.kind, DatabaseKind::Store(StoreKind::Cassandra));
+            assert_eq!((address.host.as_str(), address.port), ("db", port), "{url}");
+            assert_eq!(address.database.as_deref(), keyspace, "{url}");
+            assert_eq!((address.tls, address.problem), (Some(tls), None), "{url}");
+            assert_eq!((address.user.as_str(), address.password), ("", None));
+            assert_eq!(address.options, "", "{url}");
+        }
+        let address = parse_address("cassandra://mina:a%40b@[::1]:9042/shop").unwrap();
+        assert_eq!((address.host.as_str(), address.port), ("::1", Some(9042)));
+        assert_eq!(address.user, "mina");
+        assert_eq!(address.password.as_deref(), Some("a@b"));
+    }
+
+    #[test]
+    fn the_host_of_a_web_address_selects_dynamodb() {
+        for (host, region) in [
+            ("dynamodb.ap-northeast-1.amazonaws.com", "ap-northeast-1"),
+            ("dynamodb.cn-north-1.amazonaws.com.cn", "cn-north-1"),
+            ("dynamodb-fips.us-east-1.amazonaws.com", "us-east-1"),
+            ("dynamodb.eu-west-1.api.aws", "eu-west-1"),
+            (
+                "dynamodb.cn-north-1.api.amazonwebservices.com.cn",
+                "cn-north-1",
+            ),
+            ("123456789012.ddb.us-east-2.amazonaws.com", "us-east-2"),
+        ] {
+            for (start, end, port) in [
+                ("https://", "", 443),
+                ("https://", "/", 443),
+                // The port of Neo4j has no influence.
+                ("HTTPS://", ":7473", 7473),
+            ] {
+                let url = format!("{start}{host}{end}");
+                let address = parse_address(&url).unwrap();
+                let kind = DatabaseKind::Store(StoreKind::DynamoDb);
+                assert_eq!(address.kind, kind, "{url}");
+                assert_eq!((address.host.as_str(), address.port), (host, Some(port)));
+                assert_eq!(address.database.as_deref(), Some(region), "{url}");
+                assert_eq!(address.tls, Some(Tls::Verified { ca_file: None }));
+                assert_eq!((address.user.as_str(), address.password), ("", None));
+                assert_eq!(address.problem, None, "{url}");
+            }
+        }
+        let host = "dynamodb.us-east-1.amazonaws.com";
+        let address = parse_address(&format!("https://AKIA1:a%2Fb@{host}")).unwrap();
+        assert_eq!(address.user, "AKIA1");
+        assert_eq!(address.password.as_deref(), Some("a/b"));
+        let address = parse_address(&format!("http://{host}")).unwrap();
+        assert_eq!((address.port, address.tls), (Some(80), Some(Tls::Off)));
+        let address = parse_address(&format!("https://{host}/shop")).unwrap();
+        assert_eq!(address.problem, Some(PATH_IGNORED));
+        assert_eq!(address.database.as_deref(), Some("us-east-1"));
+    }
+
+    #[test]
+    fn other_hosts_of_aws_are_search_engines() {
+        for host in [
+            "streams.dynamodb.us-east-1.amazonaws.com",
+            "search-shop-1a2b.us-east-1.es.amazonaws.com",
+            "dynamodb.us-east-1.example.com",
+        ] {
+            let address = parse_address(&format!("https://{host}")).unwrap();
+            assert_eq!(
+                address.kind,
+                DatabaseKind::Store(StoreKind::Search),
+                "{host}"
+            );
+            assert_eq!(address.database, None, "{host}");
+        }
+    }
+
+    #[test]
     fn a_web_address_has_a_sign_in_but_no_path() {
         let address = parse_address("https://elastic:a%40b@search.example.com:9243").unwrap();
         assert_eq!(address.user, "elastic");
@@ -416,6 +532,8 @@ mod tests {
             "",
             "shop",
             "ftp://example.com",
+            "aws://us-east-1",
+            "arn:aws:dynamodb:us-east-1:123456789012:table/orders",
             "mysql://host:port",
             "https://host:port",
             "sqlite:",

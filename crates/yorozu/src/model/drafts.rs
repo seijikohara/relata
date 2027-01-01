@@ -36,3 +36,23 @@ pub fn save(store: &Store, drafts: &[Draft]) {
         log::error!("The editors are not saved: {error}");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use yorozu_core::PlaceKind;
+
+    use super::*;
+
+    #[test]
+    fn the_keyspace_of_a_console_survives_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::in_folder(folder.path());
+        let drafts = [Draft {
+            connection: Some("1".into()),
+            place: Some(Place::new(PlaceKind::Namespace, ["shop"])),
+            sql: "SELECT * FROM orders".into(),
+        }];
+        save(&store, &drafts);
+        assert_eq!(load(&store), drafts);
+    }
+}
