@@ -12,6 +12,11 @@ The guide is for people who installed Yorozu. For the installation, read the [RE
 - [Exchange rows with files](#exchange-rows-with-files)
 - [Work with documents](#work-with-documents)
 - [Explore a graph](#explore-a-graph)
+- [Edit keys](#edit-keys)
+- [Write commands for other databases](#write-commands-for-other-databases)
+- [Change the settings](#change-the-settings)
+- [What Yorozu stores](#what-yorozu-stores)
+- [Solve a problem](#solve-a-problem)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 
 ## Connect to a database
@@ -500,6 +505,172 @@ Neo4j stores a graph. In the sidebar, click a label to see its nodes, or click a
 - **Ends of a relationship:** A relationship keeps its two nodes. Add another relationship, and delete the old one.
 - **Identifier:** Neo4j assigns the `elementId`, so you cannot change the identifier.
 - **Version:** Edits of nodes and relationships need Neo4j 5.26 or later.
+
+## Edit keys
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/keys-dark.png">
+  <img src="images/keys-light.png" alt="A list of keys with their types, expiries, and sizes. The right side shows the fields of the selected hash.">
+</picture>
+
+To see the keys of Redis or Valkey, click the number of the database in the sidebar.
+
+### Find keys
+
+| Goal | Action |
+| --- | --- |
+| Find keys by name | Type a pattern in the field above the list, for example `session:*`, and press <kbd>Return</kbd>. |
+| Find keys by type | Click **All types**, and select a type. |
+| See the keys as a tree | Select **Tree**. The colons of the names separate the levels. |
+| Read the next keys | Click **Read more**. |
+| Select several keys | Hold <kbd>⇧</kbd> or <kbd>⌘</kbd>, and click the keys. <kbd>⌘A</kbd> selects all keys of the list. |
+| Write the selected keys to a file | Press <kbd>⇧⌘E</kbd>. Yorozu writes JSON. Without a selection, the file contains all keys of the list. |
+
+- **Part of the keys:** The line below the list shows how many keys the server examined. **No key meets the conditions yet** means that the server did not examine all keys.
+- **Clusters:** Yorozu shows the keys of the connected server, not the keys of the complete cluster.
+
+### Change a key
+
+| Goal | Action |
+| --- | --- |
+| Add a key | Click **New key**. You can select the type and the time until the server deletes the key. |
+| Rename a key | Click the pencil beside the name. |
+| Change the expiry of a key | Click the expiry of the open key, and enter a time such as `1 h 30 min`. |
+| Edit an element of a hash, a list, a set, or a sorted set | Double-click the cell. |
+| Edit a text or a JSON document | Click the pencil above the value, change the text, and press <kbd>⌘Return</kbd>. |
+| Add an element | Press <kbd>⇧⌘N</kbd>. |
+| Delete the selected keys or elements | Press <kbd>⌘⌫</kbd>. |
+| Save a value to a file | Click the button for the download above the value. |
+
+Your changes wait for the [review](#review-and-apply-the-changes), as the changes of a table do.
+
+- **Form of the value:** Select **Auto**, **Text**, **JSON**, or **Hex** above the value.
+- **Bytes:** In a field, write a byte as `\xff` and a backslash as `\\`. In a field with one line, write a line break as `\n` and a tab as `\t`.
+- **Streams:** You can add and delete entries of a stream. The server cannot change an entry.
+- **Large values:** You can edit up to 1,000 bytes in a cell, and up to 1 MiB in the panel. For a larger value, use the [editor for commands](#write-commands-for-other-databases).
+- **Long times:** A key can stay for 36,500 days at most.
+- **Groups:** If you delete a group of the tree, Yorozu deletes only the keys that the list contains.
+
+## Write commands for other databases
+
+For a database without SQL, <kbd>⌘T</kbd> opens a console. Click an example in the empty console to copy the text into the editor.
+
+| Database | Syntax | Example |
+| --- | --- | --- |
+| MongoDB | Commands of `mongosh` | `db.orders.find({status: "open"})` |
+| Neo4j | Cypher, with a semicolon between two statements | `MATCH (n) RETURN n LIMIT 25` |
+| Redis and Valkey | One command in each line | `HGETALL user:1` |
+| Elasticsearch and OpenSearch | A method and a path. The JSON of a request starts on the next line. | `GET /_cat/indices` |
+
+The buttons and the shortcuts are the same as in the [SQL editor](#write-sql). A console has no function to format the text, and Redis has no plans.
+
+- **Database:** The button beside the connection selects the database for the commands. A search engine has no button for the database.
+- **Number of results:** **Limit** sets the largest number of documents or rows in a result. The SQL editors use the same number.
+- **Dangerous commands:** Yorozu asks a question before a command that removes or replaces much data, such as `FLUSHALL`, `dropDatabase`, or the `DELETE` of an index.
+- **No review:** Yorozu runs a command directly. You see no review, and you cannot undo the command.
+
+### Read the results of a command
+
+| View | Content |
+| --- | --- |
+| **Graph** | The [diagram](#use-the-diagram) of the nodes and the relationships |
+| **Elements** | A row for each node and each relationship |
+| **Tree** | The parts of the values. <kbd>⌘C</kbd> copies the selected part, and <kbd>⌥⌘C</kbd> copies its path. |
+| **Table** | A row for each document or row. The table shows up to 200 columns, and an export contains all columns. |
+| **Text** | The text with its line breaks |
+
+Yorozu offers only the views that fit the result. To write a result to a file, press <kbd>⇧⌘E</kbd>.
+
+### Commands of MongoDB
+
+Yorozu accepts the operations in the table. Yorozu runs no JavaScript, so variables, functions, and loops do not work.
+
+| Target | Operations |
+| --- | --- |
+| Collection, reading | `find`, `findOne`, `aggregate`, `countDocuments`, `estimatedDocumentCount`, `distinct`, `getIndexes`, and `stats` |
+| Collection, writing | `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`, `deleteOne`, `deleteMany`, `bulkWrite`, `findOneAndUpdate`, `findOneAndReplace`, and `findOneAndDelete` |
+| Collection, structure | `createIndex`, `createIndexes`, `dropIndex`, `drop`, and `renameCollection` |
+| Database | `runCommand`, `adminCommand`, `createCollection`, `dropDatabase`, `getCollectionNames`, `getCollectionInfos`, `stats`, `serverStatus`, `version`, `currentOp`, and `killOp` |
+| Server | `show dbs` and `show collections` |
+
+To name another database, write `db.getSiblingDB("name")`. For a collection with other characters in the name, write `db.getCollection("name")`.
+
+### Commands of Redis and Valkey
+
+- **Transactions:** Select all lines from `MULTI` to `EXEC`, and press <kbd>⌘Return</kbd>.
+- **Comments:** A line that starts with `#` is a comment.
+- **Commands without an end:** The editor refuses `SUBSCRIBE` and `MONITOR`, because the answers never end. Use `redis-cli` for both.
+- **Database:** The editor refuses `SELECT`. Select the database with the button above the text.
+- **Sign-in:** The editor refuses `AUTH`. Change the user in the settings of the connection.
+
+## Change the settings
+
+Press <kbd>⌘,</kbd> to open the settings. Each change has an effect at once.
+
+| Page | Setting | Values | Default |
+| --- | --- | --- | --- |
+| **Tables** | **Rows per page of a table** | 200, 500, or 1,000 | 500 |
+| **SQL** | **Rows of an SQL result** | 200, 1,000, 5,000, or 10,000 | 1,000 |
+| **SQL** | **Uppercase keywords** | On or off | On |
+| **Appearance** | **Text size** | 12, 13, 14, 15, 16, 17, 18, 20, or 22 | 16 |
+
+- **SQL history:** To remove all commands from the history, click **Clear…** on the page **SQL**.
+- **Uppercase keywords:** The command **Format** writes `SELECT` instead of `select`.
+- **Text size:** <kbd>⌘+</kbd>, <kbd>⌘-</kbd>, and <kbd>⌘0</kbd> change the text size of the app.
+- **Colors:** Yorozu follows the appearance of macOS, which you change in **System Settings**.
+- **Language:** The app is available only in English.
+
+## What Yorozu stores
+
+| Content | Location |
+| --- | --- |
+| The connections: names, colors, addresses, user names, startup SQL, and password commands | `~/Library/Application Support/Yorozu/connections.json` |
+| The last 1,000 commands from the editors | `~/Library/Application Support/Yorozu/history.json` |
+| The texts of the open editors, including the passwords in the text | `~/Library/Application Support/Yorozu/editors.json` |
+| The passwords and the API keys | The macOS Keychain, with the service `io.github.seijikohara.yorozu` |
+| The settings and the position of the window | `~/Library/Preferences/io.github.seijikohara.yorozu.plist` |
+| The process ID of the running app. Yorozu locks the file, and therefore runs only once. | `io.github.seijikohara.yorozu.lock` in the temporary folder of your account (`$TMPDIR`) |
+
+- **Access:** Only your account can read the three files in the folder `Yorozu`.
+- **Open editors:** Yorozu opens the texts again at the next start.
+- **Values in the history:** Yorozu hides passwords after known words. All other values stay in the command, for example a password in the values of an `INSERT`.
+- **History of requests:** In a request to a search engine, Yorozu also hides the values of fields such as `password` and `api_key`.
+- **Addresses in the history:** Yorozu also hides the password in an address such as `https://user:password@host`, except in a command for Redis or Valkey.
+- **Damaged file:** If Yorozu cannot read a file, Yorozu renames the file to a name such as `connections-damaged-20270101-120000.json`.
+
+### Delete the stored data
+
+| Content | Action |
+| --- | --- |
+| A connection with its password | Right-click the connection, select **Delete…**, and click **Delete**. |
+| The history | Open the settings, select **SQL**, and click **Clear…**. |
+| The text of an editor | Close the tab. |
+| All files | Delete the connections, quit Yorozu, and delete the folder `~/Library/Application Support/Yorozu`. |
+
+## Solve a problem
+
+| Problem or message | Solution |
+| --- | --- |
+| **Cannot connect to …** | Check the host and the port. If the server is in another network, add an SSH tunnel. |
+| **The server did not answer within 10 seconds.** | Check the network, a firewall, and the address. |
+| **The server rejected the sign-in: …** | Check the user and the password in the settings of the connection. |
+| **The server asks for the password as plain text. …** | Select **Check the certificate** in the settings of the connection. |
+| **Cannot encrypt the connection: …** | Select the file of your certificate authority below **Check the certificate**. |
+| **The SSH tunnel failed: …** | Run `ssh` with the same host in a terminal. Load your key into the agent, because the tunnel cannot ask for a passphrase. |
+| **The password command failed: …** | Run the command in a terminal to see the details. |
+| **The startup SQL failed: …** | Correct **Startup SQL** in the settings of the connection. |
+| **This connection is protected. …** | [Allow changes](#allow-changes-for-15-minutes) for 15 minutes. |
+| **The rows are read-only** | Read the reason in the message. A table needs a primary key or a unique index without `NULL`. |
+| **The column … does not accept NULL.** | Enter a value. |
+| **The database has … now.** | [Another user changed the value](#solve-a-conflict-with-another-user). Read the rows again. |
+| **The server possibly has the changes. …** | Close the sheet, and [check the data](#handle-an-interrupted-answer). |
+| **The connection to the server was lost, and Yorozu connected again. …** | Set the settings of the session again, for example with `USE` or `SET`, and run the statement again. |
+| **The result is closed. …** | Run the statement again to read more rows. |
+| **The … result has more than one row with the key …** | Select more columns under **Key**, so that the key identifies each row. |
+| **You have no permission to read the key** | The administrator of the server can add the permission to your user. |
+| **Yorozu cannot read all connections** | Read the name of the file in the message. The file contains the connections that Yorozu could not read. |
+| **Yorozu cannot change the Keychain: …** | Unlock the Keychain of your account, and save the connection again. |
+| A table is missing in the sidebar | Right-click the connection, and select **Disconnect**. Then click the connection to read the names again. |
 
 ## Keyboard shortcuts
 
