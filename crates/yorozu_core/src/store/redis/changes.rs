@@ -52,11 +52,13 @@ pub fn write_notes(changes: &[KeyChange]) -> Vec<String> {
                 field,
                 before,
                 after: Some(_),
+                renamed_from,
             } => {
-                if before.is_none() {
+                if before.is_none() && renamed_from.is_none() {
                     new_fields.insert((name, field));
                 }
-                let is_new = new_keys.contains(name) || new_fields.contains(&(name, field));
+                let source = renamed_from.as_ref().unwrap_or(field);
+                let is_new = new_keys.contains(name) || new_fields.contains(&(name, source));
                 (!is_new).then_some(FIELD_NOTE)
             }
             KeyChange::Create { name, .. } => {
@@ -107,6 +109,7 @@ pub(super) fn commands(change: &KeyChange, marker: &str) -> Vec<Words> {
             field,
             before,
             after,
+            ..
         } => match (before, after) {
             (_, Some(after)) => vec![words!["HSET", name.0, field, after]],
             (Some(_), None) => vec![words!["HDEL", name.0, field]],
@@ -271,6 +274,7 @@ mod tests {
                 field: field.into(),
                 before: bytes(before),
                 after: bytes(after),
+                renamed_from: None,
             }
         };
         let json = || KeyChange::SetJson {
@@ -286,6 +290,17 @@ mod tests {
         let new = [field("a", None, Some("1")), update()];
         assert_eq!(write_notes(&new), [""; 0]);
         assert_eq!(write_notes(&[field("a", Some("1"), None)]), [""; 0]);
+        // A new name keeps the expiry of a field, except of a new one.
+        let rename = |source: &str| KeyChange::SetField {
+            name: name(),
+            field: "b".into(),
+            before: None,
+            after: Some("1".into()),
+            renamed_from: Some(source.into()),
+        };
+        assert_eq!(write_notes(&[rename("a")]), [FIELD_NOTE]);
+        let new = [field("a", None, Some("1")), rename("a")];
+        assert_eq!(write_notes(&new), [""; 0]);
         let create = KeyChange::Create {
             name: name(),
             items: KeyItems::Hash(vec![("a".into(), "1".into())]),
@@ -374,6 +389,7 @@ mod tests {
             field: b"f".into(),
             before,
             after,
+            renamed_from: None,
         };
         let push = |is_first| KeyChange::Push {
             name: name(),

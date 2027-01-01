@@ -313,6 +313,7 @@ fn change_items(
                 field: field.clone(),
                 before: after.clone(),
                 after: before.clone(),
+                renamed_from: None,
             }
         }
         (

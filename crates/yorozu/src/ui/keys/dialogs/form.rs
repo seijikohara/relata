@@ -200,6 +200,7 @@ impl Form {
                     field: field.clone(),
                     before: None,
                     after: Some(value),
+                    renamed_from: None,
                 };
                 (change, field)
             }

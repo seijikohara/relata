@@ -50,6 +50,7 @@ fn set(name: &KeyName, kind: KeyKind, element: &Element, after: Option<Cell>) ->
             field: bytes(element, 0),
             before: Some(bytes(element, 1)),
             after: after.and_then(as_bytes),
+            renamed_from: None,
         },
         KeyKind::List => KeyChange::SetItem {
             name,
@@ -176,41 +177,33 @@ pub fn edit(
         };
         return Err(format!("The key has the {noun} already."));
     }
-    let added = Element {
-        cells: std::iter::once(Cell::Bytes(value))
-            .chain(element.cells.iter().skip(1).cloned())
-            .collect(),
-        ..element.clone()
-    };
     let changes = [
         set(name, kind, element, None),
-        add(name, kind, &added.cells),
+        rename(name, kind, element, value),
     ];
     Ok(Edit::Add(changes.into_iter().flatten().collect()))
 }
 
-/// Returns the change that adds an element to a hash, a set, or a sorted set.
-fn add(name: &KeyName, kind: KeyKind, cells: &[Cell]) -> Option<KeyChange> {
-    let Some(Cell::Bytes(first)) = cells.first().cloned() else {
-        return None;
-    };
+/// Returns the change that adds an element of a hash, a set, or a sorted set with another name.
+fn rename(name: &KeyName, kind: KeyKind, element: &Element, new: Vec<u8>) -> Option<KeyChange> {
     let name = name.clone();
-    Some(match (kind, cells.get(1)) {
+    Some(match (kind, element.cells.get(1)) {
         (KeyKind::Hash, Some(Cell::Bytes(value))) => KeyChange::SetField {
             name,
-            field: first,
+            field: new,
             before: None,
             after: Some(value.clone()),
+            renamed_from: Some(bytes(element, 0)),
         },
         (KeyKind::SortedSet, Some(score)) => KeyChange::SetScore {
             name,
-            member: first,
+            member: new,
             before: None,
             after: Some(score.text()),
         },
         (KeyKind::Set, _) => KeyChange::SetMember {
             name,
-            member: first,
+            member: new,
             is_member: true,
         },
         _ => return None,
@@ -371,6 +364,11 @@ mod tests {
         assert!(sample.edit(0, 0, "b").unwrap_err().contains("already"));
         sample.edit(0, 0, "c").unwrap();
         assert_eq!(sample.show(), ["-a|1", " b|2", "+c|1"]);
+        let origin = sample.pending.iter().find_map(|change| match change {
+            KeyChange::SetField { renamed_from, .. } => renamed_from.clone(),
+            _ => None,
+        });
+        assert_eq!(origin, Some(b"a".to_vec()));
         sample.edit(2, 1, "9").unwrap();
         sample.edit(2, 0, "d").unwrap();
         assert_eq!(sample.show(), ["-a|1", " b|2", "+d|9"]);

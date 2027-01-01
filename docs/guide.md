@@ -612,6 +612,7 @@ Your changes wait for the [review](#review-and-apply-the-changes), as the change
 - **Streams:** You can add and delete entries of a stream. The server cannot change an entry.
 - **Large values:** You can edit up to 1,000 bytes in a cell, and up to 1 MiB in the panel. For a larger value, use the [editor for commands](#write-commands-for-other-databases).
 - **Long times:** A key can stay for 36,500 days at most.
+- **Fields with an expiry:** The value of a hash field keeps its expiry after a new value and after a new name.
 - **Groups:** If you delete a group of the tree, Yorozu deletes only the keys that the list contains.
 
 ## Write commands for other databases

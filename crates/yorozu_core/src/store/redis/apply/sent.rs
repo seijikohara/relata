@@ -115,7 +115,23 @@ fn field(key: &str, field: &str, before: Option<&str>) -> KeyChange {
         field: field.into(),
         before: before.map(Into::into),
         after: Some("2".into()),
+        renamed_from: None,
     }
+}
+
+/// Gives the field `old` of a key the name `new`.
+fn rename(key: &str) -> [KeyChange; 2] {
+    let change = |field: &str, before: Option<&str>, after: Option<&str>| KeyChange::SetField {
+        name: name(key),
+        field: field.into(),
+        before: before.map(Into::into),
+        after: after.map(Into::into),
+        renamed_from: after.map(|_| "old".into()),
+    };
+    [
+        change("new", None, Some("1")),
+        change("old", Some("1"), None),
+    ]
 }
 
 fn json(key: &str) -> KeyChange {
@@ -140,6 +156,7 @@ async fn the_review_names_every_command_of_a_transaction() {
         vec![json("json")],
         vec![field("hash", "old", Some("1"))],
         vec![field("hash", "new", None), field("hash", "new", Some("2"))],
+        rename("hash").to_vec(),
         vec![
             create("new hash", KeyItems::Hash(vec![("a".into(), "1".into())])),
             field("new hash", "a", Some("1")),
@@ -189,6 +206,8 @@ async fn a_transaction_keeps_the_expiry_of_a_document_and_of_a_field() {
     assert_eq!(sent(&[json("json")]).await, document);
     let changed: BTreeSet<String> = names(&["HSET", "HPEXPIREAT"]);
     assert_eq!(sent(&[field("hash", "old", Some("1"))]).await, changed);
+    let renamed: BTreeSet<String> = names(&["HSET", "HPEXPIREAT", "HDEL"]);
+    assert_eq!(sent(&rename("hash")).await, renamed);
     let added: BTreeSet<String> = names(&["HSET"]);
     assert_eq!(sent(&[field("hash", "new", None)]).await, added);
 }

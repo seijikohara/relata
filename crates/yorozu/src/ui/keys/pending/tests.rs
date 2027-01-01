@@ -10,7 +10,32 @@ fn field(before: Option<&str>, after: Option<&str>) -> KeyChange {
         field: b"f".to_vec(),
         before: before.map(Into::into),
         after: after.map(Into::into),
+        renamed_from: None,
     }
+}
+
+/// Changes the name and the value of a field. A removed field has no new value.
+fn renamed(
+    field: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+    source: Option<&str>,
+) -> KeyChange {
+    KeyChange::SetField {
+        name: name(),
+        field: field.into(),
+        before: before.map(Into::into),
+        after: after.map(Into::into),
+        renamed_from: source.map(Into::into),
+    }
+}
+
+/// Returns the changes of one new name, like the edit of a cell.
+fn rename(from: &str, to: &str, value: &str) -> [KeyChange; 2] {
+    [
+        renamed(from, Some(value), None, None),
+        renamed(to, None, Some(value), Some(from)),
+    ]
 }
 
 fn item(index: u64, before: &str, after: Option<&str>) -> KeyChange {
@@ -57,6 +82,45 @@ fn the_first_value_removes_the_change() {
     };
     assert!(pending([member(false), member(true)]).is_empty());
     assert!(pending([field(Some("1"), Some("1"))]).is_empty());
+}
+
+#[test]
+fn a_value_remembers_the_name_on_the_server() {
+    let mut changes = Pending::default();
+    changes.add_all(rename("a", "b", "1"));
+    changes.add(renamed("b", Some("1"), Some("2"), None));
+    changes.add_all(rename("b", "c", "2"));
+    let removal = renamed("a", Some("1"), None, None);
+    let expected = [renamed("c", None, Some("2"), Some("a")), removal.clone()];
+    assert_eq!(changes.ordered(), expected);
+
+    // The first name leaves only the new value.
+    changes.add_all(rename("c", "a", "2"));
+    let expected = [renamed("a", Some("1"), Some("2"), None)];
+    assert_eq!(changes.ordered(), expected);
+
+    // The value takes the place of a field that the user removed.
+    let mut changes = pending([renamed("b", Some("1"), None, None)]);
+    changes.add_all(rename("a", "b", "1"));
+    let expected = [renamed("b", Some("1"), Some("1"), Some("a")), removal];
+    assert_eq!(changes.ordered(), expected);
+
+    // The server does not have a new field.
+    let mut changes = pending([renamed("n", None, Some("1"), None)]);
+    changes.add_all(rename("n", "m", "1"));
+    assert_eq!(changes.ordered(), [renamed("m", None, Some("1"), None)]);
+}
+
+#[test]
+fn a_kept_field_has_its_expiry_alone() {
+    let mut changes = Pending::default();
+    changes.add_all(rename("a", "b", "1"));
+    // The user keeps the field with the earlier name too.
+    changes.add(renamed("a", Some("1"), Some("1"), None));
+    assert_eq!(changes.ordered(), [renamed("b", None, Some("1"), None)]);
+    assert!(changes.undo());
+    let source = renamed("b", None, Some("1"), Some("a"));
+    assert_eq!(changes.ordered()[0], source);
 }
 
 #[test]

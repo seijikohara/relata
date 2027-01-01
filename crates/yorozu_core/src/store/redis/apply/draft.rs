@@ -9,7 +9,7 @@ use super::{
         changes::{Words, commands, marker, words},
         check::{check_entries, check_json, end, number},
         commands::CommandTable,
-        read::{document, number_of},
+        read::{exact_document, number_of},
         reply::{bytes, integer, items, natural, score, text},
         scan::{kind, length_command},
         wire::{Wire, command, convert},
@@ -147,7 +147,7 @@ impl<'a> Draft<'a> {
                 let current = match (&state.document, &state.origin) {
                     (Some(document), _) => document.clone(),
                     (None, Some(origin)) => {
-                        document(&self.ask(words!["JSON.GET", origin.0]).await?)?
+                        exact_document(&self.ask(words!["JSON.GET", origin.0]).await?)?
                     }
                     (None, None) => return Err(conflict(name)),
                 };
@@ -223,10 +223,12 @@ impl<'a> Draft<'a> {
                 field,
                 before,
                 after,
+                renamed_from,
                 ..
             } => {
+                let values = (before.as_ref(), after.as_ref());
                 let (undo, command) = self
-                    .set_field(name, &mut state, field, before.as_ref(), after.as_ref())
+                    .set_field(name, &mut state, field, values, renamed_from.as_ref())
                     .await?;
                 more.extend(command);
                 undo
@@ -411,26 +413,30 @@ impl<'a> Draft<'a> {
         }))
     }
 
-    /// Returns also a command that keeps the expiry of the field.
+    /// Returns also a command that keeps the expiry of the field, or of the field with the
+    /// earlier name of the value. The values are the earlier one and the new one.
     async fn set_field(
         &mut self,
         name: &KeyName,
         state: &mut State,
         field: &Vec<u8>,
-        before: Option<&Vec<u8>>,
-        after: Option<&Vec<u8>>,
+        (before, after): (Option<&Vec<u8>>, Option<&Vec<u8>>),
+        renamed_from: Option<&Vec<u8>>,
     ) -> Result<(Option<Undo>, Option<Vec<Vec<u8>>>), Error> {
         require(name, state, KeyKind::Hash)?;
-        let mut end = state.field_ends.get(field).copied();
+        // A new field has no expiry of its own.
+        let earlier_end = match before {
+            Some(_) => self.current_end(state, field).await?,
+            None => None,
+        };
+        let end = match (after, renamed_from) {
+            (None, _) => None,
+            (Some(_), Some(source)) => self.current_end(state, source).await?,
+            (Some(_), None) => earlier_end,
+        };
         let current = match (state.fields.get(field), &state.origin) {
             (Some(value), _) => value.clone(),
-            (None, Some(origin)) => {
-                // A new field has no expiry.
-                if before.is_some() {
-                    end = self.field_end(origin, field).await?;
-                }
-                bytes(self.ask(words!["HGET", origin.0, field]).await?)
-            }
+            (None, Some(origin)) => bytes(self.ask(words!["HGET", origin.0, field]).await?),
             (None, None) => None,
         };
         if current.as_ref() != before {
@@ -444,13 +450,14 @@ impl<'a> Draft<'a> {
             (Some(_), None) if state.length == 1 => {
                 return Ok((Some(self.remove(name, state).await), None));
             }
-            // The change cannot restore the expiry of the field.
-            (Some(_), None) if end.is_some() => Undo::Impossible,
+            // The change cannot restore another expiry of the field.
+            (Some(_), _) if earlier_end != end => Undo::Impossible,
             _ => Undo::Change(KeyChange::SetField {
                 name: name.clone(),
                 field: field.clone(),
                 before: after.cloned(),
                 after: before.cloned(),
+                renamed_from: None,
             }),
         };
         match (before, after) {
@@ -460,7 +467,6 @@ impl<'a> Draft<'a> {
         }
         state.fields.insert(field.clone(), after.cloned());
         state.is_changed = true;
-        let end = end.filter(|_| after.is_some());
         match end {
             Some(end) => state.field_ends.insert(field.clone(), end),
             None => state.field_ends.remove(field),
@@ -468,6 +474,16 @@ impl<'a> Draft<'a> {
         let end =
             end.map(|end| words!["HPEXPIREAT", name.0, end.to_string(), "FIELDS", "1", field]);
         Ok((Some(undo), end))
+    }
+
+    /// Returns the end of a field after the earlier changes of the transaction.
+    async fn current_end(&self, state: &State, field: &[u8]) -> Result<Option<i64>, Error> {
+        match &state.origin {
+            Some(origin) if !state.fields.contains_key(field) => {
+                self.field_end(origin, field).await
+            }
+            _ => Ok(state.field_ends.get(field).copied()),
+        }
     }
 
     /// Returns the end of a field in milliseconds since 1970, or `None` for a field that

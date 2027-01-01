@@ -20,6 +20,7 @@ fn set_field(name: &str, before: Option<&str>) -> KeyChange {
         field: "a".into(),
         before: before.map(Into::into),
         after: Some("2".into()),
+        renamed_from: None,
     }
 }
 
