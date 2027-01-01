@@ -184,6 +184,7 @@ fn heading(text: &str) -> impl IntoElement + use<> {
     div()
         .id(text.clone())
         .role(Role::Heading)
+        .aria_label(text.clone())
         .text_size(BODY)
         .font_semibold()
         .child(text)

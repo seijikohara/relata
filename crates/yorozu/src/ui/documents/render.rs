@@ -3,7 +3,7 @@
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
+    TestSupportExt as _, Text, Window,
     component::{
         ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -30,8 +30,8 @@ use crate::{
     format,
     settings::Settings,
     ui::elements::{
-        banner, bar_end, caption, changes_bar, empty, empty_rows, note, place_name, reading,
-        status_bar, tag, top_bar,
+        banner, bar_end, caption, changes_bar, empty, empty_rows, note, place_name, readable,
+        reading, status_bar, tag, top_bar,
     },
 };
 
@@ -53,7 +53,7 @@ const INDEX_PRICE: &str = "DynamoDB bills the reading of the complete index. Onl
 /// keeps its space.
 pub(super) fn problem_text(
     id: &'static str,
-    text: SharedString,
+    text: Text,
     height: Pixels,
 ) -> impl IntoElement + use<> {
     let content = div()
@@ -286,7 +286,7 @@ impl DocumentsTab {
                     .min_w_0()
                     .gap_2()
                     .justify_between()
-                    .child(problem_text("reading-problem", text, height))
+                    .child(problem_text("reading-problem", readable(text), height))
                     .child(self.read_again(cx).flex_none());
                 banner(icon, color, content, cx).into_any_element()
             }));

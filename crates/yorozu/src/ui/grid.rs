@@ -28,6 +28,7 @@ use crate::{
     },
     assets::IconName,
     theme::{BODY, CAPTION, pending_color},
+    ui::elements::readable,
 };
 
 const ROW_HEIGHT: f32 = 28.;
@@ -55,6 +56,8 @@ const MEASURED_ROWS: usize = 100;
 /// The part of a long text that a cell shows. The text system shapes the whole
 /// text otherwise.
 const VISIBLE_CHARACTERS: usize = 200;
+/// The text of a cell for which the database creates the value.
+const AUTOMATIC: &str = "default";
 
 /// Adds the commands for a cell to a menu. The function must not read the grid,
 /// because the grid is busy at that time.
@@ -485,6 +488,15 @@ impl Grid {
     }
 }
 
+/// Returns the name of a header for VoiceOver, which does not read the parts of the header.
+pub fn header_label(name: &str, type_name: &str) -> SharedString {
+    if type_name.is_empty() {
+        name.to_owned().into()
+    } else {
+        format!("{name}, {type_name}").into()
+    }
+}
+
 /// Returns the width that shows the header and most of the values.
 fn widths(columns: &[GridColumn], rows: &[GridRow], scale: f32) -> Vec<Pixels> {
     columns
@@ -588,7 +600,7 @@ impl Delegate {
         let muted = cx.theme().muted_foreground;
         let text = |text: SharedString| div().min_w_0().truncate().child(text);
         if is_automatic {
-            return text("default".into())
+            return text(AUTOMATIC.into())
                 .italic()
                 .text_color(muted)
                 .into_any_element();
@@ -651,7 +663,7 @@ impl Delegate {
                             .text_left()
                             .text_size(CAPTION)
                             .text_color(theme.red)
-                            .child(problem),
+                            .child(readable(problem)),
                     ),
                 )
             }))
@@ -678,15 +690,18 @@ impl TableDelegate for Delegate {
             None => ColumnSort::Default,
         };
         // Two columns of a result can have the same name.
-        Column::new(index.to_string(), column.name.clone())
-            .width(self.widths.get(index).copied().unwrap_or(px(120.)))
-            .min_width(px(40.))
-            .p_0()
-            .when(is_numeric(column.kind), Column::text_right)
-            .when(self.is_sortable, |this| this.sort(sort))
-            .when(column.mark == Some(Mark::Key) && index == 0, |this| {
-                this.fixed(ColumnFixed::Left)
-            })
+        Column::new(
+            index.to_string(),
+            header_label(&column.name, &column.type_name),
+        )
+        .width(self.widths.get(index).copied().unwrap_or(px(120.)))
+        .min_width(px(40.))
+        .p_0()
+        .when(is_numeric(column.kind), Column::text_right)
+        .when(self.is_sortable, |this| this.sort(sort))
+        .when(column.mark == Some(Mark::Key) && index == 0, |this| {
+            this.fixed(ColumnFixed::Left)
+        })
     }
 
     fn perform_multi_sort(
@@ -879,6 +894,9 @@ impl TableDelegate for Delegate {
 
     fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
         let value = self.value(row, column).map(cell_text)?;
+        if self.rows[row].automatic.contains(&column) {
+            return Some(AUTOMATIC.into());
+        }
         Some(match self.second(row, column) {
             Some(second) => format!("{value}, {}", cell_text(second)).into(),
             None => value,

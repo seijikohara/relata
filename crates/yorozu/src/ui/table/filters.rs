@@ -20,7 +20,7 @@ use crate::{
     assets::IconName,
     theme::{BODY, CAPTION},
     ui::{
-        elements::{icon_button, quiet_icon},
+        elements::{icon_button, quiet_icon, readable},
         grid::cell_text,
     },
 };
@@ -430,7 +430,7 @@ impl Filters {
                 div()
                     .text_size(CAPTION)
                     .text_color(cx.theme().red)
-                    .child(problem)
+                    .child(readable(problem))
             }))
             .into_any_element()
     }

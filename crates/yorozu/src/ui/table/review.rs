@@ -4,7 +4,7 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, WeakEntity, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _,
@@ -34,7 +34,7 @@ use crate::{
     theme::{BODY, CAPTION, pending_color},
     ui::{
         dialogs::{keep_open, protection, review_height},
-        elements::{alert, caption, code_editor, tag},
+        elements::{alert, caption, code_editor, readable, tag},
         grid::cell_text,
         notices,
     },
@@ -484,7 +484,8 @@ impl Review {
             .iter()
             // The new row shows only the values of the user.
             .filter(|cell| change.kind != ChangeKind::Insert || cell.after.is_some())
-            .map(|cell| render_cell(change.kind, cell, failure, cx));
+            .enumerate()
+            .map(|(index, cell)| render_cell(index, change.kind, cell, failure, cx));
         v_flex()
             .id(("change", index))
             .gap_1()
@@ -498,7 +499,13 @@ impl Review {
                     .gap_2()
                     .text_size(BODY)
                     .child(tag(label, color))
-                    .child(div().min_w_0().truncate().font_medium().child(title)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_medium()
+                            .child(readable(title)),
+                    ),
             )
             .when(
                 change.kind != ChangeKind::Delete || failure.is_some(),
@@ -511,7 +518,7 @@ impl Review {
                         div()
                             .text_size(CAPTION)
                             .text_color(theme.red)
-                            .child(problem)
+                            .child(readable(problem))
                     }),
             )
             .into_any_element()
@@ -652,8 +659,10 @@ impl Review {
 }
 
 /// Shows the old and the new value of a cell. After a failure, it also shows
-/// the value that the database has now.
+/// the value that the database has now. VoiceOver reads the two values with the same words as in
+/// the review of the other databases.
 fn render_cell(
+    index: usize,
     kind: ChangeKind,
     cell: &CellChange,
     failure: Option<&Failure>,
@@ -661,13 +670,24 @@ fn render_cell(
 ) -> AnyElement {
     let theme = cx.theme();
     let text = |value: &Option<Value>| value.as_ref().map(cell_text);
+    let (before, after) = (text(&cell.before), text(&cell.after));
+    let mut label = cell.column.clone();
+    for (word, value) in [("before", &before), ("after", &after)] {
+        if let Some(value) = value {
+            label.push_str(&format!(", {word}: {value}"));
+        }
+    }
     let current = failure
         .and_then(|failure| failure.current.as_ref()?.value(&cell.column))
         .filter(|value| Some(*value) != cell.before.as_ref());
     v_flex()
+        .id(("cell", index))
         .text_size(CAPTION)
         .child(
             h_flex()
+                .id("values")
+                .role(Role::Label)
+                .aria_label(label)
                 .gap_1p5()
                 .child(
                     div()
@@ -675,7 +695,7 @@ fn render_cell(
                         .text_color(theme.muted_foreground)
                         .child(cell.column.clone()),
                 )
-                .children(text(&cell.before).map(|value| {
+                .children(before.map(|value| {
                     div()
                         .min_w_0()
                         .truncate()
@@ -685,13 +705,16 @@ fn render_cell(
                         .child(value)
                 }))
                 .when(kind == ChangeKind::Update, |this| this.child("→"))
-                .children(text(&cell.after).map(|value| div().min_w_0().truncate().child(value))),
+                .children(after.map(|value| div().min_w_0().truncate().child(value))),
         )
         .children(current.map(|value| {
             div()
                 .truncate()
                 .text_color(theme.red)
-                .child(format!("The database has {} now.", cell_text(value)))
+                .child(readable(format!(
+                    "The database has {} now.",
+                    cell_text(value)
+                )))
         }))
         .into_any_element()
 }

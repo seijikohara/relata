@@ -31,8 +31,8 @@ use crate::{
     settings::Settings,
     theme::{connection_color, protected_color},
     ui::elements::{
-        banner, bar_end, caption, code_editor, empty, icon_button, reading, status_bar, tag,
-        top_bar,
+        banner, bar_end, caption, code_editor, empty, icon_button, readable, reading, status_bar,
+        tag, top_bar,
     },
 };
 
@@ -60,6 +60,7 @@ impl SqlTab {
         Button::new("sql-connection")
             .outline()
             .small()
+            .accessibility_label(format!("Connection: {label}"))
             .child(
                 h_flex()
                     .gap_2()
@@ -198,7 +199,12 @@ impl SqlTab {
                 h_flex()
                     .w_full()
                     .gap_3()
-                    .child(div().flex_1().min_w_0().child(refusal.to_string()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(readable(refusal.to_string())),
+                    )
                     .child(cancel)
                     .child(
                         Button::new("allow")
@@ -221,13 +227,12 @@ impl SqlTab {
                     h_flex()
                         .w_full()
                         .gap_3()
-                        .child(
-                            v_flex().flex_1().min_w_0().gap_0p5().children(
-                                reasons
-                                    .into_iter()
-                                    .map(|reason| div().child(reason.to_owned())),
-                            ),
-                        )
+                        .child(v_flex().flex_1().min_w_0().gap_0p5().children(
+                            reasons.into_iter().enumerate().map(|(index, reason)| {
+                                let text = readable(reason.to_owned());
+                                div().id(("reason", index)).child(text)
+                            }),
+                        ))
                         .child(cancel)
                         .child(
                             Button::new("run-anyway")

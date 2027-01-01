@@ -30,7 +30,8 @@ use crate::{
     theme::BODY,
     ui::{
         elements::{
-            EmptyPage, caption, code, copy, empty, empty_title, icon_button, reading, status_bar,
+            EmptyPage, button_caption, button_code, caption, code, copy, empty, empty_title,
+            icon_button, reading, status_bar,
         },
         sql::log::render_line,
     },
@@ -299,8 +300,8 @@ fn render_examples(examples: [Example; 3], cx: &mut Context<ConsoleTab>) -> AnyE
                     .py_1()
                     .gap_0p5()
                     .items_start()
-                    .child(caption(example.title, cx))
-                    .child(code(text.clone(), cx).text_size(BODY)),
+                    .child(button_caption(example.title, cx))
+                    .child(button_code(text.clone(), cx).text_size(BODY)),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.set_text(text.clone(), window, cx);

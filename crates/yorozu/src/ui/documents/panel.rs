@@ -2,7 +2,8 @@
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window,
+    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
         alert::AlertVariant,
@@ -407,11 +408,15 @@ impl DocumentsTab {
 }
 
 fn panel_title(text: impl Into<SharedString>) -> impl IntoElement {
+    let text = text.into();
     div()
+        .id("panel-title")
+        .role(Role::Heading)
+        .aria_label(text.clone())
         .flex_1()
         .min_w_0()
         .truncate()
         .text_size(BODY)
         .font_semibold()
-        .child(text.into())
+        .child(text)
 }

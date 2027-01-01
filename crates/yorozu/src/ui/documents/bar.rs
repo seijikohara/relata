@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Rems, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Text, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, button::Button, button::ButtonVariants as _, h_flex,
         input::Input, v_flex,
@@ -19,7 +19,7 @@ use crate::{
     theme::CAPTION,
     ui::{
         dialogs::Dialog,
-        elements::{caption, code, quiet_icon},
+        elements::{button_caption, button_code, quiet_icon},
     },
 };
 
@@ -235,11 +235,15 @@ impl DocumentsTab {
             (None, None) => return None,
         };
         let red = cx.theme().red;
+        let place = excerpt
+            .as_ref()
+            .map(|(word, excerpt)| format!("{word} {excerpt}").trim_end().to_owned());
         Some(
             h_flex()
                 .id("query-problem")
                 .role(Role::Status)
                 .aria_label(message.clone())
+                .when_some(place, |this, place| this.aria_description(place))
                 .test_support()
                 .gap_1p5()
                 .px_4()
@@ -253,15 +257,17 @@ impl DocumentsTab {
                 )
                 .child(div().min_w_0().text_color(red).child(problem_text(
                     "condition-problem",
-                    message,
+                    Text::new_inaccessible(message),
                     self.problem_height(window),
                 )))
                 .children(excerpt.map(|(word, excerpt)| {
                     h_flex()
                         .flex_none()
                         .gap_1()
-                        .child(caption(word, cx))
-                        .when(!excerpt.is_empty(), |this| this.child(code(excerpt, cx)))
+                        .child(button_caption(word, cx))
+                        .when(!excerpt.is_empty(), |this| {
+                            this.child(button_code(excerpt, cx))
+                        })
                 }))
                 .into_any_element(),
         )

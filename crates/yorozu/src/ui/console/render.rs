@@ -28,7 +28,7 @@ use crate::{
     settings::{RESULT_LIMITS, Settings},
     theme::{connection_color, protected_color},
     ui::{
-        elements::{banner, bar_end, caption, code_editor, top_bar},
+        elements::{banner, bar_end, button_caption, code_editor, readable, top_bar},
         sidebar::place_name,
     },
 };
@@ -120,7 +120,7 @@ impl ConsoleTab {
                     .child(place_name(&current)),
             )
             .when(is_missing, |this| {
-                this.child(caption(MISSING, cx).flex_none())
+                this.child(button_caption(MISSING, cx).flex_none())
             })
             .dropdown_caret(true)
             .disabled(self.is_running() || choices.is_empty())
@@ -275,7 +275,8 @@ impl ConsoleTab {
             let button = run("Run anyway").danger();
             (IconName::TriangleAlert, cx.theme().red, dangers, button)
         };
-        let texts = texts.into_iter().map(|text| div().child(text));
+        let texts = texts.into_iter().enumerate();
+        let texts = texts.map(|(index, text)| div().id(("reason", index)).child(readable(text)));
         let content = h_flex()
             .w_full()
             .gap_3()
