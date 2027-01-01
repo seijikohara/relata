@@ -19,6 +19,8 @@ yorozu_sql = { path = "crates/yorozu_sql" }
 gpui-kit = { version = "1.2.0", features = ["syntect"] }
 
 anyhow = "1"
+# The crate rustls uses the same version.
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.23"
 bytes = "1"
 encoding_rs = "0.8"
@@ -26,7 +28,7 @@ env_logger = "0.11"
 # The crate postgres-protocol 0.6 returns the iterators of version 0.2.
 fallible-iterator = "0.2"
 futures-channel = "0.3"
-futures-util = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }

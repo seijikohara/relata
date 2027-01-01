@@ -34,7 +34,7 @@ use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Error, Server,
+    Error, Server, Tls,
     connection::{Connector, lock},
     tls,
 };
@@ -42,6 +42,10 @@ use crate::{
 /// The largest body of a response. A larger one could exhaust the memory.
 const MAX_BODY: usize = 256 * MEGABYTE;
 const MEGABYTE: usize = 1 << 20;
+/// The port of HTTP without encryption.
+const HTTP_PORT: u16 = 80;
+/// The port of HTTP with encryption.
+const HTTPS_PORT: u16 = 443;
 /// The largest number of connections without a request.
 const MAX_IDLE: usize = 4;
 /// The time that a connection stays usable without a request. Servers close idle
@@ -57,7 +61,7 @@ const NOT_HTTP: &str = "The answer of the server is not HTTP. Check the port and
 pub(crate) struct Client {
     connector: Arc<Connector>,
     server: Server,
-    /// The host and the port for the header `Host`.
+    /// The value of the header `Host`.
     host: HeaderValue,
     pool: Arc<Pool>,
     max_body: usize,
@@ -106,11 +110,7 @@ impl Client {
     /// Prepares the requests for the server of the profile.
     pub fn new(connector: Arc<Connector>) -> Result<Self, Error> {
         let server = connector.profile.server().cloned().ok_or(Error::Closed)?;
-        let host = match server.host.contains(':') {
-            true => format!("[{}]:{}", server.host, server.port),
-            false => format!("{}:{}", server.host, server.port),
-        };
-        let host = HeaderValue::from_str(&host)
+        let host = HeaderValue::from_str(&host(&server))
             .map_err(|_| connector.unreachable("The name of the host is not valid.".to_owned()))?;
         Ok(Self {
             connector,
@@ -119,6 +119,11 @@ impl Client {
             pool: Arc::default(),
             max_body: MAX_BODY,
         })
+    }
+
+    /// Returns the value of the header `Host`. A signature contains the value.
+    pub fn host(&self) -> &HeaderValue {
+        &self.host
     }
 
     /// Sends a request, and waits for the headers of the response.
@@ -243,6 +248,23 @@ impl Client {
             }
         });
         Ok(sender)
+    }
+}
+
+/// Writes the host and the port for the header `Host`. The usual port of the protocol has no
+/// number, because some services compare the header with the name of the host.
+fn host(server: &Server) -> String {
+    let name = match server.host.contains(':') {
+        true => format!("[{}]", server.host),
+        false => server.host.clone(),
+    };
+    let usual = match server.tls {
+        Tls::Off => HTTP_PORT,
+        Tls::Unverified | Tls::Verified { .. } => HTTPS_PORT,
+    };
+    match server.port == usual {
+        true => name,
+        false => format!("{name}:{}", server.port),
     }
 }
 

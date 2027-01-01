@@ -1,11 +1,75 @@
 //! Amazon DynamoDB, with its HTTP API.
 
-use super::{Backend, Context};
-use crate::{Control, Error};
+mod access;
+mod api;
+mod apply;
+mod changes;
+mod console;
+mod documents;
+mod failure;
+mod partiql;
+mod places;
+mod request;
+mod sign;
+mod structure;
+mod table;
+mod value;
+mod work;
 
-/// Connects to a server.
-pub(super) fn open(_: Context, _: &Control) -> Result<Box<dyn Backend>, Error> {
-    Err(Error::NotPossible(
-        "Yorozu cannot open DynamoDB yet.".to_owned(),
-    ))
+use super::{
+    Backend, ChangePlan, ChangeReport, Console, Context, Document, DocumentChange, DocumentPage,
+    DocumentQuery, Documents, Mark, Permit, Place, PlaceEntry, PlaceKind, Structure,
+};
+use crate::{Control, Error, ServerInfo};
+use api::Api;
+
+/// The version of the API. The service has no other version.
+const VERSION: &str = "2012-08-10";
+
+/// Connects to a region of the service.
+pub(super) fn open(context: Context, control: &Control) -> Result<Box<dyn Backend>, Error> {
+    let api = Api::open(context, control)?;
+    Ok(Box::new(DynamoStore { api }))
 }
+
+/// A region of DynamoDB.
+#[derive(Debug)]
+struct DynamoStore {
+    api: Api,
+}
+
+impl Backend for DynamoStore {
+    fn info(&self) -> ServerInfo {
+        ServerInfo {
+            product: "DynamoDB".to_owned(),
+            version: VERSION.to_owned(),
+            database: Some(self.api.region.clone()),
+        }
+    }
+
+    fn places(&self, parent: Option<&Place>, control: &Control) -> Result<Vec<PlaceEntry>, Error> {
+        match parent {
+            None => self.tables(control),
+            Some(_) => Ok(Vec::new()),
+        }
+    }
+
+    fn structure(&self, place: &Place, control: &Control) -> Result<Structure, Error> {
+        self.describe(place, control)
+    }
+
+    fn documents(&self) -> Option<&dyn Documents> {
+        Some(self)
+    }
+
+    fn console(&self) -> &dyn Console {
+        self
+    }
+
+    fn close(&self) {
+        self.api.close();
+    }
+}
+
+#[cfg(test)]
+mod tests;
