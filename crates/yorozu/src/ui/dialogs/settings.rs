@@ -1,7 +1,7 @@
 //! The settings and the information about the app.
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement, IntoElement,
+    App, AppContext as _, Axis, Context, Entity, Focusable as _, InteractiveElement, IntoElement,
     ParentElement as _, Rems, Render, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, TestSupportExt as _, Window,
     component::{
@@ -9,12 +9,16 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
         h_flex,
+        label::Label,
         setting::{
-            SettingField, SettingGroup, SettingItem, SettingPage, Settings as Pages, SettingsState,
+            RenderOptions, SettingGroup, SettingItem, SettingPage, Settings as Pages, SettingsState,
         },
+        switch::Switch,
         v_flex,
     },
-    div, img, px, rems,
+    div, img,
+    prelude::FluentBuilder as _,
+    px, rems,
 };
 
 use super::{Dialog, choice};
@@ -24,7 +28,8 @@ use crate::{
     format,
     model::History,
     settings::{PAGE_SIZES, RESULT_LIMITS, Settings, Values},
-    theme::{BODY, CAPTION, TITLE},
+    theme::{BODY, TITLE},
+    ui::elements::{caption, readable},
 };
 
 const WIDTH: Rems = rems(50.);
@@ -105,8 +110,18 @@ pub fn about(window: &mut Window, cx: &mut App) {
                 .gap_2()
                 .py_4()
                 .child(img(APP_ICON).size_20())
-                .child(div().text_size(TITLE).font_semibold().child("Yorozu"))
-                .child(div().text_size(BODY).text_color(muted).child(version()))
+                .child(
+                    div()
+                        .text_size(TITLE)
+                        .font_semibold()
+                        .child(readable("Yorozu")),
+                )
+                .child(
+                    div()
+                        .text_size(BODY)
+                        .text_color(muted)
+                        .child(readable(version())),
+                )
                 .child(
                     Button::new("website")
                         .link()
@@ -114,12 +129,7 @@ pub fn about(window: &mut Window, cx: &mut App) {
                         .label("Yorozu on GitHub")
                         .on_click(|_, _, cx| cx.open_url(WEBSITE)),
                 )
-                .child(
-                    div()
-                        .text_size(CAPTION)
-                        .text_color(muted)
-                        .child(concat!("License: ", env!("CARGO_PKG_LICENSE"))),
-                ),
+                .child(caption(concat!("License: ", env!("CARGO_PKG_LICENSE")), cx)),
         )
     });
 }
@@ -170,17 +180,26 @@ fn sql_page(history: &Entity<History>, cx: &App) -> SettingPage {
         Values::result_limit,
         |values, limit| values.result_limit = limit,
     ));
-    let uppercase = SettingField::switch(
-        |cx| Settings::get(cx).uppercase_keywords,
-        |is_on, cx| Settings::update(cx, |values| values.uppercase_keywords = is_on),
+    let uppercase = "Uppercase keywords";
+    let format = setting(
+        uppercase,
+        "The command Format writes SELECT instead of select.",
+        move |options, cx| {
+            Switch::new("check")
+                .accessibility_label(uppercase)
+                .checked(Settings::get(cx).uppercase_keywords)
+                .with_size(options.size())
+                .on_click(|is_on: &bool, _, cx| {
+                    Settings::update(cx, |values| values.uppercase_keywords = *is_on);
+                })
+        },
     );
-    let format = SettingItem::new("Uppercase keywords", uppercase)
-        .id("Uppercase keywords")
-        .description("The command Format writes SELECT instead of select.");
     let is_empty = history.read(cx).runs().is_empty();
-    let clear = SettingField::render({
-        let history = history.clone();
-        move |_, _, _| {
+    let history = history.clone();
+    let clear = setting(
+        "SQL history",
+        "Yorozu keeps the last 1,000 statements in a file on this Mac.",
+        move |_, _| {
             let history = history.clone();
             let button = Button::new("clear-history")
                 .outline()
@@ -190,23 +209,17 @@ fn sql_page(history: &Entity<History>, cx: &App) -> SettingPage {
                 .on_click(move |_, window, cx| clear_history(&history, window, cx));
             // A narrow page stretches the field.
             h_flex().child(button)
-        }
-    });
-    let clear = SettingItem::new("SQL history", clear)
-        .id("SQL history")
-        .description("Yorozu keeps the last 1,000 statements in a file on this Mac.");
+        },
+    );
     page("SQL", IconName::FileCode).group(results.item(format).item(clear))
 }
 
 fn appearance_page() -> SettingPage {
-    let field = SettingField::render(|_, _, cx| text_size(Settings::get(cx)));
-    page("Appearance", IconName::ALargeSmall).group(
-        SettingGroup::new().item(
-            SettingItem::new("Text size", field)
-                .id("Text size")
-                .description("Press ⌘+ and ⌘− to change the size at any time."),
-        ),
-    )
+    page("Appearance", IconName::ALargeSmall).group(SettingGroup::new().item(setting(
+        "Text size",
+        "Press ⌘+ and ⌘− to change the size at any time.",
+        |_, cx| text_size(Settings::get(cx)),
+    )))
 }
 
 /// Returns a page without the button that resets its settings.
@@ -216,7 +229,55 @@ fn page(title: &'static str, icon: IconName) -> SettingPage {
         .resettable(false)
 }
 
-/// Returns a setting with a few numbers. The title also identifies the setting.
+/// Returns a setting with a control on the right, or below the texts in a narrow dialog. The
+/// title also identifies the setting.
+///
+/// VoiceOver does not read the description of [`SettingItem::new`]. The function shows the same
+/// layout with an accessibility node for each text.
+fn setting<E: IntoElement>(
+    title: &'static str,
+    explanation: impl Into<SharedString>,
+    control: impl Fn(&RenderOptions, &App) -> E + 'static,
+) -> SettingItem {
+    let explanation = explanation.into();
+    let words = [SharedString::from(title), explanation.clone()];
+    SettingItem::render(move |options, _, cx| {
+        let is_narrow = options.layout() == Axis::Vertical;
+        let texts = v_flex()
+            .map(|this| {
+                if is_narrow {
+                    this.w_full()
+                } else {
+                    this.flex_1().max_w_3_5()
+                }
+            })
+            .child(Label::new(title).text_sm())
+            .child(
+                div()
+                    .size_full()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(readable(explanation.clone())),
+            );
+        div()
+            .w_full()
+            .map(|this| {
+                if is_narrow {
+                    this.v_flex()
+                } else {
+                    this.h_flex().justify_between()
+                }
+            })
+            .gap_3()
+            .child(texts)
+            .child(div().id("field").child(control(options, cx)))
+    })
+    .id(title)
+    // The search of the settings compares the words.
+    .keywords(words)
+}
+
+/// Returns a setting with a few numbers.
 fn select_number(
     id: &'static str,
     title: &'static str,
@@ -238,18 +299,13 @@ fn select_number(
         )
         .into()
     };
-    let description = explanation.clone();
-    let field = SettingField::render(move |_, _, _| {
+    setting(title, explanation, move |_, _| {
         let numbers = choices.iter().map(|choice| format::digits(*choice));
         choice(id, title, numbers, selected, move |index, _, cx| {
             let choice = choices[*index];
             Settings::update(cx, |values| set(values, choice));
         })
-        .aria_description(description.clone())
-    });
-    SettingItem::new(title, field)
-        .id(title)
-        .description(explanation)
+    })
 }
 
 /// Shows the text size with the buttons that change it.

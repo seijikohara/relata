@@ -28,7 +28,7 @@ use yorozu_core::{
     RoutineKind, StoreKind, TableName,
 };
 
-use super::elements::{caption, icon_button, quiet_icon, tag};
+use super::elements::{button_caption, button_tag, caption, icon_button, open_state, quiet_icon};
 use crate::{
     actions::{AddConnection, Confirm, TREE_CONTEXT, dispatch},
     assets::IconName,
@@ -191,25 +191,58 @@ impl Row {
         }
     }
 
-    /// Returns the name for VoiceOver.
+    /// Returns the texts for VoiceOver. The component `Tree` accepts only a name for a row, so
+    /// the name also contains the state.
     fn label(&self, connections: &Connections) -> SharedString {
+        let name = self.name(connections);
+        let open_state = self.is_open().map(|is_open| open_state(is_open).to_owned());
+        let texts = [name.to_string()].into_iter().chain(open_state);
+        let texts: Vec<_> = texts.chain(self.state(connections)).collect();
+        texts.join(", ").into()
+    }
+
+    /// Returns what the row shows after its name, as VoiceOver reads it.
+    fn state(&self, connections: &Connections) -> Vec<String> {
+        let reading = |is_reading: bool| is_reading.then(|| "reading the names".to_owned());
         match self {
-            Self::Connection { connection, .. } => match connections.entry(connection) {
-                Some(entry) => {
-                    let state = match entry.state {
-                        State::Open(_) | State::Store(_) => "connected",
-                        State::Connecting(_) => "connecting",
-                        State::Closed => "not connected",
-                    };
-                    let protected = if entry.is_protected() {
-                        ", protected"
-                    } else {
-                        ""
-                    };
-                    format!("{}, {state}{protected}", entry.saved.name).into()
-                }
-                None => SharedString::default(),
-            },
+            Self::Connection { connection, .. } => {
+                let Some(entry) = connections.entry(connection) else {
+                    return Vec::new();
+                };
+                let state = match entry.state {
+                    State::Open(_) | State::Store(_) => "connected",
+                    State::Connecting(_) => "connecting",
+                    State::Closed => "not connected",
+                };
+                let protection = match entry.saved.profile.is_protected {
+                    true if entry.is_protected() => Some("protected"),
+                    true => Some("changes allowed"),
+                    false => None,
+                };
+                let product = entry.saved.kind().name();
+                let texts = [Some(state), protection, Some(product)];
+                texts.into_iter().flatten().map(ToOwned::to_owned).collect()
+            }
+            Self::Schema { is_reading, .. } => reading(*is_reading).into_iter().collect(),
+            Self::Place { entry, .. } if self.is_open().is_none() => {
+                entry.count.map(format::rough).into_iter().collect()
+            }
+            Self::Place { is_reading, .. } => reading(*is_reading).into_iter().collect(),
+            Self::Relation { relation, .. } => {
+                let rows = relation.estimated_rows.map(format::rough);
+                rows.into_iter().collect()
+            }
+            Self::Message { .. } | Self::Routine { .. } | Self::Group { .. } => Vec::new(),
+        }
+    }
+
+    /// Returns the name with the kind of the row.
+    fn name(&self, connections: &Connections) -> SharedString {
+        match self {
+            Self::Connection { connection, .. } => connections
+                .entry(connection)
+                .map(|entry| entry.saved.name.clone())
+                .unwrap_or_default(),
             Self::Message { text, .. } => text.clone(),
             Self::Schema { name, .. } => format!("Schema {name}").into(),
             Self::Relation { relation, .. } => {
@@ -792,7 +825,7 @@ impl Sidebar {
                 .when(is_reading, |this| this.child(Spinner::new().xsmall()))
         };
         let number = |number: u64| {
-            caption(format::rough(number), cx)
+            button_caption(format::rough(number), cx)
                 .flex_none()
                 .font_family(cx.theme().mono_font_family.clone())
         };
@@ -807,7 +840,7 @@ impl Sidebar {
             Row::Message { text, depth, .. } => line(*depth)
                 // The icon of the row above is over the text.
                 .child(div().flex_none().w_1())
-                .child(caption(text.clone(), cx).truncate()),
+                .child(button_caption(text.clone(), cx).truncate()),
             Row::Schema {
                 name,
                 is_open,
@@ -882,7 +915,7 @@ fn render_connection(entry: &Entry, is_open: bool, line: Div, cx: &App) -> Div {
     let is_connected = entry.is_open();
     line.child(chevron(is_open, cx))
         .child(
-            tag(kind_mark(entry.saved.kind()), color)
+            button_tag(kind_mark(entry.saved.kind()), color)
                 .min_w(MARK_WIDTH)
                 .justify_center(),
         )

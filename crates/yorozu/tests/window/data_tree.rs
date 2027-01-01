@@ -60,7 +60,11 @@ fn the_first_level_is_open(cx: &mut TestAppContext) {
         let group = window.find(row(2));
         assert_eq!(group.role(), Some(Role::TreeItem));
         assert_eq!(group.expanded(), Some(false));
-        assert_eq!(window.find(row(3)).expanded(), None);
+        // macOS does not tell VoiceOver about the attribute, so the description has the state.
+        assert_eq!(group.description(), Some("Collapsed"));
+        assert_eq!(window.find(row(0)).description(), Some("Expanded"));
+        let simple = window.find(row(3));
+        assert_eq!((simple.expanded(), simple.description()), (None, None));
     });
 }
 

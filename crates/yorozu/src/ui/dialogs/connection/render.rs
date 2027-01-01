@@ -44,13 +44,11 @@ impl Render for Form {
                 self.render_server(cx)
             })
             .child(field("Startup SQL").child(startup).visible(has_sql))
-            .child(
-                Field::new()
-                    .label("Protection")
-                    .items_start()
-                    .child(protected)
-                    .description("The title bar can allow changes for some minutes."),
-            );
+            .child(explain(
+                named_field("Protection").items_start().child(protected),
+                "protection-explanation",
+                "The title bar can allow changes for some minutes.",
+            ));
         v_flex().gap_2p5().child(fields).child(self.render_test(cx))
     }
 }
@@ -326,19 +324,7 @@ fn field(name: &'static str) -> Field {
     Field::new()
         .items_start()
         // The name is in the middle of the first line of the content.
-        .label_fn(move |_, _| div().pt_1().child(name))
-}
-
-/// Adds an explanation that VoiceOver reads. GPUI does not tell VoiceOver about other texts.
-fn explain(field: Field, id: &'static str, text: &'static str) -> Field {
-    field.description_fn(move |_, _| {
-        div()
-            .id(id)
-            .role(Role::Label)
-            .aria_label(text)
-            .test_support()
-            .child(text)
-    })
+        .label_fn(move |_, _| div().pt_1().child(readable(name)))
 }
 
 /// Shows a field that fills the line.

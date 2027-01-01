@@ -33,7 +33,7 @@ use self::fields::{
     DYNAMO_DB, Texts, accepts_no_sign_in, default_name, password_hint, read_host, shown_host,
     sources,
 };
-use super::{Dialog, ask_to_discard, choice, form};
+use super::{Dialog, ask_to_discard, choice, explain, form, named_field};
 use crate::{
     assets::IconName,
     format,
@@ -41,6 +41,7 @@ use crate::{
         Address, ConnectionId, Connections, Opened, PasswordSource, SavedConnection, parse_address,
     },
     theme::{BODY, CONNECTION_COLOR_COUNT, CONNECTION_COLOR_NAMES, connection_color},
+    ui::elements::readable,
 };
 
 const WIDTH: f32 = 660.;

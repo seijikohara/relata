@@ -41,6 +41,8 @@ impl Desk<'_> {
 fn a_table_and_a_view_show_rows(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open_timeline();
+    // The sidebar names the product of every connection.
+    desk.press("alt-cmd-s");
     for (place, titles) in [
         (table(ORDERS), ["customer", "placed_at", "categories"]),
         (view(), ["status", "placed_at", "customer"]),
