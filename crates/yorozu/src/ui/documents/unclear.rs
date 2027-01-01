@@ -107,7 +107,8 @@ fn keeps_order(before: &Data, after: &Data) -> bool {
 fn comparable(kind: StoreKind, value: &Data) -> Data {
     let mut value = stored_form(kind, value).into_owned();
     if has_key_fields(kind) {
-        // Both databases keep the digits of a number.
+        // A server can write a number with other digits, such as 1.5 for 1.50. The result then
+        // stays unclear, because other digits can also be another change.
         return sorted(&value);
     }
     if kind == StoreKind::Search {
@@ -545,7 +546,7 @@ mod tests {
             of(r#"{id: "7", n: 1.50, note: null, tags: StringSet(["a", "b"])}"#),
             Finding::Present
         );
-        // The server can also write the number in another way, so the app does not decide.
+        // Other digits can be another change, so the app does not decide.
         assert_eq!(
             of(r#"{id: "7", n: 1.5, note: null, tags: StringSet(["a", "b"])}"#),
             Finding::Unknown
