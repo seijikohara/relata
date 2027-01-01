@@ -3,8 +3,8 @@
 use std::{ops::Range, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    App, AppContext as _, AsyncWindowContext, Context, Focusable as _, SharedString, WeakEntity,
-    Window,
+    App, AppContext as _, AsyncApp, AsyncWindowContext, Context, Focusable as _, SharedString,
+    WeakEntity, Window,
 };
 use yorozu_core::{
     Connection, Control, Cursor, Error, Notice, Outcome, ScriptStatement, Session, plan_script,
@@ -120,6 +120,7 @@ impl SqlTab {
         mark_problem(&self.editor, None, cx);
         let limit = Settings::get(cx).result_limit();
         let session = self.session.clone();
+        let follow_names = self.follow_names();
         cx.spawn_in(window, async move |this, cx| {
             let Some(session) =
                 prepare_session(session, connection, control.clone(), &this, cx).await
@@ -128,10 +129,8 @@ impl SqlTab {
             };
             let changed_names =
                 run_all(session.clone(), statements, limit, control, &this, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                this.finish(cx);
-                this.follow_names(&session, changed_names, cx);
-            });
+            let _ = this.update(cx, |this, cx| this.finish(cx));
+            follow_names(session, changed_names, cx);
         })
         .detach();
     }
@@ -151,10 +150,16 @@ impl SqlTab {
         cx.notify();
     }
 
-    /// Updates the names in the sidebar after a run or after the end of a transaction.
-    fn follow_names(&self, session: &Arc<Session>, changed_names: bool, cx: &mut Context<Self>) {
-        if let Some(id) = self.id.clone() {
-            self.connections.update(cx, |connections, cx| {
+    /// Returns the function that updates the names in the sidebar after a run or after the end
+    /// of a transaction. The tab can be closed then.
+    fn follow_names(&self) -> impl FnOnce(Arc<Session>, bool, &mut AsyncApp) + use<> {
+        let (connections, id) = (self.connections.downgrade(), self.id.clone());
+        move |session, changed_names, cx| {
+            let Some(id) = id else {
+                return;
+            };
+            // The window can be closed.
+            let _ = connections.update(cx, |connections, cx| {
                 connections.follow_session(&id, session, changed_names, cx);
             });
         }
@@ -412,6 +417,7 @@ impl SqlTab {
         mark_problem(&self.editor, None, cx);
         let control = self.start("Reading the plan…", cx);
         let session = self.session.clone();
+        let follow_names = self.follow_names();
         cx.spawn_in(window, async move |this, cx| {
             let Some(session) =
                 prepare_session(session, connection, control.clone(), &this, cx).await
@@ -420,7 +426,7 @@ impl SqlTab {
             };
             let sql = statement.statement.text;
             let explaining = cx.background_spawn({
-                let sql = sql.clone();
+                let (session, sql) = (session.clone(), sql.clone());
                 async move { session.explain(&sql, &control) }
             });
             let result = explaining.await;
@@ -438,6 +444,7 @@ impl SqlTab {
                 this.log.push(line);
                 this.finish(cx);
             });
+            follow_names(session, false, cx);
         })
         .detach();
     }
@@ -466,6 +473,7 @@ impl SqlTab {
                 }
             }
         });
+        let follow_names = self.follow_names();
         cx.spawn(async move |this, cx| {
             let result = ending.await;
             let _ = this.update(cx, |this, cx| {
@@ -476,8 +484,8 @@ impl SqlTab {
                 this.log.push(line);
                 this.shown = Shown::Log;
                 this.finish(cx);
-                this.follow_names(&session, false, cx);
             });
+            follow_names(session, false, cx);
         })
         .detach();
     }

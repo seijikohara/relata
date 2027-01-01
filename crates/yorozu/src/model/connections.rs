@@ -78,8 +78,12 @@ pub struct Open {
     /// it exists, also after the user creates a schema before it.
     first: Option<String>,
     reading: Reading,
-    /// The sessions that changed the names in a transaction that is still open.
+    /// The sessions of the editors that changed the names in a transaction that is still open.
+    /// The app does not read the names without a request of the user while the list has a
+    /// session. A session without an editor does not count, because its transaction ended.
     uncommitted: Vec<Weak<Session>>,
+    /// Whether the names changed after the start of the last reading.
+    is_outdated: bool,
     permission: Permission,
 }
 
@@ -453,6 +457,7 @@ impl Connections {
                 first: None,
                 reading: Reading::default(),
                 uncommitted: Vec::new(),
+                is_outdated: false,
                 permission: Permission::default(),
             }),
             Opened::Store(store) => State::Store(OpenStore::new(store)),
@@ -542,13 +547,14 @@ impl Connections {
         cx.notify();
     }
 
-    /// Reads the names in the database again. The previous names stay until the answer. During
-    /// another reading, the app reads once more at its end.
+    /// Reads the names in the database again, also during an open transaction. The previous
+    /// names stay until the answer. During another reading, the app reads once more at its end.
     pub fn refresh(&mut self, id: &str, cx: &mut Context<Self>) {
         self.read_places(id, None, cx);
         let Some(open) = self.open_mut(id) else {
             return;
         };
+        open.is_outdated = false;
         if open.reading != Reading::Idle {
             open.reading = Reading::Outdated;
             return;
@@ -595,27 +601,39 @@ impl Connections {
     /// Reads the names again after statements of an editor changed them.
     ///
     /// The main session does not see the changes of an open transaction, and can wait for its
-    /// locks. The app therefore reads the names after the end of the transaction. Call the
-    /// function after each run and after the end of a transaction.
+    /// locks. All tabs with tables use the main session. The app therefore waits until no
+    /// transaction with changed names is open in any editor of the connection, and then reads
+    /// the names once.
+    ///
+    /// Call the function after each run, after the end of a transaction, and after the end of
+    /// an editor. Pass the last handle of the editor if the editor is closed, because the
+    /// session and its transaction end with the handle.
     pub fn follow_session(
         &mut self,
         id: &str,
-        session: &Arc<Session>,
+        session: Arc<Session>,
         changed_names: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(open) = self.open_mut(id) else {
             return;
         };
-        let count = open.uncommitted.len();
-        let own = Arc::downgrade(session);
-        open.uncommitted.retain(|other| !other.ptr_eq(&own));
-        if !changed_names && open.uncommitted.len() == count {
-            return;
-        }
-        if session.is_in_transaction() {
-            open.uncommitted.push(own);
+        if changed_names && session.is_in_transaction() {
+            let own = Arc::downgrade(&session);
+            if !open.uncommitted.iter().any(|other| other.ptr_eq(&own)) {
+                open.uncommitted.push(own);
+            }
         } else {
+            open.is_outdated |= changed_names;
+        }
+        drop(session);
+        let count = open.uncommitted.len();
+        open.uncommitted.retain(|session| {
+            let session = session.upgrade();
+            session.is_some_and(|session| session.is_in_transaction())
+        });
+        open.is_outdated |= open.uncommitted.len() < count;
+        if open.is_outdated && open.uncommitted.is_empty() {
             self.refresh(id, cx);
         }
     }

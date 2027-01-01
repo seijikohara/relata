@@ -147,6 +147,14 @@ impl SqlTab {
             cx.observe(&editor, |this, _, cx| this.mark_statement(cx)),
             cx.observe(&connections, |this, _, cx| this.check_connection(cx)),
             cx.observe_global::<Settings>(|_, cx| cx.notify()),
+            // The transaction ends with the tab, and the names can wait for its end.
+            cx.on_release(|this, cx| {
+                if let (Some(id), Some(session)) = (this.id.take(), this.session.take()) {
+                    this.connections.update(cx, |connections, cx| {
+                        connections.follow_session(&id, session, false, cx);
+                    });
+                }
+            }),
         ];
         let mut tab = Self {
             connections,
