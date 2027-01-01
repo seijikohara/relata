@@ -191,6 +191,39 @@ fn a_static_column_has_a_statement_of_its_own() {
 }
 
 #[test]
+fn a_static_value_does_not_create_a_deleted_partition() {
+    let mut table = table();
+    let mut area = table.columns[2].clone();
+    area.name = "area".to_owned();
+    table.columns.insert(2, area);
+    let replacement = |before: &str, after: &str| {
+        let before = Content::read(&table, &data(before)).unwrap().document();
+        let after = data(after);
+        let change = DocumentChange::Replace { before, after };
+        drafts(&place(), &table, &[change])
+            .unwrap()
+            .remove(0)
+            .unwrap()
+    };
+    let before = r#"{"shop": "a", "id": 1, "area": "x", "total": 5}"#;
+    let after = r#"{"shop": "a", "id": 1, "area": "x", "total": 5, "city": "c"}"#;
+    let with_witness = replacement(before, after);
+    assert_eq!(
+        texts(&with_witness),
+        ["UPDATE shop.orders SET city = 'c' WHERE shop = 'a' IF city = null AND area != null"]
+    );
+    assert_eq!(with_witness.notes.len(), 1);
+    // A value of the row does not help, because the condition has only static columns.
+    let before = r#"{"shop": "a", "id": 1, "total": 5}"#;
+    let without_witness = replacement(before, r#"{"shop": "a", "id": 1, "total": 5, "city": "c"}"#);
+    assert!(without_witness.steps[0].text.ends_with("IF city = null"));
+    assert!(without_witness.notes[1].contains("creates it again"));
+    // The first statement refuses a deleted row.
+    let both = replacement(before, r#"{"shop": "a", "id": 1, "total": 6, "city": "c"}"#);
+    assert_eq!((both.steps.len(), both.notes.len()), (2, 1));
+}
+
+#[test]
 fn a_replacement_needs_a_difference_and_the_same_key() {
     let row = r#"{"shop": "a", "id": 1, "total": 5}"#;
     let same = r#"{"id": 1, "shop": "a", "total": 5, "tags": [], "Note": null}"#;
