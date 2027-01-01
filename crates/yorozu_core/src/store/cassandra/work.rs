@@ -212,10 +212,17 @@ impl Work<'_> {
             return Ok(link);
         }
         let connector = &self.api.context.connector;
+        // The driver connects to the port of an ended SSH tunnel again and again. Another
+        // program can use the port later, and would receive the password.
+        let keep = |port| lock(&self.api.links).keep(|link| link.port == port);
         let link = connector.sign_in_with(&self.token, async |password| {
+            let server = connector.profile.server().ok_or(Error::Closed)?;
+            keep(connector.address(server, &self.token)?.1);
             Link::connect(connector, keyspace, password, &self.token).await
         });
         let link = Arc::new(link.await?);
+        // The tunnel can have started again during the sign-in.
+        keep(link.port);
         lock(&self.api.links).insert(keyspace, link.clone());
         Ok(link)
     }

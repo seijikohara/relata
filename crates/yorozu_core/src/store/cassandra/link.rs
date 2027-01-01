@@ -48,6 +48,8 @@ const APPLICATION: &str = "Yorozu";
 /// The signed-in connections to the server.
 pub(super) struct Link {
     pub session: Session,
+    /// The port that the connections lead to. A new SSH tunnel has another port.
+    pub port: u16,
 }
 
 impl fmt::Debug for Link {
@@ -91,6 +93,11 @@ impl<L: Clone> Recent<L> {
         {
             self.0.remove(index);
         }
+    }
+
+    /// Forgets the connections that a function does not accept.
+    pub fn keep(&mut self, accept: impl Fn(&L) -> bool) {
+        self.0.retain(|(_, link)| accept(link));
     }
 
     fn position(&self, keyspace: Option<&str>) -> Option<usize> {
@@ -149,7 +156,10 @@ impl Link {
         }
         let session = builder.build().await;
         let session = session.map_err(|error| failure::sign_in(connector, error))?;
-        Ok(Self { session })
+        Ok(Self {
+            session,
+            port: address.port(),
+        })
     }
 }
 
@@ -214,6 +224,17 @@ mod tests {
         links.insert(Some("a"), 6);
         let left = ["a", "c", "d", "e"].map(|keyspace| links.get(Some(keyspace)));
         assert_eq!(left, [Some(6), Some(3), Some(4), Some(5)]);
+    }
+
+    #[test]
+    fn a_new_port_ends_the_connections_to_the_old_one() {
+        let mut links = Recent::default();
+        for (keyspace, port) in [(None, 1), (Some("a"), 1), (Some("b"), 2)] {
+            links.insert(keyspace, port);
+        }
+        links.keep(|port| *port == 2);
+        let left = [None, Some("a"), Some("b")].map(|keyspace| links.get(keyspace));
+        assert_eq!(left, [None, None, Some(2)]);
     }
 
     #[test]
