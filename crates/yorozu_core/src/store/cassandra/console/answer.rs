@@ -140,13 +140,16 @@ impl<'a> Results<'a> {
 }
 
 /// Returns the number of rows for the first answer. Some versions of the server also use the
-/// number for the rows that a function such as `COUNT` examines at once.
+/// number for the rows that a function such as `COUNT` examines at once. The server sorts
+/// several partitions only if the answer can contain all rows of the `LIMIT`.
 fn first_rows(text: &str) -> usize {
     let words = Words::new(text);
     let end = words.tokens.len();
     let from = words.find(0..end, "from").unwrap_or(end);
     let has_function = (0..from).any(|index| words.is_sign(index, "("));
-    match has_function || words.find(from..end, "group").is_some() {
+    let has_order =
+        || (from..end).any(|index| words.is(index, "order") && words.is(index + 1, "by"));
+    match has_function || words.find(from..end, "group").is_some() || has_order() {
         true => PAGE_SIZE,
         false => FIRST_ROWS,
     }
@@ -157,17 +160,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_function_examines_many_rows_at_once() {
+    fn a_function_and_an_order_need_many_rows_at_once() {
         for text in [
             "SELECT COUNT(*) FROM a",
             "SELECT a FROM b GROUP BY c",
             "SELECT \"from\", max(a) FROM b",
+            "SELECT a FROM b WHERE c IN (1, 2) order /* x */ by d DESC LIMIT 100",
         ] {
             assert_eq!(first_rows(text), PAGE_SIZE, "{text}");
         }
         for text in [
             "SELECT * FROM a WHERE b IN (1, 2)",
             "SELECT \"a(\" FROM b /* GROUP */",
+            "SELECT * FROM a WHERE b = ' ORDER BY ' AND \"order by\" = 1 -- ORDER BY c",
             "DESCRIBE TABLES",
         ] {
             assert_eq!(first_rows(text), FIRST_ROWS, "{text}");
