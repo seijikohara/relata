@@ -10,7 +10,6 @@ use super::{
     aligned::{aligned_change, find_key},
     columns::{ADDRESS, ID, INDEX, ROUTING, has_key_fields},
     documents,
-    edits::Origin,
     grid::Body,
     pending::{Change, Key},
     reading::Stored,
@@ -38,22 +37,24 @@ pub(super) enum Finding {
 /// Compares a change with the document on the server. The comparison ignores the differences
 /// without an effect.
 fn compare(store: &DataStore, place: &Place, change: &Change, document: &Document) -> Finding {
-    let kind = store.kind();
     let change = aligned_change(store, place, document, change);
-    let (Change::Added { number, value }, Ok(documents)) = (&change, documents(store)) else {
-        return find(kind, &change, Some(document));
-    };
-    // A new row has the static values of its partition, which the user did not write.
-    let own = |value: &Data| documents.copy(place, value);
-    let change = Change::Added {
-        number: *number,
-        value: own(value).into(),
-    };
-    let document = Document {
-        value: own(&document.value),
+    match &change {
+        Change::Added { .. } => {
+            let document = own_version(store, place, document);
+            find(store.kind(), &change, Some(&document))
+        }
+        _ => find(store.kind(), &change, Some(document)),
+    }
+}
+
+/// Returns a document without the values that it shares with other ones. A new row has the static
+/// values of its partition, which the user did not write.
+fn own_version(store: &DataStore, place: &Place, document: &Document) -> Document {
+    let own = documents(store).map(|all| all.copy(place, &document.value));
+    Document {
+        value: own.unwrap_or_else(|_| document.value.clone()),
         ..document.clone()
-    };
-    find(kind, &change, Some(&document))
+    }
 }
 
 /// Compares a change with the content that the server has.
@@ -78,11 +79,12 @@ fn find(kind: StoreKind, change: &Change, present: Option<&Document>) -> Finding
         }
         Change::Deleted { .. } => Finding::Absent,
     };
-    match finding {
+    match (finding, kind) {
         // A search shows the earlier content until the server refreshes the index, so the
-        // server can have the change already.
-        Finding::Absent if kind == StoreKind::Search => Finding::Unknown,
-        finding => finding,
+        // server can have the change already. Cassandra can complete a conditional statement
+        // after the end of the time for its answer.
+        (Finding::Absent, StoreKind::Search | StoreKind::Cassandra) => Finding::Unknown,
+        (finding, _) => finding,
     }
 }
 
@@ -341,7 +343,6 @@ impl DocumentsTab {
     ) {
         let kind = self.store.kind();
         let before = match change {
-            // The document has the same content, and possibly more parts of the address.
             Change::Added { .. } => document.clone(),
             Change::Updated { after, .. }
                 if comparable(kind, after) == comparable(kind, &document.value) =>
@@ -355,19 +356,28 @@ impl DocumentsTab {
             }),
             Change::Deleted { .. } => return,
         };
-        // An edit must not remove the parts of the address that the server added.
-        let has_address = kind == StoreKind::Search && matches!(change, Change::Added { .. });
+        // The server adds values to a new document, such as the parts of its address and the
+        // static values of its partition. An edit must not remove them. A field keeps all other
+        // values, but the text of the user does not have the added ones.
+        let is_new = matches!(change, Change::Added { .. });
         let earlier = change.key();
-        let field = self.field.as_mut().map(|field| &mut field.origin);
-        let origins: [Option<&mut Origin>; 2] = [field, self.panel.origin_mut()];
-        for origin in origins.into_iter().flatten() {
-            if origin.key == earlier {
-                origin.key = key.clone();
-                origin.before = Some(before.clone());
-                if has_address {
-                    origin.value = Body::Stored(before.clone());
-                }
+        if let Some(field) = &mut self.field
+            && field.origin.key == earlier
+        {
+            field.origin.key = key.clone();
+            field.origin.before = Some(before.clone());
+            if is_new {
+                field.origin.value = Body::Stored(before.clone());
             }
+        }
+        if let Some(origin) = self.panel.origin_mut()
+            && origin.key == earlier
+        {
+            origin.key = key.clone();
+            origin.before = Some(match is_new {
+                true => Arc::new(own_version(&self.store, &self.place, &before)),
+                false => before,
+            });
         }
         self.grid
             .update(cx, |grid, cx| grid.rename(&earlier, key, cx));

@@ -55,10 +55,12 @@ fn the_rows_tell_which_changes_the_server_has(cx: &mut TestAppContext) {
         desk.pending_documents().unwrap(),
         "1 change in orders_by_customer: 1 updated"
     );
-    assert!(!desk.is_unclear());
+    // The server can still perform the second statement.
+    assert!(desk.is_unclear());
     assert_eq!(desk.notice_count(), 1);
     desk.press("cmd-s");
     desk.click("apply-changes");
+    assert_eq!(desk.pending_documents(), None);
     let found = server.execute(
         "SELECT * FROM shop.orders_by_customer WHERE customer = 'a-7' AND status = 'lost' ALLOW \
          FILTERING",
@@ -111,6 +113,59 @@ fn a_new_row_has_the_static_values_of_its_partition(cx: &mut TestAppContext) {
     assert!(desk.is_unclear());
     let row = desk.row_with("number", |number| *number == Data::integer(2));
     assert_eq!(desk.document_value(row, "city"), Some(Data::text("Osaka")));
+}
+
+/// Edits the category of a new row during the check of an unclear end. The server has the row
+/// with the static value of its partition.
+fn edit_a_new_row(cx: &mut TestAppContext, edit: impl FnOnce(&mut Desk<'_>)) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_timeline();
+    server.add_shelves();
+    desk.open_place(TIMELINE, &table("shelves"));
+    desk.click("add-document");
+    desk.write_text(r#"{"store": "west", "number": 2, "category": "Books"}"#);
+    server.fail_next(Request::Read, lost());
+    desk.lose_the_rows(
+        &server,
+        &[
+            "INSERT INTO shop.shelves (store, number, city, category) VALUES ('west', 2, 'Osaka', \
+           'Books')"
+                .to_owned(),
+        ],
+    );
+    assert!(desk.is_unclear());
+    let row = desk.row_with("number", |number| *number == Data::integer(2));
+    desk.select_document(row, "category");
+    edit(&mut desk);
+    desk.press("cmd-s");
+    let label = desk.change_label();
+    assert!(!label.contains("city"), "{label}");
+    desk.click("apply-changes");
+    assert_eq!(desk.pending_documents(), None);
+    let rows = server.execute("SELECT city, category FROM shop.shelves WHERE store = 'west'");
+    let [city, maps] = ["Osaka", "Maps"].map(Data::text);
+    assert_eq!(rows, [[city.clone(), Data::text("Books")], [city, maps]]);
+}
+
+#[gpui_kit::test]
+fn a_field_of_a_new_row_keeps_the_static_values(cx: &mut TestAppContext) {
+    edit_a_new_row(cx, |desk| {
+        desk.type_during_the_reading("Maps");
+        assert_eq!(desk.pending_documents(), None);
+        desk.press("enter");
+        // The table still shows the value of the partition.
+        let row = desk.row_with("number", |number| *number == Data::integer(2));
+        assert_eq!(desk.document_value(row, "city"), Some(Data::text("Osaka")));
+    });
+}
+
+#[gpui_kit::test]
+fn the_text_of_a_new_row_keeps_the_static_values(cx: &mut TestAppContext) {
+    edit_a_new_row(cx, |desk| {
+        desk.during_the_reading(&[&|window, cx| window.click("edit-document", cx)]);
+        assert_eq!(desk.pending_documents(), None);
+        desk.write_text(r#"{"store": "west", "number": 2, "category": "Maps"}"#);
+    });
 }
 
 #[gpui_kit::test]
