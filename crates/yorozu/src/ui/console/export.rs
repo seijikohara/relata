@@ -148,7 +148,7 @@ impl ConsoleTab {
 
 /// Explains what the file contains.
 fn explanation(answer: &Answer) -> SharedString {
-    let content = match (answer.view, answer.content.count_text()) {
+    let content = match (answer.view, answer.content.count_text(answer.words)) {
         (View::Graph | View::Elements, _) => "The nodes and the relationships of the graph.".into(),
         (_, Some(count)) if !matches!(answer.content, Content::Plan(_)) => {
             format!("The {count} of the result.")
