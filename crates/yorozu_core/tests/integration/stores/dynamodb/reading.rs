@@ -91,9 +91,11 @@ fn a_condition_selects_the_items() {
     assert_eq!(select("n > 7"), 0);
     let error = documents.count(&place, "id = '1'; id", &Control::default());
     assert!(matches!(error, Err(Error::Syntax(_))), "{error:?}");
-    // The rejection of the server has its own explanation.
-    let error = documents.count(&place, "id ==== 1", &Control::default());
-    assert!(error.is_err());
+    let error = documents.count(&table("absent"), "id = '1'", &Control::default());
+    let Err(Error::Server(error)) = error else {
+        panic!("{error:?} is no message of the server");
+    };
+    assert_eq!(error.code, "ResourceNotFoundException");
 }
 
 #[test]
