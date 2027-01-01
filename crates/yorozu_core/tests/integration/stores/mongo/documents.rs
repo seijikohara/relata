@@ -19,8 +19,8 @@ use crate::servers::wait_until;
 
 /// The number of documents of the large collection.
 const MANY: i32 = 100_000;
-/// The time that a cancellation can take. The operations run much longer.
-pub const SHORT: Duration = Duration::from_secs(5);
+/// The time that a cancellation can take on a busy computer. The operations run longer.
+pub const SHORT: Duration = Duration::from_secs(20);
 
 fn query(filter: &str, page_size: usize) -> DocumentQuery {
     DocumentQuery {

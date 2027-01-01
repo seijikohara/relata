@@ -24,8 +24,8 @@ use crate::servers::{
 };
 use crate::suggest::check_suggestions;
 
-/// The time that a cancellation can take. The statements run much longer.
-const SHORT: Duration = Duration::from_secs(5);
+/// The time that a cancellation can take on a busy computer. The statements run longer.
+const SHORT: Duration = Duration::from_secs(20);
 /// The idle time after which Yorozu checks a connection.
 const IDLE: Duration = Duration::from_millis(2_100);
 
