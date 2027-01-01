@@ -33,7 +33,7 @@ pub(in crate::ui) use documents::{changed_fields, stored_form};
 pub use keys::{KeyChanges, period};
 pub(in crate::ui) use unordered::{align, sorted};
 
-use send::{Conflict, Outcome, send};
+use send::{Conflict, Outcome, is_refusal, send};
 
 use crate::{
     format,
@@ -580,8 +580,9 @@ impl<S: Subject> Review<S> {
                 })
             })
             .collect();
-        let is_refused = error != Error::Canceled && end != End::Unclear;
-        let position = report.refused.filter(|_| is_refused).and_then(row);
+        // Another error can occur during a change that the server did not receive.
+        let has_cause = is_refusal(&error) || end == End::Incomplete;
+        let position = report.refused.filter(|_| has_cause).and_then(row);
         let problem = position.or(conflicts.first().map(|conflict| conflict.position));
         self.state = State::Failed(Failure {
             message: error.to_string().into(),

@@ -78,6 +78,19 @@ fn an_old_change_does_not_start_again() {
 }
 
 #[test]
+fn a_deletion_starts_again_only_at_once() {
+    // A new attribute after the comparison gets lost, so the last copy follows soon.
+    let deletion = [&json!({"Put": {}}), &json!({"Delete": {}})];
+    let deletion = Write::transaction(&deletion, Permit(())).unwrap();
+    for (age, copies) in [(5, 2), (15, 1)] {
+        let host = refusing_once(|| Answer::Close, CHANGE);
+        let result = send(&host, deletion.message(), SignedDuration::from_secs(age));
+        assert_eq!(result.is_ok(), copies == 2, "{result:?}");
+        assert_eq!(host.requests(CHANGE).len(), copies);
+    }
+}
+
+#[test]
 fn an_answer_is_an_object() {
     for body in [json!([]), json!("ok"), json!(1), Value::Null] {
         let answer = body.clone();
@@ -113,11 +126,11 @@ fn an_answer_is_an_object() {
 
 #[test]
 fn an_explanation_contains_no_secret() {
-    const KEY: &str = r#"{"Version": 1, "AccessKeyId": "ASIA1", "SecretAccessKey": "s3cret/+",
-        "SessionToken": "t0ken/+=="}"#;
+    const KEY: &str = r#"{"Version": 1, "AccessKeyId": "ASIA1",
+        "SecretAccessKey": "s3cret/+s3cret/+", "SessionToken": "t0ken/+t0ken/+=="}"#;
     const CANONICAL: &str = "The signature does not match.\n\n\
         The Canonical String for this request should have been\n\
-        'POST\n/\n\nx-amz-security-token:t0ken/+==\n'";
+        'POST\n/\n\nx-amz-security-token:t0ken/+t0ken/+==\n'";
     let host = Host::start_with(Password::text(KEY), |request| {
         let code = |code: &str| format!("com.amazon.coral.service#{code}");
         match request.operation.as_str() {
@@ -129,9 +142,9 @@ fn an_explanation_contains_no_secret() {
             _ => Answer::Json(
                 400,
                 json!({"__type": code("TransactionCanceledException"),
-                    "message": "No t0ken/+==, no s3cret/+",
+                    "message": "No t0ken/+t0ken/+==, no s3cret/+s3cret/+",
                     "CancellationReasons": [{"Code": "ValidationError",
-                        "Message": "Bad t0ken/+== and s3cret/+"}]}),
+                        "Message": "Bad t0ken/+t0ken/+== and s3cret/+s3cret/+"}]}),
             ),
         }
     })
@@ -144,4 +157,22 @@ fn an_explanation_contains_no_secret() {
     let rejection = error.unwrap();
     assert_eq!(rejection.message, "No <hidden>, no <hidden>");
     assert_eq!(rejection.reasons[0].message, "Bad <hidden> and <hidden>");
+}
+
+#[test]
+fn a_short_secret_hides_no_words() {
+    const TEXT: &str = "Requested resource not found: Table: test-orders not found";
+    // A server for tests accepts all secrets.
+    let host = Host::start_with(Password::text("test"), |request| {
+        match request.operation.as_str() {
+            "ListTables" => ok(json!({"TableNames": []})),
+            _ => Answer::Json(
+                400,
+                json!({"__type": "a#ResourceNotFoundException", "message": TEXT}),
+            ),
+        }
+    })
+    .unwrap();
+    let error = send(&host, change().message(), SignedDuration::ZERO).unwrap_err();
+    assert_eq!(error.unwrap().message, TEXT);
 }

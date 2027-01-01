@@ -52,6 +52,9 @@ const WRONG_TIME: [&str; 2] = ["Signature expired", "Signature not yet current"]
 /// The start of the text that the server signed. It repeats the headers of the request with the
 /// token, and it does not help the user.
 const SIGNED_TEXT: &str = "The Canonical String for this request should have been";
+/// The smallest length of a secret that Yorozu removes from an explanation. AWS creates longer
+/// ones. A short secret, such as `test` for a local server, can also be a part of a name.
+const SHORTEST_SECRET: usize = 16;
 
 /// An answer with an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,7 +128,7 @@ impl Rejection {
         let secrets = secrets.into_iter().flatten();
         let secrets: Vec<&str> = secrets
             .map(|secret| secret.expose_secret())
-            .filter(|secret| !secret.is_empty())
+            .filter(|secret| secret.len() >= SHORTEST_SECRET)
             .collect();
         let reasons = self.reasons.iter_mut().map(|reason| &mut reason.message);
         for text in reasons.chain([&mut self.message]) {
@@ -166,6 +169,14 @@ impl Rejection {
     /// Returns whether the server can have performed the request.
     pub fn is_open(&self) -> bool {
         self.status.is_server_error()
+    }
+
+    /// Returns whether the server examined the content of the request. The other answers tell
+    /// nothing about an earlier copy.
+    pub fn is_decision(&self) -> bool {
+        let is_general = self.is_temporary() || self.is_sign_in() || self.is_denied();
+        // Another server, such as a proxy, sends no code.
+        !is_general && !self.code.is_empty()
     }
 
     /// Creates the error for a change that Yorozu made from the values that the user saw.

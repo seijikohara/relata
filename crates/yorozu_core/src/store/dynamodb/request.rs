@@ -1,6 +1,7 @@
 //! The requests, separated into the ones that only read and the other ones.
 
 use aws_lc_rs::rand;
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 use super::{Permit, console::is_selection, sign::hexadecimal, table::text_at};
@@ -10,6 +11,14 @@ use crate::{Access, Error};
 pub(super) const TABLE_PAGE: usize = 100;
 /// The bytes of an identifier that no other request has.
 const TOKEN_SIZE: usize = 16;
+/// The largest time between the first copy and the last copy of a change.
+///
+/// The server ignores a second copy for only ten minutes. The server also refuses a signature
+/// that is older than five minutes, so a copy that waits for its connection is not too late.
+const MAX_AGE: SignedDuration = SignedDuration::from_mins(5);
+/// The largest time between the copies of a transaction with a deletion. An attribute that
+/// another user adds after the comparison gets lost, so the last copy follows the comparison soon.
+const MAX_DELETION_AGE: SignedDuration = SignedDuration::from_secs(10);
 /// The operation that runs a statement in PartiQL. The statement decides whether it only reads.
 pub(super) const EXECUTE_STATEMENT: &str = "ExecuteStatement";
 const TRANSACTION: &str = "TransactWriteItems";
@@ -55,6 +64,8 @@ pub(super) struct Message {
     pub access: Access,
     /// Whether the server performs the message only one time, also if it arrives again.
     pub is_repeatable: bool,
+    /// The largest time between the first copy and the last copy of a change.
+    pub max_age: SignedDuration,
 }
 
 /// A request that changes no item, no table, and no setting.
@@ -86,6 +97,7 @@ impl Read {
             body: body.to_string(),
             access: Access::Read,
             is_repeatable: true,
+            max_age: MAX_AGE,
         })
     }
 
@@ -199,11 +211,16 @@ impl Write {
             "TransactItems": changes,
             "ClientRequestToken": hexadecimal(&token),
         });
+        let has_deletion = changes.iter().any(|change| change.get("Delete").is_some());
         Ok(Self(Message {
             operation: TRANSACTION.to_owned(),
             body: body.to_string(),
             access: Access::Write,
             is_repeatable: true,
+            max_age: match has_deletion {
+                true => MAX_DELETION_AGE,
+                false => MAX_AGE,
+            },
         }))
     }
 
@@ -216,6 +233,7 @@ impl Write {
             body: body.to_string(),
             access: Access::Write,
             is_repeatable: operation == TRANSACTION && has_token,
+            max_age: MAX_AGE,
         })
     }
 }

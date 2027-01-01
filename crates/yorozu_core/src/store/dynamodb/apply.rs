@@ -42,11 +42,26 @@ impl DynamoStore {
     ) -> Result<ChangeReport<DocumentChange>, Error> {
         changes::check_place(place)?;
         let name = place.name();
-        let (table, _) = self.api.run(control, Access::Read, async |work| {
-            work.describe(name).await
-        })?;
-        let keys = table.key_names();
-        let drafts = drafts(place, &keys, changes)?;
+        let prepare = || {
+            let table = self.api.run(control, Access::Read, async |work| {
+                work.describe(name).await
+            });
+            let (table, _) = table.map_err(|error| self.api.unsent(error))?;
+            let keys = table.key_names();
+            Ok((drafts(place, &keys, changes)?, keys))
+        };
+        let (drafts, keys) = match prepare() {
+            Ok(prepared) => prepared,
+            // An error of several requests would belong to the first change.
+            Err(error) => {
+                return Ok(ChangeReport {
+                    applied: 0,
+                    failure: Some(error),
+                    refused: None,
+                    undo: Vec::new(),
+                });
+            }
+        };
         let batches = batches(&drafts);
         let progress = Progress::default();
         let result = self.api.run(control, Access::Write, async |work| {
@@ -113,7 +128,8 @@ async fn send(
         _ => None,
     });
     let deletions: Vec<Deletion> = deletions.collect();
-    if let Some(deletion) = work.find_extended(table, keys, &deletions).await? {
+    let extended = work.find_extended(table, keys, &deletions).await;
+    if let Some(deletion) = extended.map_err(|error| work.api.unsent(error))? {
         progress.refused.set(Some(deletion.position));
         return Err(Error::Conflict(deletion.draft.subject.clone()));
     }

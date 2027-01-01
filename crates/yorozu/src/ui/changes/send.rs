@@ -44,8 +44,12 @@ pub fn send<S: Subject>(
     let conflicts = match report.failure {
         Some(Error::Conflict(_)) => {
             let positions = match report.refused {
-                Some(position) => position..position + 1,
-                None => report.applied..report.applied + EXAMINED_CHANGES,
+                // Without a transaction, the server stops at the refused change. A transaction
+                // has one cause, but the other changes can have a conflict too.
+                Some(position) if !is_atomic || position >= EXAMINED_CHANGES => {
+                    position..position + 1
+                }
+                _ => report.applied..report.applied + EXAMINED_CHANGES,
             };
             find_conflicts(request, positions, control)
         }
@@ -56,7 +60,7 @@ pub fn send<S: Subject>(
 
 /// Returns whether an error can have its cause in a change. The other errors occur before the
 /// server receives a change, or do not tell whether the server performed it.
-fn is_refusal(error: &Error) -> bool {
+pub fn is_refusal(error: &Error) -> bool {
     matches!(
         error,
         Error::Conflict(_) | Error::NotPossible(_) | Error::Server(_)

@@ -23,11 +23,6 @@ use crate::{Access, Error, connection::lock, http::Request};
 const FIRST_PAUSE: Duration = Duration::from_millis(50);
 /// The largest number of repetitions for a server with too much work.
 const MAX_REPETITIONS: u32 = 5;
-/// The largest time between the first copy and the last copy of a change.
-///
-/// The server ignores a second copy for only ten minutes. The server also refuses a signature
-/// that is older than five minutes, so a copy that waits for its connection is not too late.
-const MAX_AGE: SignedDuration = SignedDuration::from_mins(5);
 
 /// One operation of the user.
 #[derive(Debug)]
@@ -151,9 +146,7 @@ impl Work<'_> {
                 }
             }
             return match (answer, open) {
-                (Ok(Err(rejection)), Some(reason))
-                    if rejection.is_temporary() || rejection.is_sign_in() =>
-                {
+                (Ok(Err(rejection)), Some(reason)) if !rejection.is_decision() => {
                     Err(Error::ConnectionLost(reason))
                 }
                 (Err(_), Some(reason)) => Err(Error::ConnectionLost(reason)),
@@ -224,7 +217,7 @@ impl Work<'_> {
 /// while the Mac sleeps. An earlier `now` shows that the clock changed, so the age is unknown.
 fn may_repeat(message: &Message, start: Timestamp, now: Timestamp) -> bool {
     let age = now.duration_since(start);
-    message.access == Access::Read || (SignedDuration::ZERO..=MAX_AGE).contains(&age)
+    message.access == Access::Read || (SignedDuration::ZERO..=message.max_age).contains(&age)
 }
 
 #[cfg(test)]
@@ -238,6 +231,7 @@ mod tests {
             body: String::new(),
             access,
             is_repeatable: true,
+            max_age: SignedDuration::from_mins(5),
         };
         let start: Timestamp = "2026-12-31T12:00:00Z".parse().unwrap();
         for (now, expected) in [

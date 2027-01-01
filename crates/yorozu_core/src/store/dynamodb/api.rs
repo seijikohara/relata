@@ -121,6 +121,15 @@ impl Api {
         })
     }
 
+    /// Explains the failure of a request that only reads before the changes. After the loss of
+    /// the connection, the server certainly does not have them.
+    pub fn unsent(&self, error: Error) -> Error {
+        match error {
+            Error::ConnectionLost(reason) => self.context.connector.unreachable(reason),
+            error => error,
+        }
+    }
+
     /// Waits for the end of the operations, and closes the connections.
     pub fn close(&self) {
         drop(self.running.write().unwrap_or_else(PoisonError::into_inner));

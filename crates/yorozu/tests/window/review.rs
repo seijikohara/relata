@@ -758,6 +758,15 @@ fn the_list_explains_a_failure_without_a_conflict(cx: &mut TestAppContext) {
         (Some(1), Error::NotPossible("No.".to_owned()), Some(REFUSED)),
         (Some(1), Error::Incomplete("No.".to_owned()), Some(STOPPED)),
         (None, Error::NotPossible("No.".to_owned()), None),
+        // The server did not receive the change.
+        (
+            Some(1),
+            Error::Connect {
+                address: "localhost".to_owned(),
+                reason: "No.".to_owned(),
+            },
+            None,
+        ),
     ];
     for (refused, error, explanation) in failures {
         let subject = Interrupted {

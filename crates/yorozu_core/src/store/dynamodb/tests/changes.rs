@@ -120,6 +120,39 @@ fn a_failure_without_reasons_belongs_to_no_change() {
     assert_eq!(report.failure, Some(error));
 }
 
+/// Starts a server with another answer for one operation.
+fn answering(operation: &'static str, answer: fn() -> Answer) -> Host {
+    let answer = move |request: &Received| match request.operation.as_str() {
+        name if name == operation => answer(),
+        "ListTables" => ok(json!({"TableNames": ["orders"]})),
+        "DescribeTable" => ok(json!({"Table": table("orders")})),
+        _ => ok(json!({})),
+    };
+    Host::start_with(Password::text("s3cret"), answer).unwrap()
+}
+
+#[test]
+fn a_missing_table_refuses_no_single_change() {
+    let host = answering("DescribeTable", || failed("ResourceNotFoundException"));
+    let changes: Vec<DocumentChange> = (0..101).map(insert).collect();
+    let report = apply(&host, &changes, &Control::default()).unwrap();
+    assert_eq!((report.applied, report.refused), (0, None));
+    assert_eq!(report.undo, []);
+    assert!(matches!(report.failure, Some(Error::Server(_))));
+    assert!(host.requests(OPERATION).is_empty());
+}
+
+#[test]
+fn a_lost_connection_before_the_changes_leaves_no_doubt() {
+    for operation in ["DescribeTable", COMPARISON] {
+        let host = answering(operation, || Answer::Close);
+        let result = apply(&host, &[delete(1)], &Control::default());
+        let error = result.map_or_else(|error| error, |report| report.failure.unwrap());
+        assert!(matches!(error, Error::Connect { .. }), "{error:?}");
+        assert!(host.requests(OPERATION).is_empty());
+    }
+}
+
 #[test]
 fn a_later_request_can_fail() {
     let count = AtomicUsize::new(0);
@@ -172,13 +205,28 @@ fn a_change_without_an_answer_has_an_open_result() {
     assert_eq!(host.requests(OPERATION).len(), 2);
 
     // The server can have performed the first request, and the last answer does not tell it.
-    let count = AtomicUsize::new(0);
-    let host = changing(move |_| match count.fetch_add(1, SeqCst) {
-        0 => Answer::Close,
-        _ => failed("ThrottlingException"),
-    });
-    let error = apply(&host, &[insert(1)], &Control::default()).unwrap_err();
-    assert!(matches!(error, Error::ConnectionLost(_)), "{error:?}");
+    let second = |answer: fn() -> Answer| {
+        let count = AtomicUsize::new(0);
+        let host = changing(move |_| match count.fetch_add(1, SeqCst) {
+            0 => Answer::Close,
+            _ => answer(),
+        });
+        apply(&host, &[insert(1)], &Control::default())
+    };
+    let answers: [fn() -> Answer; 4] = [
+        || failed("ThrottlingException"),
+        || failed("AccessDeniedException"),
+        // Another server between the Mac and DynamoDB answers.
+        || Answer::Json(403, json!({"message": "No"})),
+        || Answer::Json(407, json!("No")),
+    ];
+    for answer in answers {
+        let error = second(answer).unwrap_err();
+        assert!(matches!(error, Error::ConnectionLost(_)), "{error:?}");
+    }
+    // The server knows the identifier of a request that it performed, so the refusal is certain.
+    let error = refusal(second(|| canceled(&["ConditionalCheckFailed"])), 0);
+    assert!(matches!(error, Error::NotPossible(_)), "{error:?}");
 
     // The server refused all requests.
     let host = changing(|_| failed("ThrottlingException"));
