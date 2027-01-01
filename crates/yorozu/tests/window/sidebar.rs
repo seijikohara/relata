@@ -1,5 +1,7 @@
 //! The tree with the connections and their names.
 
+mod names;
+
 use gpui_kit::{Role, base::test_support::ElementSnapshot};
 use yorozu::model::State;
 
