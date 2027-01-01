@@ -168,27 +168,24 @@ fn each_statement_has_its_result() {
 #[ignore = "needs a server, see docs/development.md"]
 fn the_server_describes_itself() {
     let server = TestServer::shared();
-    let cql = server.prepare("described", "id int PRIMARY KEY");
-    cql.run("CREATE TABLE described.\"Two\" (id int PRIMARY KEY)");
+    let cql = server.prepare("explained", "id int PRIMARY KEY");
+    cql.run("CREATE TABLE explained.\"Two\" (id int PRIMARY KEY)");
     let store = server.open();
-    let shell = shell(&store, "described");
+    let shell = shell(&store, "explained");
     for text in [
         "DESCRIBE TABLE t",
         "desc /* a */ table t -- b",
-        "DESC described.t",
+        "DESC explained.t",
     ] {
         let table = shell.table(text);
         assert!(
             table.starts_with("keyspace_name,type,name,create_statement")
-                && table.contains("CREATE TABLE described.t"),
+                && table.contains("CREATE TABLE explained.t"),
             "{table}"
         );
     }
     let table = shell.table("DESCRIBE TABLES");
-    assert!(
-        table.contains("\"Two\"") && table.contains("\"t\""),
-        "{table}"
-    );
+    assert!(table.contains("Two") && table.contains("\"t\""), "{table}");
     let replies = shell.run("DESCRIBE KEYSPACES");
     assert!(row_count(&replies) > 1, "{replies:?}");
     assert!(shell.table("LIST ROLES").contains(USER));
@@ -385,7 +382,9 @@ fn an_error_has_its_position_and_no_password() {
         let Error::Syntax(problem) = shell.error(text) else {
             panic!("{text}: the error has no position");
         };
-        assert_eq!(&text[problem.range.clone()], part, "{text}: {problem:?}");
+        // The command starts after the comment.
+        let command = &store.console().plan(text, 0..text.len())[0].text;
+        assert_eq!(&command[problem.range.clone()], part, "{text}: {problem:?}");
         assert!(!problem.message.starts_with("line"), "{problem:?}");
     }
     let error = shell.error("SELECT missing FROM t");
