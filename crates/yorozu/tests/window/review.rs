@@ -205,6 +205,25 @@ fn stock(product: &Document, number: i64) -> DocumentChange {
     }
 }
 
+/// Changes the order of the fields of a product. Only a replacement of the complete document gives
+/// the result.
+fn swap(product: &Document) -> DocumentChange {
+    let mut fields = product.fields().to_vec();
+    fields.swap(1, 2);
+    DocumentChange::Replace {
+        before: product.clone(),
+        after: Data::Object(fields),
+    }
+}
+
+/// Refuses all changes, and does not name the change with the conflict.
+fn refused_transaction() -> Interrupted {
+    Interrupted {
+        is_atomic: true,
+        ..Interrupted::new(0, Error::Conflict("a document".to_owned()))
+    }
+}
+
 /// Changes the city of a customer.
 fn move_to(customer: &Document, city: &str) -> DocumentChange {
     let Data::Node(node) = &customer.value else {
@@ -351,13 +370,7 @@ fn a_change_of_the_order_conflicts_with_every_field(cx: &mut TestAppContext) {
     let server = desk.open_catalog();
     let old = read(&server).remove(0);
     server.change(&products(), &old.id, "stock", Data::integer(77));
-    let mut fields = old.fields().to_vec();
-    fields.swap(1, 2);
-    let change = DocumentChange::Replace {
-        before: old,
-        after: Data::Object(fields),
-    };
-    desk.review(CATALOG, DocumentChanges(products()), vec![change]);
+    desk.review(CATALOG, DocumentChanges(products()), vec![swap(&old)]);
     let order = desk.change(0).unwrap();
     assert!(
         order.contains("Order of the fields, before: _id, "),
@@ -369,6 +382,44 @@ fn a_change_of_the_order_conflicts_with_every_field(cx: &mut TestAppContext) {
         conflict.ends_with("\nstock. The server has 77 now."),
         "{conflict}"
     );
+}
+
+#[gpui_kit::test]
+fn a_transaction_without_the_refused_position_marks_the_conflict(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let old = read(&server);
+    // The server accepts the first change, because another user changed another field.
+    server.change(&products(), &old[0].id, "sku", Data::text("other"));
+    server.change(&products(), &old[1].id, "stock", Data::integer(77));
+    let changes = vec![stock(&old[0], 1), stock(&old[1], 2)];
+    desk.review(CATALOG, refused_transaction(), changes);
+    desk.click("apply-changes");
+    let accepted = desk.change(0).unwrap();
+    assert!(!accepted.contains("now."), "{accepted}");
+    let conflict = desk.change(1).unwrap();
+    assert!(
+        conflict.contains("after: 2. The server has 77 now."),
+        "{conflict}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_change_of_the_order_in_a_transaction_shows_the_conflict(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_catalog();
+    let old = read(&server);
+    server.change(&products(), &old[0].id, "stock", Data::integer(77));
+    let changes = vec![swap(&old[0]), stock(&old[1], 2)];
+    desk.review(CATALOG, refused_transaction(), changes);
+    desk.click("apply-changes");
+    let conflict = desk.change(0).unwrap();
+    assert!(
+        conflict.ends_with("\nstock. The server has 77 now."),
+        "{conflict}"
+    );
+    let other = desk.change(1).unwrap();
+    assert!(!other.contains("now."), "{other}");
 }
 
 #[gpui_kit::test]

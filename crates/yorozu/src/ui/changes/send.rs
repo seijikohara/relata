@@ -75,6 +75,24 @@ fn find_conflicts<S: Subject>(
     refused: Option<usize>,
     control: &Control,
 ) -> Vec<Conflict> {
+    let is_refused = |position| refused == Some(position);
+    let conflicts = compare(request, positions.clone(), is_refused, control);
+    if refused.is_some() || !conflicts.is_empty() {
+        return conflicts;
+    }
+    // The parts that the changes replace are as before, so the reason is a part that one of the
+    // changes keeps.
+    compare(request, positions, |_| true, control)
+}
+
+/// Compares the present content with the content that the user saw. `is_refused` tells whether
+/// the server can have refused the change at a position because of a part that the change keeps.
+fn compare<S: Subject>(
+    request: &Request<S>,
+    positions: Range<usize>,
+    is_refused: impl Fn(usize) -> bool,
+    control: &Control,
+) -> Vec<Conflict> {
     let (store, subject) = (&*request.store, &request.subject);
     let mut examined = HashSet::new();
     let mut conflicts = Vec::new();
@@ -88,7 +106,7 @@ fn find_conflicts<S: Subject>(
         if !is_first {
             continue;
         }
-        let current = match subject.current(store, change, refused == Some(position), control) {
+        let current = match subject.current(store, change, is_refused(position), control) {
             Ok(None) => continue,
             Ok(Some(Current::Values(values))) if values.is_empty() => continue,
             Ok(Some(current)) => Ok(current),
