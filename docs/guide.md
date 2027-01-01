@@ -119,6 +119,7 @@ To trust your own certificate authority, select the file of the certificate belo
 - **Tabs after a disconnection:** Yorozu closes the tabs with tables, documents, and keys of the connection. Editors and comparisons stay open.
 - **Password of an existing connection:** To keep the password, leave the field empty.
 - **Unfinished work:** Yorozu asks a question before you lose changes, for example if you close a tab or quit the app.
+- **End of the app:** The window closes at once. Yorozu then ends the connections, and quits within a few seconds. If you open Yorozu in the meantime, Yorozu starts again.
 
 ## Protect a connection
 
@@ -170,7 +171,8 @@ In a protected SQL connection, Yorozu also refuses `COMMIT` and the other statem
 
 - **Numbers:** The number beside a name is the estimated number of rows or documents.
 - **Schemas:** The sidebar shows schemas only if the database has more than one schema of users. Schemas of the system are at the end.
-- **Later tables:** Yorozu reads the names when you connect, and again after you change the structure in an SQL editor or data in a console. To see a table that another user created, right-click the connection, and select **Read the names again**.
+- **Later tables:** Yorozu reads the names when you connect, and again after a statement or a command that can change a name. To see a table that another user created, right-click the connection, and select **Read the names again**.
+- **Open transactions:** If a transaction in an SQL editor changed the structure, Yorozu reads the names only after the end of the transaction.
 - **Many schemas:** At first, Yorozu reads only the first 20 schemas. Yorozu reads another schema when you open the schema.
 - **Groups of a search engine:** The groups are **Indexes**, **Aliases**, **Data streams**, and **System**. **System** is closed at first.
 - **DynamoDB:** The secondary indexes of a table stand below the table. Amazon updates the number of items about every six hours. From the 201st table, the sidebar shows no number and no indexes.
