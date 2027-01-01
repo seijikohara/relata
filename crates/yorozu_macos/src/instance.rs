@@ -27,8 +27,12 @@ use objc2_foundation::{NSBundle, NSComparisonResult, NSDate, NSString, NSTempora
 /// The longest time between the lock of another process and its entry in the list of
 /// the running apps.
 const START_LIMIT: Duration = Duration::from_secs(10);
-/// The longest time between the last window of an app that quits and the end of its
-/// process. GPUI waits up to 200 ms for the last tasks.
+/// The longest time that this process waits for the end of an app that quits. GPUI waits up
+/// to 200 ms for the last tasks.
+///
+/// The app can also wait some seconds for its servers after its window closed. The limit does
+/// not include the seconds, because a second start always waits for the complete limit.
+/// This process then opens the app that quits, and the app starts again on its own.
 const QUIT_LIMIT: Duration = Duration::from_millis(500);
 const CHECK_INTERVAL: Duration = Duration::from_millis(50);
 
