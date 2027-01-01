@@ -1,6 +1,7 @@
 //! The items of a table and of an index of DynamoDB.
 
 mod changes;
+mod pages;
 mod unclear;
 mod values;
 

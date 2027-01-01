@@ -230,7 +230,9 @@ impl DocumentsTab {
         let field = self.field.as_ref()?;
         let row = self.position(&field.origin.key, cx)?;
         let columns = self.content.columns.list();
-        let column = columns.iter().position(|column| *column == field.column)?;
+        let column = columns
+            .iter()
+            .position(|column| column.is_same(&field.column))?;
         Some((row, column))
     }
 

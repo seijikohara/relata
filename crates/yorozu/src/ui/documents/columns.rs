@@ -61,6 +61,15 @@ impl Column {
         }
     }
 
+    /// Returns whether two columns show the same part of a document. A field can become a key,
+    /// because a new document does not tell which of its fields are the key.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (self.sort_name(), other.sort_name()) {
+            (Some(name), Some(other)) => name == other,
+            _ => self == other,
+        }
+    }
+
     /// Returns whether the column identifies the document.
     pub fn is_key(&self) -> bool {
         matches!(self, Self::Id | Self::Key(_))
@@ -131,13 +140,22 @@ impl Columns {
         })
     }
 
-    /// Adds the fields that identify a document, before its other fields.
+    /// Adds the fields that identify a document, before its other fields. A new document can
+    /// have added a field of the key as another field.
     pub fn add_keys(&mut self, id: &Data) {
         for (name, _) in id.fields().into_iter().flatten() {
-            if self.names.insert(name.clone()) {
-                let end = self.keys().count();
-                self.list.insert(end, Column::Key(name.clone()));
+            if self.keys().any(|key| key == name) {
+                continue;
             }
+            if !self.names.insert(name.clone()) {
+                let is_field = |column: &Column| column.sort_name() == Some(name);
+                match self.list.iter().position(is_field) {
+                    Some(position) => drop(self.list.remove(position)),
+                    None => self.hidden -= 1,
+                }
+            }
+            let end = self.keys().count();
+            self.list.insert(end, Column::Key(name.clone()));
         }
     }
 
@@ -292,6 +310,32 @@ mod tests {
         let mut columns = Columns::new(StoreKind::MongoDb, PlaceKind::Collection);
         columns.add(&document(&["a", "_id"]));
         assert_eq!(columns.list()[0], Column::Key("_id".to_owned()));
+    }
+
+    #[test]
+    fn a_later_key_moves_before_the_other_fields() {
+        let mut columns = Columns::new(StoreKind::DynamoDb, PlaceKind::Table);
+        // A new item in an empty table does not tell which fields are the key.
+        columns.add(&document(&["total", "placed_at", "note", "customer"]));
+        columns.add_keys(&document(&["customer", "placed_at"]));
+        let expected = ["customer", "placed_at", "total", "note"];
+        assert_eq!(titles(&columns), expected);
+        assert!(columns.keys().eq(["customer", "placed_at"]));
+        columns.add_keys(&document(&["customer", "placed_at"]));
+        assert_eq!(titles(&columns), expected);
+    }
+
+    #[test]
+    fn a_later_key_without_a_column_gets_one() {
+        let mut names: Vec<String> = (0..COLUMN_LIMIT).map(|name| name.to_string()).collect();
+        names.push("customer".to_owned());
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut columns = Columns::new(StoreKind::DynamoDb, PlaceKind::Table);
+        columns.add(&document(&names));
+        assert_eq!(columns.hidden(), 1);
+        columns.add_keys(&document(&["customer"]));
+        assert_eq!(titles(&columns)[..2], ["customer", "0"]);
+        assert_eq!(columns.hidden(), 0);
     }
 
     #[test]
