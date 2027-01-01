@@ -22,7 +22,7 @@ use crate::{
     assets::IconName,
     format,
     theme::{BODY, CAPTION},
-    ui::elements::{caption, code},
+    ui::elements::{caption, code, readable},
 };
 
 /// The part of a statement that identifies it in the list.
@@ -178,7 +178,7 @@ pub(in crate::ui) fn render_line(
                         .text_size(BODY)
                         .font_medium()
                         .when(line.tone == Tone::Bad, |this| this.text_color(color))
-                        .child(line.title.clone()),
+                        .child(readable(line.title.clone())),
                 )
                 .when(!line.detail.is_empty(), |this| {
                     this.child(

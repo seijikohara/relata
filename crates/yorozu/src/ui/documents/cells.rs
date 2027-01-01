@@ -23,7 +23,10 @@ use crate::{
     actions::{AcceptCell, CELL_CONTEXT, CancelCell, EditNextCell, EditPreviousCell},
     assets::IconName,
     theme::{BODY, CAPTION, pending_color},
-    ui::grid::{RowMark, menu_anchor, tabular_figures},
+    ui::{
+        elements::readable,
+        grid::{RowMark, header_label, menu_anchor, tabular_figures},
+    },
 };
 
 /// The width that the user can give a column.
@@ -112,7 +115,7 @@ impl Delegate {
                             .text_left()
                             .text_size(CAPTION)
                             .text_color(theme.red)
-                            .child(problem),
+                            .child(readable(problem)),
                     ),
                 )
             }))
@@ -154,7 +157,8 @@ impl TableDelegate for Delegate {
             None => ColumnSort::Default,
         };
         // A property of a node can have the name of a special column.
-        TableColumn::new(index.to_string(), header.column.title().to_owned())
+        let label = header_label(header.column.title(), &header.type_name);
+        TableColumn::new(index.to_string(), label)
             .width(header.width)
             .min_width(px(MINIMUM_WIDTH))
             .p_0()

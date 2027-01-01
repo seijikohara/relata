@@ -29,8 +29,8 @@ use crate::{
     theme::{TITLE, pending_color},
     ui::{
         elements::{
-            announced, banner, caption, empty, empty_rows, icon_button, quiet_icon, reading,
-            status_bar, top_bar,
+            announced, banner, button_caption, caption, empty, empty_rows, icon_button, quiet_icon,
+            readable, reading, status_bar, top_bar,
         },
         grid::tabular_figures,
         keys::{
@@ -231,8 +231,8 @@ impl KeysTab {
                     .tooltip("Change the time until the server deletes the key")
                     .on_click(cx.listener(|this, _, window, cx| this.ask_for_expiry(window, cx))),
             )
-            .children(length.map(|length| caption(length, cx).flex_none()))
-            .children(memory.map(|memory| caption(memory, cx).flex_none()))
+            .children(length.map(|length| button_caption(length, cx).flex_none()))
+            .children(memory.map(|memory| button_caption(memory, cx).flex_none()))
             .into_any_element()
     }
 
@@ -250,7 +250,7 @@ impl KeysTab {
             .flex_1()
             .min_w_0()
             .gap_2()
-            .child(div().flex_1().min_w_0().child(text))
+            .child(div().flex_1().min_w_0().child(readable(text)))
             .child(
                 Button::new("retry-value")
                     .outline()
@@ -345,7 +345,7 @@ impl KeysTab {
         let note = (has_filter && open.next.is_some()).then(|| {
             let read = count(open.items.len(), kind);
             let text = format!("Only the {read} that Yorozu read");
-            caption(text.clone(), cx)
+            button_caption(text.clone(), cx)
                 .id("filter-note")
                 .role(Role::Status)
                 .aria_label(text)
@@ -448,7 +448,7 @@ impl KeysTab {
             .into()
         });
         let text = summary.clone().unwrap_or_default();
-        let summary = summary.map(|summary| caption(summary, cx).min_w_0());
+        let summary = summary.map(|summary| button_caption(summary, cx).min_w_0());
         let end = h_flex()
             .when(is_running, |this| {
                 this.child(Spinner::new().xsmall()).child(

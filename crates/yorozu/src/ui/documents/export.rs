@@ -43,7 +43,7 @@ use crate::{
     theme::BODY,
     ui::{
         dialogs::{Explanation, choice, form},
-        elements::boxed_alert,
+        elements::{boxed_alert, readable},
         notices,
     },
 };
@@ -444,7 +444,7 @@ impl Export {
                     div()
                         .flex_1()
                         .text_size(BODY)
-                        .child(format!("{count} read")),
+                        .child(readable(format!("{count} read"))),
                 )
                 .child(
                     Button::new("stop-export")
@@ -490,8 +490,9 @@ impl Render for Export {
             Field::new()
                 .label_indent(false)
                 .child(keep_types)
-                .description(effect)
+                .description_fn(move |_, _| readable(effect))
         });
+        let explanation = self.kind.explanation(store);
         let formats = choice(
             "format",
             "Format",
@@ -517,7 +518,7 @@ impl Render for Export {
                         Field::new()
                             .label("Format")
                             .child(formats)
-                            .description(self.kind.explanation(store)),
+                            .description_fn(move |_, _| readable(explanation)),
                     )
                     .children(types),
             )
