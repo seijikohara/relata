@@ -27,23 +27,14 @@ use gpui_kit::{
 use yorozu_macos::WindowFrame;
 
 use crate::{
-    assets::Assets,
-    quit::QuitQuestion,
-    secrets::{Keychain, WithEarlier},
-    settings::Settings,
-    store::Store,
-    ui::{Shell, notices},
+    assets::Assets, quit::QuitQuestion, secrets::Keychain, settings::Settings, store::Store,
+    ui::Shell,
 };
 
 /// The folder in Application Support.
 const FOLDER: &str = "Yorozu";
 /// The name of the passwords in the Keychain.
 const KEYCHAIN_SERVICE: &str = "io.github.seijikohara.yorozu";
-/// The name of the app in its first release. The app takes over the data of the
-/// first release, and leaves the old copy unchanged.
-const EARLIER_FOLDER: &str = "Relata";
-/// The identifier of the first release, and the name of its passwords.
-const EARLIER_IDENTIFIER: &str = "io.github.seijikohara.relata";
 
 const WINDOW_SIZE: Size<Pixels> = size(px(1_280.), px(800.));
 pub const MIN_WINDOW_SIZE: Size<Pixels> = size(px(960.), px(600.));
@@ -77,19 +68,12 @@ pub fn run() {
     app.run(move |cx| {
         gpui_kit::init(cx);
         theme::init(cx);
-        yorozu_macos::copy_missing_texts(EARLIER_IDENTIFIER, &[settings::KEY, WindowFrame::KEY]);
         Settings::load(cx);
         actions::init(cx);
-        let mut store = Store::of_app(FOLDER);
-        let taking_over = store.take_over(&Store::of_app(EARLIER_FOLDER));
-        let secrets = Arc::new(WithEarlier::new(
-            Keychain {
-                service: KEYCHAIN_SERVICE,
-            },
-            Keychain {
-                service: EARLIER_IDENTIFIER,
-            },
-        ));
+        let store = Store::of_app(FOLDER);
+        let secrets = Arc::new(Keychain {
+            service: KEYCHAIN_SERVICE,
+        });
         let window = gpui_kit::open_window(window_options(cx), cx, |window, cx| {
             cx.new(|cx| Shell::new(store, secrets, window, cx))
         });
@@ -97,26 +81,11 @@ pub fn run() {
             let (window, shell) = window.await?;
             cx.update(|cx| question.follow(window, &shell, cx));
             show(window, &shell, cx)?;
-            if let Err(error) = taking_over {
-                window.update(cx, |_, window, cx| {
-                    let title = format!("Yorozu cannot copy the connections of {EARLIER_FOLDER}");
-                    notices::show_error(title, explain_copy(&error), window, cx);
-                })?;
-            }
             open_files(files, window, &shell, cx).await
         })
         .detach_and_log_err(cx);
         cx.activate(true);
     });
-}
-
-/// Explains what the user can do if the app could not copy the earlier data.
-fn explain_copy(error: &std::io::Error) -> String {
-    format!(
-        "{error}. Yorozu saves nothing until the copy succeeds. Solve the problem, and open \
-         Yorozu again. To start without the earlier data, rename the folder {EARLIER_FOLDER} in \
-         ~/Library/Application Support."
-    )
 }
 
 /// Shows the window at its previous position, and saves all later positions.

@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use yorozu_core::DEFAULT_LIMIT;
 
 /// The key in the user defaults.
-pub const KEY: &str = "settings";
+const KEY: &str = "settings";
 /// The numbers of rows that the user can select for a page of a table.
 pub const PAGE_SIZES: [usize; 3] = [200, 500, 1_000];
 /// The numbers of rows that the user can select for a result.

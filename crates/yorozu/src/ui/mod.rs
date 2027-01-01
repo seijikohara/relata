@@ -14,7 +14,7 @@ pub mod graph;
 pub mod grid;
 mod history;
 pub mod keys;
-pub(crate) mod notices;
+mod notices;
 pub mod palette;
 pub mod repeats;
 pub mod shell;
