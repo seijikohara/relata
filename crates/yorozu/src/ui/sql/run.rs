@@ -156,7 +156,7 @@ impl SqlTab {
         cx: &mut Context<Self>,
     ) -> bool {
         let Finished {
-            collected,
+            mut collected,
             result,
             time,
         } = finished;
@@ -167,6 +167,11 @@ impl SqlTab {
             .unwrap_or_default();
         let masked = self.mask(text, result.is_err(), cx);
         self.remember(&masked, &collected, elapsed, result.is_err(), time, cx);
+        // The statement failed or stopped before the first row of its last result. An
+        // empty result would mean that the statement found nothing.
+        if result.is_err() {
+            collected.tables.pop_if(|table| table.rows.is_empty());
+        }
         if let Some(engine) = self.engine(cx) {
             // A warning can repeat a value of the statement.
             let notices = collected.notices.iter().map(|notice| Notice {
