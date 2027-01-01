@@ -85,11 +85,11 @@ pub(super) fn credentials(
     let failed = |text: &str| Err(Error::Authentication(text.to_owned()));
     let password = password.map(|password| password.expose_secret().trim());
     let Some(password) = password.filter(|password| !password.is_empty()) else {
-        return failed("Enter the ID of an access key and its secret key.");
+        return failed("Enter the access key ID and the secret access key.");
     };
     if !password.starts_with('{') {
         if user.is_empty() {
-            return failed("Enter the ID of the access key as the user.");
+            return failed("Enter the access key ID.");
         }
         return Ok(Credentials {
             id: user.to_owned(),
@@ -100,8 +100,8 @@ pub(super) fn credentials(
     // The explanation of the parser can contain a part of the secret key.
     let Ok(output) = serde_json::from_str::<ProcessOutput>(password) else {
         return failed(
-            "The JSON of the password does not contain AccessKeyId and SecretAccessKey. Use the \
-             output of aws configure export-credentials.",
+            "The JSON for the secret access key does not contain AccessKeyId and \
+             SecretAccessKey. Use the output of aws configure export-credentials.",
         );
     };
     let end = output.expiration.as_deref();

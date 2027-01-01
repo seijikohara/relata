@@ -31,6 +31,7 @@ use yorozu_core::{
 
 use self::fields::{
     DYNAMO_DB, Texts, accepts_no_sign_in, default_name, password_hint, read_host, shown_host,
+    sources,
 };
 use super::{Dialog, ask_to_discard, choice, form};
 use crate::{
@@ -72,12 +73,12 @@ enum Source {
 const SOURCES: [Source; 4] = [Source::Keychain, Source::Ask, Source::Command, Source::None];
 
 impl Source {
-    fn label(self, texts: &Texts) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
             Self::Keychain => "Keep in the Keychain",
             Self::Ask => "Ask each time",
             Self::Command => "Run a command",
-            Self::None => texts.no_password,
+            Self::None => "No password",
         }
     }
 }
@@ -421,7 +422,8 @@ impl Form {
         {
             self.encryption = encryption;
         }
-        if self.has_automatic_source && !accepts_no_sign_in(kind) {
+        let is_possible = sources(kind).contains(&self.source);
+        if !is_possible || (self.has_automatic_source && !accepts_no_sign_in(kind)) {
             self.source = Source::Keychain;
             self.has_automatic_source = false;
         }

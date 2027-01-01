@@ -189,14 +189,15 @@ impl Form {
 
     fn render_password(&self, texts: &Texts, cx: &mut Context<Self>) -> Field {
         let name = texts.password;
-        let selected = SOURCES.iter().position(|source| *source == self.source);
-        let sources = choice(
+        let sources = sources(self.kind);
+        let selected = sources.iter().position(|source| *source == self.source);
+        let choices = choice(
             "source",
             name,
-            SOURCES.map(|source| source.label(texts)),
+            sources.clone().into_iter().map(Source::label),
             selected,
-            cx.listener(|this, index: &usize, _, cx| {
-                this.source = SOURCES[*index];
+            cx.listener(move |this, index: &usize, _, cx| {
+                this.source = sources[*index];
                 this.has_automatic_source = false;
                 this.forget_results(cx);
             }),
@@ -215,7 +216,7 @@ impl Form {
             .child(
                 v_flex()
                     .gap_1p5()
-                    .child(sources.py_1())
+                    .child(choices.py_1())
                     .children(detail.map(|input| input.small())),
             )
             .when(self.source == Source::Command, |field| {

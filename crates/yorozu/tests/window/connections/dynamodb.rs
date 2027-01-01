@@ -12,8 +12,9 @@ const DYNAMO_DB: usize = 8;
 /// The positions in the choice of the encryption.
 const ENCRYPT_ONLY: usize = 1;
 const OFF: usize = 2;
-/// The position of “Run a command”.
+/// The positions in the choice of the source.
 const COMMAND: usize = 2;
+const NO_PASSWORD: usize = 3;
 /// The field that only the check of the certificate shows.
 const CA_FILE: &str = "File with the certificates";
 
@@ -29,7 +30,7 @@ impl Desk<'_> {
     /// Returns the names of the places for the secret key or the password.
     fn sources(&mut self) -> Vec<String> {
         self.act(|window, _| {
-            let sources = (0_usize..4).map(|index| window.within("source").find(index));
+            let sources = (0_usize..4).filter_map(|index| window.within("source").try_find(index));
             sources
                 .map(|source| source.label().unwrap().to_string())
                 .collect()
@@ -60,15 +61,9 @@ fn the_fields_have_the_words_of_aws(cx: &mut TestAppContext) {
         assert_eq!(desk.example(name), None, "{name}");
     }
 
-    assert_eq!(
-        desk.sources(),
-        [
-            "Keep in the Keychain",
-            "Ask each time",
-            "Run a command",
-            "No secret access key",
-        ]
-    );
+    // Every request needs a key.
+    let sources = ["Keep in the Keychain", "Ask each time", "Run a command"];
+    assert_eq!(desk.sources(), sources);
 
     desk.select_value("source", COMMAND);
     let example = desk.example("Command").unwrap();
@@ -186,6 +181,20 @@ fn the_kind_ends_the_automatic_choice_of_no_password(cx: &mut TestAppContext) {
     desk.paste_url("redis://localhost");
     desk.select_value("kinds", DYNAMO_DB);
     desk.fill_field("Host", "");
+    desk.fill_field("Region", "eu-west-1");
+    desk.click("perform");
+    assert_eq!(desk.last_connection().password, PasswordSource::Keychain);
+}
+
+#[gpui_kit::test]
+fn the_kind_ends_the_choice_of_no_password(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.press("cmd-n");
+    desk.select_value("kinds", REDIS);
+    // The font of the tests is wide, so the dialog cuts the end of the name.
+    let start = point(px(8.), px(8.));
+    desk.act(|window, cx| window.within("source").click_at(NO_PASSWORD, start, cx));
+    desk.select_value("kinds", DYNAMO_DB);
     desk.fill_field("Region", "eu-west-1");
     desk.click("perform");
     assert_eq!(desk.last_connection().password, PasswordSource::Keychain);
