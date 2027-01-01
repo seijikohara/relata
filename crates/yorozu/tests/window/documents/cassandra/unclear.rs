@@ -164,7 +164,10 @@ fn the_text_of_a_new_row_keeps_the_static_values(cx: &mut TestAppContext) {
     edit_a_new_row(cx, |desk| {
         desk.during_the_reading(&[&|window, cx| window.click("edit-document", cx)]);
         assert_eq!(desk.pending_documents(), None);
+        desk.end_notices();
         desk.write_text(r#"{"store": "west", "number": 2, "category": "Maps"}"#);
+        // Nobody else changed the row.
+        assert_eq!(desk.notice_count(), 0);
     });
 }
 

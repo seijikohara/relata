@@ -164,9 +164,29 @@ fn a_copy_from_an_old_index_of_a_data_stream_leaves_the_list(cx: &mut TestAppCon
     assert_eq!(desk.text_of(0, "_index"), ".ds-page-views-000002");
 }
 
-/// A field without an end moves to the document on the server.
+/// An open field and an open text move to the document on the server.
 #[gpui_kit::test]
-fn an_open_field_of_a_new_document_follows_it(cx: &mut TestAppContext) {
+fn the_edit_of_a_new_document_follows_it(cx: &mut TestAppContext) {
+    edit_a_new_document(cx, |desk| {
+        desk.type_during_the_reading("Next");
+        assert_eq!(desk.pending_documents(), None);
+        desk.press("enter");
+    });
+}
+
+/// The alias adds the name of the index, which the text of the user does not contain.
+#[gpui_kit::test]
+fn the_text_of_a_new_document_keeps_its_address(cx: &mut TestAppContext) {
+    edit_a_new_document(cx, |desk| {
+        desk.during_the_reading(&[&|window, cx| window.click("edit-document", cx)]);
+        assert_eq!(desk.pending_documents(), None);
+        desk.write_text(&format!(r#"{{"_id": "{NEW}", "note": "Next"}}"#));
+        assert!(!desk.has_element("accept-value"));
+    });
+}
+
+/// Edits the note of a new document during the check of an unclear end.
+fn edit_a_new_document(cx: &mut TestAppContext, edit: impl FnOnce(&mut Desk<'_>)) {
     let mut desk = Desk::new(cx);
     let server = desk.open_search();
     desk.open_place(SEARCH, &alias());
@@ -182,9 +202,7 @@ fn an_open_field_of_a_new_document_follows_it(cx: &mut TestAppContext) {
     desk.click("close-changes");
     assert!(desk.pending_documents().is_some());
     desk.select_document(0, "note");
-    desk.type_during_the_reading("Next");
-    assert_eq!(desk.pending_documents(), None);
-    desk.press("enter");
+    edit(&mut desk);
     desk.press("cmd-s");
     desk.click("apply-changes");
     assert_eq!(

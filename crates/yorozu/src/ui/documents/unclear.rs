@@ -356,17 +356,18 @@ impl DocumentsTab {
             }),
             Change::Deleted { .. } => return,
         };
-        // The server adds values to a new document, such as the parts of its address and the
-        // static values of its partition. An edit must not remove them. A field keeps all other
-        // values, but the text of the user does not have the added ones.
-        let is_new = matches!(change, Change::Added { .. });
+        // An edit must not remove the values that the server added to a new document.
+        let new = match change {
+            Change::Added { value, .. } => Some(value),
+            _ => None,
+        };
         let earlier = change.key();
         if let Some(field) = &mut self.field
             && field.origin.key == earlier
         {
             field.origin.key = key.clone();
             field.origin.before = Some(before.clone());
-            if is_new {
+            if new.is_some() {
                 field.origin.value = Body::Stored(before.clone());
             }
         }
@@ -374,10 +375,10 @@ impl DocumentsTab {
             && origin.key == earlier
         {
             origin.key = key.clone();
-            origin.before = Some(match is_new {
-                true => Arc::new(own_version(&self.store, &self.place, &before)),
-                false => before,
-            });
+            match new {
+                Some(new) => origin.follow(new, before),
+                None => origin.before = Some(before),
+            }
         }
         self.grid
             .update(cx, |grid, cx| grid.rename(&earlier, key, cx));

@@ -32,6 +32,43 @@ pub(super) struct Origin {
     pub value: Body,
     /// The document in the database, or `None` for a new one.
     pub before: Option<Arc<Document>>,
+    /// The names of the values that the server added to a new document while its text was open,
+    /// such as the parts of its address and the static values of its partition.
+    pub added: Vec<String>,
+}
+
+impl Origin {
+    /// Follows a new document that the server has now.
+    pub fn follow(&mut self, new: &Data, stored: Arc<Document>) {
+        let has_value = |name: &str| new.get(name).is_some_and(|value| *value != Data::Null);
+        let fields = stored.fields().iter();
+        let added = fields.filter(|(name, value)| *value != Data::Null && !has_value(name));
+        self.added = added.map(|(name, _)| name.clone()).collect();
+        self.before = Some(stored);
+    }
+
+    /// Adds the values of the server to the text of a new document, unless the user wrote other
+    /// ones. The text does not have them, because the user opened it before the server had the
+    /// document.
+    pub fn with_added(&self, mut value: Data) -> Data {
+        let (Some(before), Data::Object(fields)) = (&self.before, &mut value) else {
+            return value;
+        };
+        let stored = before.fields().iter().enumerate();
+        for (position, (name, stored)) in stored.filter(|(_, (name, _))| self.added.contains(name))
+        {
+            let written = fields.iter().position(|(other, _)| other == name);
+            match written.map(|index| &mut fields[index].1) {
+                None => fields.insert(position.min(fields.len()), (name.clone(), stored.clone())),
+                // The user wrote the null before the server had the document.
+                Some(own) if *own == Data::Null && self.value.get(name) == Some(own) => {
+                    *own = stored.clone();
+                }
+                Some(_) => {}
+            }
+        }
+        value
+    }
 }
 
 impl DocumentsTab {
@@ -41,6 +78,7 @@ impl DocumentsTab {
             key: row.key.clone(),
             value: row.value.clone(),
             before: self.stored(&row.key),
+            added: Vec::new(),
         }
     }
 
@@ -448,5 +486,75 @@ impl DocumentsTab {
             ReviewEvent::Discarded => self.discard_pending(window, cx),
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(text: &str) -> Data {
+        Data::parse(text).unwrap()
+    }
+
+    /// Opens the text of a new row, and edits it after the server has the row.
+    fn edit(opened: &str, text: &str) -> Data {
+        let new = data(opened);
+        let mut origin = Origin {
+            key: Key::New(1),
+            value: Body::Changed(new.clone().into()),
+            before: None,
+            added: Vec::new(),
+        };
+        let stored = data(r#"{"id": 1, "city": "Osaka", "note": null, "name": "Books"}"#);
+        let stored = Document {
+            id: data("1"),
+            value: stored,
+            version: None,
+        };
+        origin.follow(&new, stored.into());
+        origin.with_added(data(text))
+    }
+
+    #[test]
+    fn a_text_gets_the_values_that_the_server_added() {
+        let opened = r#"{"id": 1, "note": null, "name": "Books"}"#;
+        for (text, edited) in [
+            (
+                r#"{"id": 1, "note": null, "name": "Maps"}"#,
+                r#"{"id": 1, "city": "Osaka", "note": null, "name": "Maps"}"#,
+            ),
+            // The user removed a field and a null.
+            (r#"{"id": 1}"#, r#"{"id": 1, "city": "Osaka"}"#),
+            // The user wrote another value.
+            (
+                r#"{"id": 1, "name": "Books", "city": "Nara"}"#,
+                r#"{"id": 1, "name": "Books", "city": "Nara"}"#,
+            ),
+            (
+                r#"{"id": 1, "name": "Books", "city": null}"#,
+                r#"{"id": 1, "name": "Books", "city": null}"#,
+            ),
+        ] {
+            assert_eq!(edit(opened, text), data(edited), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_null_of_a_new_row_is_no_value() {
+        let opened = r#"{"id": 1, "city": null, "name": "Books"}"#;
+        for (text, edited) in [
+            (
+                r#"{"id": 1, "city": null, "name": "Maps"}"#,
+                r#"{"id": 1, "city": "Osaka", "name": "Maps"}"#,
+            ),
+            (r#"{"id": 1}"#, r#"{"id": 1, "city": "Osaka"}"#),
+            (
+                r#"{"id": 1, "city": "Nara"}"#,
+                r#"{"id": 1, "city": "Nara"}"#,
+            ),
+        ] {
+            assert_eq!(edit(opened, text), data(edited), "{text}");
+        }
     }
 }
