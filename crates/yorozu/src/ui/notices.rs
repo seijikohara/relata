@@ -3,16 +3,17 @@
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{
-    App, SharedString, Window,
+    App, IntoElement as _, ParentElement as _, Rems, SharedString, Styled as _, Window,
     component::{
-        Sizable as _, WindowExt as _,
+        Sizable as _, StyledExt as _, WindowExt as _,
         button::Button,
         notification::{Notification, NotificationType},
+        v_flex,
     },
-    px,
+    div, px, rems,
 };
 
-use super::elements::code;
+use super::elements::{code, readable};
 use crate::theme::CAPTION;
 
 /// The time that a message with a command stays visible.
@@ -21,6 +22,8 @@ const COMMAND_TIME: Duration = Duration::from_secs(8);
 const MESSAGE_LIMIT: usize = 240;
 const LINE_LIMIT: usize = 3;
 const DETAILS_WIDTH: f32 = 640.;
+/// The height of a line in the component `Notification`.
+const LINE_HEIGHT: Rems = rems(1.25);
 
 /// The label of the command that restores the content before the last changes.
 const UNDO: &str = "Undo…";
@@ -164,21 +167,28 @@ fn with_command(
 }
 
 fn notice(kind: NotificationType, title: impl Into<SharedString>, message: String) -> Notification {
-    let notice = Notification::new()
+    let message = (!message.is_empty()).then(|| message.into());
+    notification(Some(title.into()), message)
         .id::<Notice>()
         .with_type(kind)
-        .title(title);
-    if message.is_empty() {
-        notice
-    } else {
-        notice.message(message)
-    }
+}
+
+/// Returns a message whose texts VoiceOver reads. The component `Notification` shows its own
+/// title and its own message in the same way, but as plain strings.
+pub fn notification(title: Option<SharedString>, message: Option<SharedString>) -> Notification {
+    Notification::new().content(move |_, _, _| {
+        let line = || div().text_sm().line_height(LINE_HEIGHT);
+        let title = title.clone().map(|title| readable(title));
+        let message = message.clone().map(|message| readable(message));
+        v_flex()
+            .children(title.map(|title| line().font_semibold().child(title)))
+            .children(message.map(|message| line().child(message)))
+            .into_any_element()
+    })
 }
 
 /// Shows a complete message.
 fn show_details(title: SharedString, message: SharedString, window: &mut Window, cx: &mut App) {
-    use gpui_kit::{ParentElement as _, Styled as _};
-
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .title(title.clone())

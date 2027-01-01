@@ -13,7 +13,6 @@ use gpui_kit::{
         alert::AlertVariant,
         button::{Button, ButtonVariants as _},
         dialog::DialogEntrance,
-        form::Field,
         h_flex,
         input::{Input, InputState},
         spinner::Spinner,
@@ -33,8 +32,8 @@ use crate::{
     format,
     theme::BODY,
     ui::{
-        dialogs::{Explanation, choice, form, input_field},
-        elements::boxed_alert,
+        dialogs::{Explanation, choice, explain, form, input_field, named_field},
+        elements::{boxed_alert, readable},
         notices,
     },
 };
@@ -279,12 +278,10 @@ impl Export {
             let control = control.clone();
             return buttons
                 .child(Spinner::new().small())
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(BODY)
-                        .child(format!("{} written", format::count(*count as usize, "row"))),
-                )
+                .child(div().flex_1().text_size(BODY).child(readable(format!(
+                    "{} written",
+                    format::count(*count as usize, "row")
+                ))))
                 .child(
                     Button::new("stop-export")
                         .outline()
@@ -329,12 +326,11 @@ impl Render for Export {
             .child(Explanation(self.request.explanation.clone()))
             .child(
                 form()
-                    .child(
-                        Field::new()
-                            .label("Format")
-                            .child(formats)
-                            .description(self.kind.explanation()),
-                    )
+                    .child(explain(
+                        named_field("Format").child(formats),
+                        "format-explanation",
+                        self.kind.explanation(),
+                    ))
                     .child(
                         input_field("Name of the table", Input::new(&self.table))
                             .visible(needs_name),

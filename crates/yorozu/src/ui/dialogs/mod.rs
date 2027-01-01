@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_kit::{
     App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, Pixels, Rems, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled as _, Window,
+    StatefulInteractiveElement, Styled as _, TestSupportExt as _, Window,
     component::{
         Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -23,6 +23,7 @@ use gpui_kit::{
     px, relative, rems,
 };
 
+use super::elements::readable;
 use crate::theme::BODY;
 
 const WIDTH: f32 = 480.;
@@ -228,7 +229,7 @@ impl RenderOnce for Explanation {
         div()
             .text_size(BODY)
             .line_height(relative(1.5))
-            .child(self.0)
+            .child(readable(self.0))
     }
 }
 
@@ -237,12 +238,29 @@ pub fn form() -> Form {
     Form::new().large().label_text_size(BODY)
 }
 
-/// Shows an input below its name. VoiceOver also reads the name.
+/// Returns a field with a name that VoiceOver reads.
+pub fn named_field(name: impl Into<SharedString>) -> Field {
+    let name = name.into();
+    Field::new().label_fn(move |_, _| readable(name.clone()))
+}
+
+/// Adds an explanation that VoiceOver reads below a field.
+pub fn explain(field: Field, id: &'static str, text: impl Into<SharedString>) -> Field {
+    let text = text.into();
+    field.description_fn(move |_, _| {
+        div()
+            .id(id)
+            .role(Role::Label)
+            .aria_label(text.clone())
+            .test_support()
+            .child(text.clone())
+    })
+}
+
+/// Shows an input below its name. The input also has the name for VoiceOver.
 pub fn input_field(name: impl Into<SharedString>, input: Input) -> Field {
     let name = name.into();
-    Field::new()
-        .label(name.clone())
-        .child(input.aria_label(name))
+    named_field(name.clone()).child(input.aria_label(name))
 }
 
 /// Shows a choice between a few values. `name` is for VoiceOver.

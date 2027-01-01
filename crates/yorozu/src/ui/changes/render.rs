@@ -25,7 +25,10 @@ use crate::{
     theme::{BODY, CAPTION, pending_color},
     ui::{
         dialogs::{protection, review_height},
-        elements::{alert, banner, caption, code_editor, copy, icon_button, tag},
+        elements::{
+            alert, banner, button_caption, button_tag, caption, code_editor, copy, icon_button,
+            readable,
+        },
     },
 };
 
@@ -109,6 +112,12 @@ fn kind_name(kind: ChangeKind) -> &'static str {
     }
 }
 
+/// Returns the number of the parts that the list does not show.
+fn hidden_parts(description: &Description) -> Option<String> {
+    let hidden = description.fields.len().saturating_sub(SHOWN_FIELDS);
+    (hidden > 0).then(|| format!("and {}", format::count(hidden, "more part")))
+}
+
 /// Describes a change for VoiceOver.
 fn label(description: &Description, lines: &[Line], problem: Option<&str>) -> String {
     let mut label = format!("{} {}", kind_name(description.kind), description.title);
@@ -124,8 +133,12 @@ fn label(description: &Description, lines: &[Line], problem: Option<&str>) -> St
             label.push_str(&format!(". {}", now.text()));
         }
     }
-    if let Some(problem) = problem {
-        label.push_str(&format!("\n{problem}"));
+    for text in hidden_parts(description)
+        .as_deref()
+        .into_iter()
+        .chain(problem)
+    {
+        label.push_str(&format!("\n{text}"));
     }
     label
 }
@@ -189,7 +202,6 @@ impl<S: Subject> Review<S> {
         let current = conflict.and_then(|conflict| conflict.current.as_ref().ok());
         let problem = conflict.and_then(problem);
         let lines = lines(description, current);
-        let hidden = description.fields.len().saturating_sub(SHOWN_FIELDS);
         v_flex()
             .id(("change", index))
             .role(Role::ListItem)
@@ -210,7 +222,7 @@ impl<S: Subject> Review<S> {
                 h_flex()
                     .gap_2()
                     .text_size(BODY)
-                    .child(tag(kind_name(description.kind), color))
+                    .child(button_tag(kind_name(description.kind), color))
                     .child(
                         div()
                             .min_w_0()
@@ -220,10 +232,7 @@ impl<S: Subject> Review<S> {
                     ),
             )
             .children(lines.iter().map(|line| render_line(line, cx)))
-            .when(hidden > 0, |this| {
-                let count = format::count(hidden, "more part");
-                this.child(caption(format!("and {count}"), cx))
-            })
+            .children(hidden_parts(description).map(|text| button_caption(text, cx)))
             .children(problem.map(|problem| {
                 div()
                     .text_size(CAPTION)
@@ -278,7 +287,7 @@ impl<S: Subject> Review<S> {
         let notes = self.plan.notes.iter().enumerate();
         let notes: Vec<_> = notes
             .map(|(index, note)| {
-                caption(note.clone(), cx)
+                button_caption(note.clone(), cx)
                     .id(("plan-note", index))
                     .role(Role::Status)
                     .aria_label(note.clone())
@@ -309,7 +318,7 @@ impl<S: Subject> Review<S> {
                     .flex_1()
                     .p_3()
                     .text_size(BODY)
-                    .child(NO_COMMANDS)
+                    .child(readable(NO_COMMANDS))
                     .into_any_element()
             } else {
                 let editor = code_editor(&self.editor)

@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _,
+    Styled as _,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar,
         button::{Button, ButtonVariants as _},
@@ -11,7 +11,10 @@ use gpui_kit::{
     div,
 };
 
-use super::Shell;
+use super::{
+    Shell,
+    elements::{caption, readable},
+};
 use crate::{
     actions::{
         ShowCommands, ShowHistory, ToggleProtection, ToggleSidebar, WINDOW_CONTEXT, dispatch,
@@ -19,7 +22,7 @@ use crate::{
     assets::IconName,
     model::Entry,
     settings::Settings,
-    theme::{BODY, CAPTION, TITLE_BAR_HEIGHT, connection_color, protected_color},
+    theme::{BODY, TITLE_BAR_HEIGHT, connection_color, protected_color},
 };
 
 impl Shell {
@@ -86,7 +89,6 @@ fn sidebar_button(cx: &App) -> impl IntoElement + use<> {
 }
 
 fn connection_name(entry: &Entry, cx: &App) -> AnyElement {
-    let theme = cx.theme();
     h_flex()
         .min_w_0()
         .gap_2()
@@ -103,16 +105,9 @@ fn connection_name(entry: &Entry, cx: &App) -> AnyElement {
                 .truncate()
                 .text_size(BODY)
                 .font_semibold()
-                .child(entry.saved.name.clone()),
+                .child(readable(entry.saved.name.clone())),
         )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(CAPTION)
-                .text_color(theme.muted_foreground)
-                .child(SharedString::from(entry.saved.address())),
-        )
+        .child(caption(entry.saved.address(), cx).min_w_0().truncate())
         .into_any_element()
 }
 

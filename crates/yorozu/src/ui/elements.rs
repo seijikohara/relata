@@ -16,7 +16,7 @@ use gpui_kit::{
         },
         h_flex,
         input::{Editor, EditorState},
-        notification::{Notification, NotificationType},
+        notification::NotificationType,
         scroll::ScrollableElement as _,
         spinner::Spinner,
         status_bar::StatusBar,
@@ -28,7 +28,7 @@ use gpui_kit::{
     div, px, relative, rems,
 };
 
-use super::grid::tabular_figures;
+use super::{grid::tabular_figures, notices};
 use crate::{
     actions::{ReviewChanges, WINDOW_CONTEXT},
     assets::IconName,
@@ -511,10 +511,9 @@ pub fn copy(text: impl Into<String>, name: &str, window: &mut Window, cx: &mut A
     struct Copied;
     cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
     window.push_notification(
-        Notification::new()
+        notices::notification(None, Some(format!("Copied {name}").into()))
             .id::<Copied>()
-            .with_type(NotificationType::Success)
-            .message(format!("Copied {name}")),
+            .with_type(NotificationType::Success),
         cx,
     );
 }
