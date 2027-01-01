@@ -153,7 +153,7 @@ impl KeysTab {
     }
 
     fn render_titles(&self, cx: &mut Context<Self>) -> AnyElement {
-        let title = |text: &'static str| caption(text, cx).font_medium();
+        let title = |text: &'static str| caption(text, cx).id(text).font_medium();
         h_flex()
             .flex_none()
             .gap_1p5()

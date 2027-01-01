@@ -211,7 +211,12 @@ fn columns(structure: &TableStructure, cx: &App) -> AnyElement {
                 .gap_1p5()
                 .font_medium()
                 .child(mark)
-                .child(readable(column.name.clone()).flex_1().min_w_0());
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(readable(column.name.clone())),
+                );
             TableRow::new()
                 .child(name)
                 .child(fact(column.type_name.to_lowercase(), 2.5).text_color(muted))
@@ -268,7 +273,7 @@ fn reference_row(key: &ForeignKey, cx: &App) -> TableRow {
                 .flex_basis(relative(4.))
                 .gap_2()
                 .child(arrow.text_color(muted))
-                .child(readable(target).flex_1().min_w_0()),
+                .child(div().flex_1().min_w_0().child(readable(target))),
         )
         .child(fact(actions, 3.).text_color(muted))
 }

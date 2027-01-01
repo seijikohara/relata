@@ -392,6 +392,7 @@ impl GraphView {
             .map(|(number, (label, count))| {
                 let color = label_color(Some(number), cx);
                 h_flex()
+                    .id(("label", number))
                     .gap_2()
                     .child(
                         div()

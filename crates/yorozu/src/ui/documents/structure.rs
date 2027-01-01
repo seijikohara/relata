@@ -192,7 +192,7 @@ fn heading(text: &str) -> impl IntoElement + use<> {
 fn render_listing(index: usize, listing: &Listing, cx: &App) -> AnyElement {
     let hidden = listing.rows.len().saturating_sub(SHOWN_ROWS);
     let titles = listing.columns.iter().map(|title| {
-        let title = readable(title.clone()).flex_1().min_w_0();
+        let title = div().flex_1().min_w_0().child(readable(title.clone()));
         TableHead::new().min_w_0().child(title)
     });
     let header = TableHeader::new().child(TableRow::new().children(titles));

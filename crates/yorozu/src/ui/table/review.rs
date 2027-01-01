@@ -486,6 +486,7 @@ impl Review {
             .filter(|cell| change.kind != ChangeKind::Insert || cell.after.is_some())
             .map(|cell| render_cell(change.kind, cell, failure, cx));
         v_flex()
+            .id(("change", index))
             .gap_1()
             .px_3()
             .py_2()

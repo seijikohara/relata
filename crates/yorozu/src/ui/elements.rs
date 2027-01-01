@@ -1,10 +1,11 @@
 //! Small elements that several parts of the window share.
 
+use std::panic::Location;
+
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, RenderOnce, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Window,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, Hsla, InteractiveElement,
+    Interactivity, IntoElement, ParentElement as _, Pixels, Rems, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled as _, TestSupportExt as _, Text, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::{Alert, AlertVariant},
@@ -44,11 +45,68 @@ const BAR_PADDING: Pixels = px(13.);
 /// The distance in a bar below a list or an editor with a smaller padding.
 pub const NARROW_BAR_PADDING: Pixels = px(9.);
 
+/// Creates a text that VoiceOver reads, unless the text is empty. GPUI creates no accessibility
+/// node for a plain string.
+///
+/// The place of the call identifies the text. A call that runs several times needs a parent
+/// with a different ID each time. The functions below that show a text have the same rule.
+#[track_caller]
+pub fn readable(text: impl Into<SharedString>) -> Text {
+    let text = text.into();
+    if text.is_empty() {
+        Text::new_inaccessible(text)
+    } else {
+        Text::new(ElementId::CodeLocation(*Location::caller()), text)
+    }
+}
+
+/// Gives a button a description for VoiceOver.
+pub trait Described {
+    /// Sets the text that VoiceOver reads after the name.
+    fn accessibility_description(self, description: impl Into<SharedString>) -> Self;
+}
+
+impl Described for Button {
+    fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        // The button of the library has no such method. Its tooltip also sets the
+        // description, but the tooltip is visible.
+        struct Node<'a>(&'a mut Button);
+
+        impl InteractiveElement for Node<'_> {
+            fn interactivity(&mut self) -> &mut Interactivity {
+                self.0.interactivity()
+            }
+        }
+
+        impl StatefulInteractiveElement for Node<'_> {}
+
+        Node(&mut self).aria_description(description);
+        self
+    }
+}
+
+/// Returns the description of an element that opens and closes. macOS has no attribute for
+/// `aria_expanded`, so VoiceOver reads only a text.
+pub fn open_state(is_open: bool) -> &'static str {
+    if is_open { "Expanded" } else { "Collapsed" }
+}
+
 /// Shows text in the font for code.
+#[track_caller]
 pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .font_family(cx.theme().mono_font_family.clone())
-        .child(text.into())
+    code_style(cx).child(readable(text))
+}
+
+/// Creates a [`code`] inside an element with a name, such as a button or a row.
+///
+/// VoiceOver reads only the name and the description of such an element. The caller adds the
+/// text to one of them.
+pub fn button_code(text: impl Into<SharedString>, cx: &App) -> Div {
+    code_style(cx).child(text.into())
+}
+
+fn code_style(cx: &App) -> Div {
+    div().font_family(cx.theme().mono_font_family.clone())
 }
 
 /// Shows an editor for code.
@@ -60,11 +118,21 @@ pub fn code_editor(state: &Entity<EditorState>) -> Editor {
 }
 
 /// Shows secondary information.
+#[track_caller]
 pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    caption_style(cx).child(readable(text))
+}
+
+/// Creates a [`caption`] inside an element with a name, such as a button or a row. The caller
+/// adds the text to the name or to the description.
+pub fn button_caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    caption_style(cx).child(text.into())
+}
+
+fn caption_style(cx: &App) -> Div {
     div()
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
-        .child(text.into())
 }
 
 /// Shows an icon in the color of secondary information.
@@ -75,14 +143,25 @@ pub fn quiet_icon(icon: IconName, cx: &App) -> Icon {
 }
 
 /// Shows a short state, such as "Protected".
+#[track_caller]
 pub fn tag(text: impl Into<SharedString>, color: Hsla) -> Tag {
+    tag_with(readable(text), color)
+}
+
+/// Creates a [`tag`] inside an element with a name, such as a button or a row. The caller adds
+/// the text to the name or to the description.
+pub fn button_tag(text: impl Into<SharedString>, color: Hsla) -> Tag {
+    tag_with(text.into(), color)
+}
+
+fn tag_with(text: impl IntoElement, color: Hsla) -> Tag {
     Tag::custom(color.opacity(0.08), color, color.opacity(0.4))
         .small()
         .flex_none()
         .max_w_64()
         .overflow_hidden()
         .text_size(CAPTION)
-        .child(div().min_w_0().truncate().child(text.into()))
+        .child(div().min_w_0().truncate().child(text))
 }
 
 /// Explains in the middle of a page why the page is empty, or what the user can do.
@@ -137,6 +216,7 @@ pub fn empty_title(title: impl Into<SharedString>) -> EmptyTitle {
     let heading = div()
         .id(title.clone())
         .role(Role::Heading)
+        .aria_label(title.clone())
         .test_support()
         .child(title);
     EmptyTitle::new().text_size(TITLE).child(heading)
@@ -144,7 +224,7 @@ pub fn empty_title(title: impl Into<SharedString>) -> EmptyTitle {
 
 /// Returns the explanation of an area without content.
 pub fn empty_description(text: impl Into<SharedString>) -> EmptyDescription {
-    let text = div().id("explanation").test_support().child(text.into());
+    let text = div().id("explanation").test_support().child(readable(text));
     EmptyDescription::new().text_size(BODY).child(text)
 }
 
@@ -181,21 +261,16 @@ pub fn facts(
 
 /// Returns a cell with a text. A long text continues on the next line. `weight` is the part of
 /// the row, compared with the other cells.
+#[track_caller]
 pub fn fact(text: impl Into<SharedString>, weight: f32) -> TableCell {
     TableCell::new()
         .min_w_0()
         .flex_basis(relative(weight))
-        .child(readable(text).flex_1().min_w_0())
-}
-
-/// Shows a text that VoiceOver reads. GPUI does not tell VoiceOver about other texts.
-pub fn readable(text: impl Into<SharedString>) -> Stateful<Div> {
-    let text = text.into();
-    let element = div().id("text").role(Role::Label);
-    element.aria_value(text.clone()).child(text)
+        .child(div().flex_1().min_w_0().child(readable(text)))
 }
 
 /// Shows that a page reads its content. The component `Spinner` has no text.
+#[track_caller]
 pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
     h_flex()
         .size_full()
@@ -205,7 +280,7 @@ pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_size(BODY)
         .text_color(cx.theme().muted_foreground)
         .child(Spinner::new().small())
-        .child(text.into())
+        .child(readable(text))
 }
 
 /// Shows an important state above the content of a page. The text must also name the state.
@@ -409,6 +484,7 @@ pub fn header(title: impl Into<SharedString>, cx: &App) -> Div {
             div()
                 .id(title.clone())
                 .role(Role::Heading)
+                .aria_label(title.clone())
                 .text_size(BODY)
                 .font_semibold()
                 .child(title),

@@ -29,7 +29,7 @@ use crate::{
     theme::{BODY, CAPTION, connection_color, pending_color},
     ui::{
         changes::period,
-        elements::{caption, quiet_icon, tag},
+        elements::{button_caption, quiet_icon, tag},
         keys::{
             KeysTab,
             scan::now,
@@ -218,8 +218,12 @@ impl KeysTab {
                     "key-rows",
                     self.rows.len(),
                     cx.processor(move |this, range: Range<usize>, _, cx| {
+                        let cursor = this.cursor_position();
                         range
-                            .map(|position| this.render_row(position, has_focus, cx))
+                            .map(|position| {
+                                let is_cursor = cursor == Some(position);
+                                this.render_row(position, is_cursor, has_focus, cx)
+                            })
                             .collect()
                     }),
                 )
@@ -231,13 +235,20 @@ impl KeysTab {
             .into_any_element()
     }
 
-    fn render_row(&self, position: usize, has_focus: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Shows a row. A new key and an ended key can have the same name, so the position selects
+    /// the row of the cursor.
+    fn render_row(
+        &self,
+        position: usize,
+        is_cursor: bool,
+        has_focus: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(row) = self.rows.get(position) else {
             return div().into_any_element();
         };
         let id = self.row_id(row);
         let is_selected = self.selection.contains(&id);
-        let is_cursor = self.selection.cursor() == Some(&id);
         let (content, label, depth, is_open) = self.render_row_content(row, cx);
         let theme = cx.theme();
         let border = if is_cursor && has_focus {
@@ -337,7 +348,7 @@ impl KeysTab {
                             .font_medium()
                             .child(name.clone()),
                     )
-                    .child(caption(count.clone(), cx).flex_none());
+                    .child(button_caption(count.clone(), cx).flex_none());
                 return (
                     content.into_any_element(),
                     format!("{name}, {count}"),
@@ -386,7 +397,7 @@ impl KeysTab {
             label.push_str(&part);
         }
         let column = |width: f32, text: Option<String>| {
-            caption(text.unwrap_or_default(), cx)
+            button_caption(text.unwrap_or_default(), cx)
                 .flex_none()
                 .w(px(width))
                 .text_right()

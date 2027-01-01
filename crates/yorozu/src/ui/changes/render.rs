@@ -327,7 +327,12 @@ impl<S: Subject> Review<S> {
                     .border_color(border)
                     .children(self.note.clone().map(|note| caption(note, cx)))
                     .children(notes)
-                    .children(explanations.into_iter().map(|text| caption(text, cx))),
+                    .children(
+                        explanations
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, text)| caption(text, cx).id(("explanation", index))),
+                    ),
             )
             .into_any_element()
     }
