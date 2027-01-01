@@ -32,7 +32,7 @@ pub(super) struct Draft {
     /// The change as a statement.
     command: String,
     /// Equal for two changes of the same item. The text is empty if the key is unknown.
-    identity: String,
+    pub identity: String,
     /// The number of bytes that the change needs in a request. It is never too small.
     size: usize,
 }
@@ -117,11 +117,20 @@ pub(super) fn document(item: Data, keys: &[String]) -> Document {
     }
 }
 
-fn key_fields(item: &Data, keys: &[String]) -> Fields {
+pub(super) fn key_fields(item: &Data, keys: &[String]) -> Fields {
     let fields = keys
         .iter()
         .filter_map(|name| Some((name.clone(), item.get(name)?.clone())));
     fields.collect()
+}
+
+/// Returns a text that is equal for two keys of the same item.
+pub(super) fn identity(key: &Fields) -> String {
+    let values = key.iter().map(|(_, value)| match value {
+        Data::Number(number) => significant(number).unwrap_or_else(|_| number.clone()),
+        value => value.to_text(),
+    });
+    values.collect::<Vec<_>>().join(" ")
 }
 
 fn subject(key: &Fields) -> String {
@@ -305,14 +314,10 @@ impl Draft {
     }
 
     fn new(request: Value, key: &Fields, command: String, item_size: usize) -> Self {
-        let identity = key.iter().map(|(_, value)| match value {
-            Data::Number(number) => significant(number).unwrap_or_else(|_| number.clone()),
-            value => value.to_text(),
-        });
         Self {
             subject: subject(key),
             size: request.to_string().len() + item_size,
-            identity: identity.collect::<Vec<_>>().join(" "),
+            identity: identity(key),
             request,
             command,
         }

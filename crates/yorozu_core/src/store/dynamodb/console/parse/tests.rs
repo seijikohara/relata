@@ -95,6 +95,11 @@ fn a_wrong_command_has_a_position() {
         ("Scan {'a': 1}", "'"),
         ("Scan {\"a\": \"b}", "\""),
         ("Scan {\"a\": {}", ""),
+        // The parser of JSON has a private form for a number.
+        (
+            "Scan {\"$serde_json::private::Number\": /* é */ \"1\"} -- a",
+            "{\"$serde_json::private::Number\": /* é */ \"1\"}",
+        ),
     ] {
         let problem = parse(text).unwrap_err();
         assert_eq!(&text[problem.range.clone()], part, "{text}: {problem:?}");

@@ -3,10 +3,14 @@
 use std::ops::Range;
 
 use hyper::StatusCode;
+use secrecy::ExposeSecret as _;
 use serde_json::Value;
 
-use super::table::{list_at, text_at};
-use crate::{Access, Error, ServerError};
+use super::{
+    sign::Credentials,
+    table::{list_at, text_at},
+};
+use crate::{Access, Error, ServerError, store::mask::MASK};
 
 /// The codes for an access key that the server does not accept.
 const SIGN_IN: [&str; 7] = [
@@ -45,6 +49,9 @@ const TRANSACTION: &str = "TransactionCanceledException";
 const NO_REASON: &str = "None";
 /// The parts of the explanations for a wrong time.
 const WRONG_TIME: [&str; 2] = ["Signature expired", "Signature not yet current"];
+/// The start of the text that the server signed. It repeats the headers of the request with the
+/// token, and it does not help the user.
+const SIGNED_TEXT: &str = "The Canonical String for this request should have been";
 
 /// An answer with an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +116,27 @@ impl Rejection {
                 })
                 .collect(),
         }
+    }
+
+    /// Removes the secrets of the request from the explanations.
+    pub fn without_secrets(mut self, credentials: &Credentials) -> Self {
+        // The token can contain the secret key.
+        let secrets = [credentials.token.as_ref(), Some(&credentials.secret)];
+        let secrets = secrets.into_iter().flatten();
+        let secrets: Vec<&str> = secrets
+            .map(|secret| secret.expose_secret())
+            .filter(|secret| !secret.is_empty())
+            .collect();
+        let reasons = self.reasons.iter_mut().map(|reason| &mut reason.message);
+        for text in reasons.chain([&mut self.message]) {
+            if let Some(start) = text.find(SIGNED_TEXT) {
+                text.truncate(start);
+            }
+            for secret in &secrets {
+                *text = text.replace(secret, MASK);
+            }
+        }
+        self
     }
 
     /// Returns whether the server does not accept the access key.

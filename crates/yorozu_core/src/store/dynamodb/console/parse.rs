@@ -176,7 +176,12 @@ fn operation(text: &str, command: &Command) -> Result<Parsed, SyntaxProblem> {
 fn object(content: &Content) -> Result<Value, SyntaxProblem> {
     let text = content.text.as_str();
     let error = match serde_json::from_str::<Value>(text) {
-        Ok(value) => return Ok(value),
+        Ok(value) if value.is_object() => return Ok(value),
+        // The parser of JSON reads an object with a private name as a number.
+        Ok(_) => {
+            let end = content.source(text.trim_end().len());
+            return Err(problem("The body is not an object", content.source(0)..end));
+        }
         Err(error) => error,
     };
     // The parser of the app explains most problems in its own words. It also accepts texts that

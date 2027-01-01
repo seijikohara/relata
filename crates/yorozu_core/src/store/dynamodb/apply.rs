@@ -1,12 +1,35 @@
 //! Sends the changes in as few requests as possible.
 
+use std::cell::Cell;
+
 use super::{
     ChangeReport, DocumentChange, DynamoStore, Permit, Place,
     changes::{self, Draft, batches, drafts, undo},
+    compare::Deletion,
     failure::Rejection,
     request::Write,
+    work::Work,
 };
 use crate::{Access, Control, Error, ServerError};
+
+/// What the server performed. The value stays after a cancellation of the work.
+#[derive(Debug, Default)]
+struct Progress {
+    /// The number of complete requests.
+    sent: Cell<usize>,
+    /// Whether the server can have a request without an answer.
+    is_waiting: Cell<bool>,
+    /// The position of the change that caused the failure.
+    refused: Cell<Option<usize>>,
+}
+
+/// A change with its position among all changes.
+#[derive(Clone, Copy, Debug)]
+struct Part<'a> {
+    position: usize,
+    draft: &'a Draft,
+    change: &'a DocumentChange,
+}
 
 impl DynamoStore {
     /// Performs the changes, and stops at the first request that fails.
@@ -18,73 +41,121 @@ impl DynamoStore {
         control: &Control,
     ) -> Result<ChangeReport<DocumentChange>, Error> {
         changes::check_place(place)?;
-        self.api.run(control, Access::Write, async |work| {
-            let (table, _) = work.describe(place.name()).await?;
-            let keys = table.key_names();
-            let drafts = drafts(place, &keys, changes)?;
-            let batches = batches(&drafts);
-            let mut failure = None;
-            let mut sent = 0;
+        let name = place.name();
+        let (table, _) = self.api.run(control, Access::Read, async |work| {
+            work.describe(name).await
+        })?;
+        let keys = table.key_names();
+        let drafts = drafts(place, &keys, changes)?;
+        let batches = batches(&drafts);
+        let progress = Progress::default();
+        let result = self.api.run(control, Access::Write, async |work| {
             for batch in &batches {
-                let batch: Vec<&Draft> = batch
-                    .iter()
-                    .filter_map(|&index| drafts[index].as_ref())
-                    .collect();
-                let requests: Vec<_> = batch.iter().map(|draft| &draft.request).collect();
-                let result = match Write::transaction(&requests, permit) {
-                    Ok(request) => work.write(&request).await,
-                    Err(error) => Err(error),
-                };
-                match result {
-                    Ok(Ok(_)) => sent += 1,
-                    Ok(Err(rejection)) => failure = Some(explain(rejection, &batch)),
-                    Err(error) => failure = Some(error),
-                }
-                if failure.is_some() {
-                    break;
-                }
+                let parts = batch.iter().filter_map(|&position| {
+                    Some(Part {
+                        position,
+                        draft: drafts[position].as_ref()?,
+                        change: &changes[position],
+                    })
+                });
+                let parts: Vec<Part> = parts.collect();
+                send(work, name, &keys, &parts, permit, &progress).await?;
+                progress.sent.update(|sent| sent + 1);
             }
-            if sent == 0
-                && let Some(error) = failure
-            {
-                return Err(error);
-            }
+            Ok(())
+        });
+        let failure = result.err().map(|error| match error {
+            // The server performs all changes of a request or none.
+            Error::Incomplete(reason) if progress.is_waiting.get() => Error::Unclear(reason),
+            // The comparison before a deletion had no answer.
+            Error::Incomplete(_) if control.is_canceled() => Error::Canceled,
+            Error::Incomplete(_) => Error::Closed,
+            error => error,
+        });
+        let (sent, refused) = (progress.sent.get(), progress.refused.get());
+        let applied = match batches.get(sent) {
+            None => changes.len(),
+            Some(_) if sent == 0 => 0,
             // The changes before the first one of the next request are complete.
-            let next = batches.get(sent).and_then(|batch| batch.first());
-            let applied = next.copied().unwrap_or(changes.len());
-            Ok(ChangeReport {
-                applied,
-                failure,
-                refused: None,
-                undo: undo(&drafts[..applied], &changes[..applied], &keys),
-            })
+            Some(next) => next.first().copied().unwrap_or_default(),
+        };
+        if let Some(error) = &failure
+            && sent == 0
+            && refused.is_none()
+        {
+            return Err(error.clone());
+        }
+        Ok(ChangeReport {
+            applied,
+            failure,
+            refused,
+            undo: undo(&drafts[..applied], &changes[..applied], &keys),
         })
     }
 }
 
-/// Explains why a request failed. The reasons of the server have the order of the changes.
-fn explain(rejection: Rejection, batch: &[&Draft]) -> Error {
-    let reasons = || rejection.reasons.iter().zip(batch);
-    if let Some((_, draft)) = reasons().find(|(reason, _)| reason.is_conflict()) {
-        return match draft.is_insert() {
-            true => Error::NotPossible(format!(
-                "The table already contains {}. Yorozu did not change it. Use another key.",
-                draft.subject
-            )),
-            false => Error::Conflict(draft.subject.clone()),
-        };
+/// Sends the changes of one request.
+async fn send(
+    work: &Work<'_>,
+    table: &str,
+    keys: &[String],
+    parts: &[Part<'_>],
+    permit: Permit,
+    progress: &Progress,
+) -> Result<(), Error> {
+    let deletions = parts.iter().filter_map(|part| match part.change {
+        DocumentChange::Delete(seen) => Some(Deletion {
+            position: part.position,
+            draft: part.draft,
+            seen,
+        }),
+        _ => None,
+    });
+    let deletions: Vec<Deletion> = deletions.collect();
+    if let Some(deletion) = work.find_extended(table, keys, &deletions).await? {
+        progress.refused.set(Some(deletion.position));
+        return Err(Error::Conflict(deletion.draft.subject.clone()));
     }
-    if let Some((reason, draft)) = reasons().find(|(reason, _)| reason.is_cause()) {
+    let requests: Vec<_> = parts.iter().map(|part| &part.draft.request).collect();
+    let request = Write::transaction(&requests, permit)?;
+    progress.is_waiting.set(true);
+    let result = work.write(&request).await;
+    // An unreadable answer also tells nothing about the changes.
+    let is_unclear = matches!(result, Err(Error::Incomplete(_)));
+    progress.is_waiting.set(is_unclear);
+    result?.map(|_| ()).map_err(|rejection| {
+        let (error, position) = explain(rejection, parts);
+        progress.refused.set(position);
+        error
+    })
+}
+
+/// Explains why a request failed, and returns the position of the change that caused it. The
+/// reasons of the server have the order of the changes.
+fn explain(rejection: Rejection, parts: &[Part<'_>]) -> (Error, Option<usize>) {
+    let reasons = || rejection.reasons.iter().zip(parts);
+    if let Some((_, part)) = reasons().find(|(reason, _)| reason.is_conflict()) {
+        let subject = &part.draft.subject;
+        let error = match part.draft.is_insert() {
+            true => Error::NotPossible(format!(
+                "The table already contains {subject}. Yorozu did not change it. Use another key."
+            )),
+            false => Error::Conflict(subject.clone()),
+        };
+        return (error, Some(part.position));
+    }
+    if let Some((reason, part)) = reasons().find(|(reason, _)| reason.is_cause()) {
         let message = match reason.message.as_str() {
             "" => "The server did not accept the change.",
             message => message,
         };
-        return Error::Server(ServerError {
+        let error = Error::Server(ServerError {
             code: reason.code.clone(),
             message: message.to_owned(),
-            detail: Some(format!("The reason belongs to {}.", draft.subject)),
+            detail: Some(format!("The reason belongs to {}.", part.draft.subject)),
             ..ServerError::default()
         });
+        return (error, Some(part.position));
     }
-    rejection.explain(Access::Write)
+    (rejection.explain(Access::Write), None)
 }
