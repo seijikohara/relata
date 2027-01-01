@@ -42,6 +42,7 @@ pub fn apply(
     Ok(ChangeReport {
         applied: changes.len(),
         failure: None,
+        refused: None,
         undo,
     })
 }

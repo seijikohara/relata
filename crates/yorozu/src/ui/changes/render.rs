@@ -370,7 +370,7 @@ impl<S: Subject> Review<S> {
                 );
                 banners.push(unclear.into_any_element());
             }
-            if self.applied > 0 {
+            if self.applied > 0 || self.has_part {
                 banners.push(self.render_progress(cx));
             }
         }
@@ -390,12 +390,19 @@ impl<S: Subject> Review<S> {
             format::digits(self.applied),
             format::count(remaining, "change"),
         );
-        let text = match self.direction {
-            Direction::Apply => format!(
-                "The server applied {applied} of {total}. The sheet shows the remaining {rest}."
-            ),
-            Direction::Undo => format!(
-                "The server reverted {applied} of {total}. The sheet shows the remaining {rest}."
+        let verb = match self.direction {
+            Direction::Apply => "applied",
+            Direction::Undo => "reverted",
+        };
+        let part = match self.has_part {
+            true => " and a part of the next one",
+            false => "",
+        };
+        let text = match self.applied {
+            0 => format!("The server {verb} only a part of the first change."),
+            _ => format!(
+                "The server {verb} {applied} of {total}{part}. The sheet shows the remaining \
+                 {rest}."
             ),
         };
         let undo = match (self.direction, &self.undo) {

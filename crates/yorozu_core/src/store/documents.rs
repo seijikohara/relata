@@ -116,8 +116,8 @@ pub trait Documents: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns an error if no change reached the server. A failure after the first change
-    /// is a part of the report.
+    /// Returns an error if the server performed nothing. The failure is a part of the report if
+    /// the server performed a change or a part of it, or if it names the refused change.
     fn apply(
         &self,
         place: &Place,

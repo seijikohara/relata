@@ -259,6 +259,7 @@ pub fn apply(
         Some(error) if undo.is_empty() => Err(error),
         failure => Ok(ChangeReport {
             applied,
+            refused: failure.is_some().then_some(applied),
             failure,
             undo,
         }),

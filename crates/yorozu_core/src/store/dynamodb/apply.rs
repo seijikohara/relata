@@ -55,6 +55,7 @@ impl DynamoStore {
             Ok(ChangeReport {
                 applied,
                 failure,
+                refused: None,
                 undo: undo(&drafts[..applied], &changes[..applied], &keys),
             })
         })

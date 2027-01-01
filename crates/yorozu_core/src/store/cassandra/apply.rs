@@ -60,6 +60,7 @@ impl CassandraStore {
             Some(error) if undo.is_empty() => Err(error),
             failure => Ok(ChangeReport {
                 applied: progress.applied.get(),
+                refused: failure.is_some().then(|| progress.applied.get()),
                 failure,
                 // A list with a gap could create a state that did not exist.
                 undo: undo

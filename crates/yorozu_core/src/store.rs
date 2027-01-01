@@ -152,8 +152,12 @@ pub struct ChangeReport<C> {
     /// Why the next change failed. The later changes did not start. If `applied` is the
     /// number of all changes, the server performed them, but it could not confirm them.
     pub failure: Option<Error>,
+    /// The position of the change that caused the failure, among all changes. The value is
+    /// `None` if the server does not tell it.
+    pub refused: Option<usize>,
     /// The changes that restore the previous content, in the order to apply them. The
-    /// list is empty if the previous content is unknown.
+    /// list is empty if the previous content is unknown. After [`Error::Incomplete`], the list
+    /// also reverses the performed part of the change after the last complete one.
     pub undo: Vec<C>,
 }
 

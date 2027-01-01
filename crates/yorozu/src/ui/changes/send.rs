@@ -1,6 +1,6 @@
 //! The requests of the sheet to the server.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 use gpui_kit::SharedString;
 use yorozu_core::{ChangeReport, Control, Error};
@@ -18,7 +18,7 @@ pub struct Outcome<C> {
 
 /// A change of content that another user changed too.
 pub struct Conflict {
-    /// The position of the change.
+    /// The position of the change among all changes of the attempt.
     pub position: usize,
     /// The present content, or why Yorozu could not read it.
     pub current: Result<Current, SharedString>,
@@ -37,36 +37,34 @@ pub fn send<S: Subject>(
     let report = result.unwrap_or_else(|error| ChangeReport {
         applied: 0,
         failure: Some(error),
+        // A server without a transaction stops at the first change.
+        refused: (!is_atomic).then_some(0),
         undo: Vec::new(),
     });
     let conflicts = match report.failure {
         Some(Error::Conflict(_)) => {
-            // Only a server without a transaction tells which change failed.
-            let end = if is_atomic {
-                EXAMINED_CHANGES
-            } else {
-                report.applied + 1
+            let positions = match report.refused {
+                Some(position) => position..position + 1,
+                None => report.applied..report.applied + EXAMINED_CHANGES,
             };
-            find_conflicts(request, report.applied, end, control)
+            find_conflicts(request, positions, control)
         }
         _ => Vec::new(),
     };
     Outcome { report, conflicts }
 }
 
-/// Reads the present content for some changes. The positions start after the changes that
-/// the server performed.
+/// Reads the present content for the changes at some positions.
 fn find_conflicts<S: Subject>(
     request: &Request<S>,
-    start: usize,
-    end: usize,
+    positions: Range<usize>,
     control: &Control,
 ) -> Vec<Conflict> {
     let (store, subject) = (&*request.store, &request.subject);
     let mut examined = HashSet::new();
     let mut conflicts = Vec::new();
-    let changes = request.changes.iter().take(end).skip(start);
-    for (position, change) in changes.enumerate() {
+    let changes = request.changes.iter().enumerate();
+    for (position, change) in changes.take(positions.end).skip(positions.start) {
         // The second change of the same content expects the result of the first one, which
         // the server does not have.
         let targets = subject.targets(change);

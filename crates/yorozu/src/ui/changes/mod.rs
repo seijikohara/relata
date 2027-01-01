@@ -15,7 +15,7 @@ mod unordered;
 use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, ListAlignment, ListState,
+    App, AppContext as _, Context, Entity, FocusHandle, ListAlignment, ListOffset, ListState,
     ParentElement as _, SharedString, Subscription, Window,
     component::{
         WindowExt as _,
@@ -250,7 +250,7 @@ enum State {
 
 struct Failure {
     message: SharedString,
-    /// The change that the server refused, if the server names it.
+    /// The row of the change that the server refused, if the server names it.
     position: Option<usize>,
     /// The present content for the changes that can have a conflict.
     conflicts: Vec<Conflict>,
@@ -274,9 +274,10 @@ impl End {
             Error::Incomplete(_) => Self::Incomplete,
             // Yorozu cannot tell whether the connection ended before the server received the
             // changes.
-            Error::CommitUnknown | Error::ConnectionLost(_) | Error::CancelFailed(_) => {
-                Self::Unclear
-            }
+            Error::Unclear(_)
+            | Error::CommitUnknown
+            | Error::ConnectionLost(_)
+            | Error::CancelFailed(_) => Self::Unclear,
             _ => Self::Refused,
         }
     }
@@ -298,8 +299,10 @@ struct Review<S: Subject> {
     note: Option<String>,
     /// The number of changes that the server performed since the sheet opened.
     applied: usize,
+    /// Whether the server performed a known part of the next change too.
+    has_part: bool,
     /// The changes that restore the earlier content, or `None` if Yorozu cannot
-    /// restore it completely.
+    /// restore it completely. They also reverse the part of a change.
     undo: Option<Vec<S::Change>>,
     /// What the server reported although it performed all changes.
     warning: Option<SharedString>,
@@ -407,6 +410,7 @@ fn show<S: Subject>(
         editor,
         note,
         applied: 0,
+        has_part: false,
         undo: Some(Vec::new()),
         warning: None,
         focus: [cx.focus_handle(), cx.focus_handle()],
@@ -537,8 +541,10 @@ impl<S: Subject> Review<S> {
             Direction::Undo if applied > 0 || end != End::Refused => Some(ReviewEvent::Reverted),
             _ => None,
         };
-        if applied > 0 {
+        let has_part = end == End::Incomplete && report.undo.len() > applied;
+        if applied > 0 || has_part {
             self.applied += applied;
+            self.has_part = has_part;
             self.undo = match self.undo.take() {
                 // The latest changes go back first.
                 Some(earlier) if !report.undo.is_empty() => {
@@ -563,10 +569,23 @@ impl<S: Subject> Review<S> {
                 return;
             }
         };
-        let is_refused = !self.plan.is_atomic && error != Error::Canceled && end != End::Unclear;
+        // The list does not show the changes that the server performed.
+        let row = |position: usize| position.checked_sub(applied);
+        let conflicts: Vec<Conflict> = conflicts
+            .into_iter()
+            .filter_map(|conflict| {
+                Some(Conflict {
+                    position: row(conflict.position)?,
+                    ..conflict
+                })
+            })
+            .collect();
+        let is_refused = error != Error::Canceled && end != End::Unclear;
+        let position = report.refused.filter(|_| is_refused).and_then(row);
+        let problem = position.or(conflicts.first().map(|conflict| conflict.position));
         self.state = State::Failed(Failure {
             message: error.to_string().into(),
-            position: is_refused.then_some(0),
+            position,
             conflicts,
             end,
         });
@@ -575,6 +594,12 @@ impl<S: Subject> Review<S> {
         } else {
             // The present content after a conflict changes the heights.
             self.rows.remeasure();
+        }
+        if let Some(row) = problem {
+            self.rows.scroll_to(ListOffset {
+                item_ix: row.min(SHOWN_CHANGES),
+                offset_in_item: px(0.),
+            });
         }
         if end != End::Refused {
             // The Return key must not send the changes again.
@@ -611,10 +636,16 @@ impl<S: Subject> Review<S> {
     fn offer_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The library and the buttons can both close the sheet.
         let applied = std::mem::take(&mut self.applied);
-        if applied == 0 {
-            return;
-        }
-        let count = format::count(applied, "change");
+        let has_part = std::mem::take(&mut self.has_part);
+        let count = match (applied, has_part) {
+            (0, false) => return,
+            (0, true) => "a part of a change".to_owned(),
+            (_, false) => format::count(applied, "change"),
+            (_, true) => {
+                let count = format::count(applied, "change");
+                format!("{count} and a part of another one")
+            }
+        };
         let warning = self.warning.take();
         let needs_attention = warning.is_some();
         let message = warning.unwrap_or_default();
@@ -654,6 +685,7 @@ impl<S: Subject> Review<S> {
         };
         // The new sheet replaces the offer.
         self.applied = 0;
+        self.has_part = false;
         self.close(window, cx);
         let report = self.report.clone();
         window.defer(cx, move |window, cx| {

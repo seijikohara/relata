@@ -29,6 +29,7 @@ impl SearchStore {
             return Ok(ChangeReport {
                 applied: changes.len(),
                 failure: None,
+                refused: None,
                 undo: Vec::new(),
             });
         }
@@ -70,6 +71,7 @@ impl SearchStore {
             let undo = undos.into_iter().rev().collect::<Option<Vec<_>>>();
             Ok(ChangeReport {
                 applied,
+                refused: failure.is_some().then_some(applied),
                 failure,
                 undo: undo.filter(|_| targets.is_restorable).unwrap_or_default(),
             })

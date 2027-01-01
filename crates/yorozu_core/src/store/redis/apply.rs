@@ -38,6 +38,7 @@ pub(super) fn apply(
         return Ok(ChangeReport {
             applied: 0,
             failure: None,
+            refused: None,
             undo: Vec::new(),
         });
     }
@@ -113,6 +114,7 @@ fn report(
     Ok(ChangeReport {
         applied: changes.len(),
         failure: None,
+        refused: None,
         // A list with a gap would restore a state that never existed.
         undo: undo.collect::<Option<Vec<_>>>().unwrap_or_default(),
     })

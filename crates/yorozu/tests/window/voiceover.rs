@@ -7,7 +7,7 @@ use super::*;
 
 impl Desk<'_> {
     /// Checks that VoiceOver reads each text as a name, as a value, or as a description.
-    fn expect_spoken(&mut self, texts: &[&str]) {
+    pub(super) fn expect_spoken(&mut self, texts: &[&str]) {
         let tree = self.accessibility_tree();
         let nodes = tree["nodes"].as_object().unwrap().values();
         let spoken: Vec<_> = nodes
