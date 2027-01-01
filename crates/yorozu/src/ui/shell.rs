@@ -210,6 +210,7 @@ impl Shell {
         match event {
             SidebarEvent::Connect(id) => self.connect(id, window, cx),
             SidebarEvent::Disconnect(id) => self.disconnect(id, window, cx),
+            SidebarEvent::ReadNames(id) => self.read_names(id, cx),
             SidebarEvent::Edit(id) => self.edit_connection(id, window, cx),
             SidebarEvent::Duplicate(id) => self.duplicate_connection(id, window, cx),
             SidebarEvent::Delete(id) => self.delete_connection(id, window, cx),
@@ -251,6 +252,12 @@ impl Shell {
                 .update(cx, |connections, cx| connections.disconnect(&id, cx));
         };
         self.ask_to_discard("Disconnect", work, end, window, cx);
+    }
+
+    /// Reads the names in the database of an open connection again.
+    pub(super) fn read_names(&self, id: &ConnectionId, cx: &mut Context<Self>) {
+        self.connections
+            .update(cx, |connections, cx| connections.refresh(id, cx));
     }
 
     /// Explains what the user loses if a connection ends now.
