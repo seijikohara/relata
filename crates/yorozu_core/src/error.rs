@@ -56,8 +56,10 @@ pub enum Error {
     /// The SSH tunnel did not start, or it ended.
     #[error("The SSH tunnel failed: {0}")]
     Tunnel(String),
-    /// The command that prints the password failed.
-    #[error("The password command failed: {0} Run the command in a terminal to see the details.")]
+    /// The command that prints the password or the secret access key failed.
+    #[error(
+        "The command for the sign-in failed: {0} Run the command in a terminal to see the details."
+    )]
     PasswordCommand(String),
     /// A statement of the connection settings failed.
     #[error("The startup SQL failed: {0}")]

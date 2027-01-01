@@ -12,7 +12,8 @@ use gpui_kit::{
 };
 use yorozu_core::{
     Catalog, ColumnDefinition, Connection, Control, DataStore, DatabaseKind, Engine, Error,
-    ForeignKey, Password, Profile, Relation, Routine, Schema, ServerInfo, Session, TableName,
+    ForeignKey, Password, Profile, Relation, Routine, Schema, ServerInfo, Session, StoreKind,
+    TableName,
 };
 
 pub use self::places::{OpenStore, PlaceList};
@@ -796,20 +797,28 @@ fn read_password(
     entered: Option<String>,
     secrets: &dyn Secrets,
 ) -> Result<Password, SharedString> {
+    // DynamoDB accepts no connection without a key.
+    let (secret, advice) = match saved.kind() {
+        DatabaseKind::Store(StoreKind::DynamoDb) => ("secret access key", ""),
+        _ => (
+            "password",
+            " If the server needs no password, select “No password”.",
+        ),
+    };
     match &saved.password {
         PasswordSource::None => Ok(Password::none()),
         PasswordSource::Ask => Ok(entered.map_or_else(Password::none, Password::text)),
         PasswordSource::Command(command) => Ok(Password::command(command.clone())),
         PasswordSource::Keychain => match secrets.read(&saved.id) {
             Ok(Some(password)) => Ok(Password::text(password)),
-            Ok(None) => Err(
-                "The Keychain has no password for this connection. Edit the connection, and \
-                 enter the password again. If the server needs no password, select “No password”."
-                    .into(),
-            ),
+            Ok(None) => Err(format!(
+                "The Keychain has no {secret} for this connection. Edit the connection, and \
+                 enter the {secret} again.{advice}"
+            )
+            .into()),
             Err(error) => Err(format!(
-                "Yorozu cannot read the password in the Keychain: {error}. Allow the access, or \
-                 enter the password again."
+                "Yorozu cannot read the {secret} in the Keychain: {error}. Allow the access, or \
+                 enter the {secret} again."
             )
             .into()),
         },
@@ -819,6 +828,8 @@ fn read_password(
 #[cfg(test)]
 mod tests {
     use std::{fs::Permissions, os::unix::fs::PermissionsExt as _, path::Path};
+
+    use yorozu_core::{Server, Target, Tls};
 
     use super::*;
     use crate::secrets::Memory;
@@ -841,6 +852,30 @@ mod tests {
             deadline.remaining(instant + minutes(15), earlier),
             Duration::ZERO
         );
+    }
+
+    #[test]
+    fn a_missing_secret_has_the_name_of_its_field() {
+        let server = Server {
+            host: "db".to_owned(),
+            port: 443,
+            user: String::new(),
+            database: None,
+            tls: Tls::Off,
+            tunnel: None,
+        };
+        for (target, expected) in [
+            (Target::Redis(server.clone()), "no password"),
+            (Target::DynamoDb(server), "no secret access key"),
+        ] {
+            let mut saved = SavedConnection::new("Shop", 1, Profile::new(target));
+            saved.password = PasswordSource::Keychain;
+            let problem = read_password(&saved, None, &Memory::default()).unwrap_err();
+            assert!(problem.contains(expected), "{problem}");
+            // DynamoDB accepts no connection without a key.
+            let is_optional = problem.contains("select “No password”");
+            assert_eq!(is_optional, expected == "no password", "{problem}");
+        }
     }
 
     const DAMAGED: &str = r#"{ "id": "2", "name": "Old shop", "color": "green", "extra": [1] }"#;

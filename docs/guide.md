@@ -619,7 +619,7 @@ The buttons and the shortcuts are the same as in the [SQL editor](#write-sql).
 
 - **Missing functions:** A console cannot format the text. Redis, DynamoDB, and Cassandra have no plans.
 - **Database:** The button beside the connection selects the database or the keyspace for the commands. A search engine and DynamoDB have no button for the database.
-- **Number of results:** **Limit** sets the largest number of documents or rows in a result. The SQL editors use the same number.
+- **Number of results:** **Limit** sets the largest number of documents, items, or rows in a result. The SQL editors use the same number.
 - **Dangerous commands:** Yorozu asks a question before a command that removes or replaces much data, such as `FLUSHALL`, `dropDatabase`, `DeleteTable`, or the `DELETE` of an index.
 - **No review:** Yorozu runs a command directly. You see no review, and you cannot undo the command.
 
@@ -732,7 +732,7 @@ Press <kbd>⌘,</kbd> to open the settings. Each change has an effect at once.
 | **The server asks for the password as plain text. …** | Select **Check the certificate** in the settings of the connection. |
 | **Cannot encrypt the connection: …** | Select the file of your certificate authority below **Check the certificate**. |
 | **The SSH tunnel failed: …** | Run `ssh` with the same host in a terminal. Load your key into the agent, because the tunnel cannot ask for a passphrase. |
-| **The password command failed: …** | Run the command in a terminal to see the details. |
+| **The command for the sign-in failed: …** | Run the command in a terminal to see the details. |
 | **The startup SQL failed: …** | Correct **Startup SQL** in the settings of the connection. |
 | **This connection is protected. …** | [Allow changes](#allow-changes-for-15-minutes) for 15 minutes. |
 | **The rows are read-only** | Read the reason in the message. A table needs a primary key or a unique index without `NULL`. |
