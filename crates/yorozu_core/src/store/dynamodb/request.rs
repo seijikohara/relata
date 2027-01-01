@@ -3,15 +3,47 @@
 use aws_lc_rs::rand;
 use serde_json::{Value, json};
 
-use super::{Permit, sign::hexadecimal};
+use super::{Permit, console::is_selection, sign::hexadecimal, table::text_at};
 use crate::{Access, Error};
 
 /// The number of names in an answer with tables. The server returns no more.
 pub(super) const TABLE_PAGE: usize = 100;
 /// The bytes of an identifier that no other request has.
 const TOKEN_SIZE: usize = 16;
-/// The first word of a statement that only reads.
-const SELECT: &str = "SELECT";
+/// The operation that runs a statement in PartiQL. The statement decides whether it only reads.
+pub(super) const EXECUTE_STATEMENT: &str = "ExecuteStatement";
+const TRANSACTION: &str = "TransactWriteItems";
+/// The operations that only read, except [`EXECUTE_STATEMENT`]. The start of a name does not
+/// prove that an operation only reads, so the list has each name.
+const READING: [&str; 27] = [
+    "BatchGetItem",
+    "DescribeBackup",
+    "DescribeBulkOperation",
+    "DescribeContinuousBackups",
+    "DescribeContributorInsights",
+    "DescribeEndpoints",
+    "DescribeExport",
+    "DescribeGlobalTable",
+    "DescribeGlobalTableSettings",
+    "DescribeImport",
+    "DescribeKinesisStreamingDestination",
+    "DescribeLimits",
+    "DescribeTable",
+    "DescribeTableReplicaAutoScaling",
+    "DescribeTimeToLive",
+    "GetItem",
+    "ListBackups",
+    "ListBulkOperations",
+    "ListContributorInsights",
+    "ListExports",
+    "ListGlobalTables",
+    "ListImports",
+    "ListTables",
+    "ListTagsOfResource",
+    "Query",
+    "Scan",
+    "TransactGetItems",
+];
 
 /// A message for the server.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +60,7 @@ pub(super) struct Message {
 /// A request that changes no item, no table, and no setting.
 ///
 /// The server has no mode that only reads, so the type is the protection. Only the functions
-/// of the file create a value, and each one uses a fixed operation.
+/// of the file create a value. Each one uses a fixed operation or an operation of a fixed list.
 #[derive(Clone, Debug)]
 pub(super) struct Read(Message);
 
@@ -100,12 +132,6 @@ impl Read {
     /// Runs a statement in PartiQL that starts with `SELECT`. The server accepts only one
     /// statement in a request.
     pub fn statement(text: &str, part: Part<'_>) -> Result<Self, Error> {
-        let word = text
-            .split(|character: char| !character.is_ascii_alphabetic())
-            .next();
-        if !word.is_some_and(|word| word.eq_ignore_ascii_case(SELECT)) {
-            return Err(Error::Protected);
-        }
         let mut body = json!({"Statement": text, "ConsistentRead": part.is_consistent});
         if let Some(limit) = part.limit {
             body["Limit"] = limit.into();
@@ -113,7 +139,27 @@ impl Read {
         if let Some(after) = part.after {
             body["NextToken"] = after.clone();
         }
-        Ok(Self::new("ExecuteStatement", &body))
+        Self::operation(EXECUTE_STATEMENT, &body)
+    }
+
+    /// Returns whether an operation certainly only reads. Each other operation is a change.
+    pub fn rate(operation: &str, body: &Value) -> Access {
+        let is_reading = match operation {
+            EXECUTE_STATEMENT => is_selection(text_at(body, "Statement")),
+            operation => READING.contains(&operation),
+        };
+        match is_reading {
+            true => Access::Read,
+            false => Access::Write,
+        }
+    }
+
+    /// Runs an operation of the user, if it certainly only reads.
+    pub fn operation(operation: &str, body: &Value) -> Result<Self, Error> {
+        match Self::rate(operation, body) {
+            Access::Read => Ok(Self::new(operation, body)),
+            Access::Write => Err(Error::Protected),
+        }
     }
 }
 
@@ -148,11 +194,23 @@ impl Write {
             "ClientRequestToken": hexadecimal(&token),
         });
         Ok(Self(Message {
-            operation: "TransactWriteItems".to_owned(),
+            operation: TRANSACTION.to_owned(),
             body: body.to_string(),
             access: Access::Write,
             is_repeatable: true,
         }))
+    }
+
+    /// Runs an operation of the user.
+    pub fn operation(operation: &str, body: &Value, _: Permit) -> Self {
+        // Only a transaction with an identifier has the promise of the server to perform it once.
+        let has_token = !text_at(body, "ClientRequestToken").is_empty();
+        Self(Message {
+            operation: operation.to_owned(),
+            body: body.to_string(),
+            access: Access::Write,
+            is_repeatable: operation == TRANSACTION && has_token,
+        })
     }
 }
 
@@ -214,10 +272,73 @@ mod tests {
             "SELECTED",
             "/* SELECT */ DELETE FROM a",
             "EXISTS(SELECT * FROM a)",
+            "-- a\nSELECT * FROM a",
+            "SELECT * FROM a; DELETE FROM a",
+            "SELECT * FROM a WHERE b = '\\'; DELETE FROM a WHERE c = ''",
+            "SELECT * FROM a /* ; DELETE FROM a */",
+            "SELECT * FROM a -- b",
+            "SELECT * FROM a WHERE b = 'c",
             "",
         ] {
             let error = Read::statement(text, PART).unwrap_err();
             assert_eq!(error, Error::Protected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_text_in_a_selection_can_contain_all_signs() {
+        for text in [
+            "SELECT * FROM a;",
+            "SELECT * FROM \"a;b\" WHERE c = 'it''s; -- /* DELETE'",
+            "\n select(a) FROM b",
+        ] {
+            let request = Read::statement(text, PART).unwrap();
+            assert_eq!(body(&request)["Statement"], text);
+        }
+    }
+
+    #[test]
+    fn only_the_operations_of_the_list_read() {
+        let empty = json!({});
+        for operation in READING {
+            let request = Read::operation(operation, &empty).unwrap();
+            assert_eq!(request.message().operation, operation);
+            assert_eq!(request.message().access, Access::Read);
+        }
+        for operation in [
+            "",
+            "DescribeTables",
+            "DescribeAndDeleteTable",
+            "ListTablesAndDelete",
+            "GetItems",
+            "GetResourcePolicy",
+            "listtables",
+            "Scan ",
+            "ExecuteStatement",
+            "ExecuteTransaction",
+            "BatchExecuteStatement",
+            "PutItem",
+            "UpdateTable",
+        ] {
+            let error = Read::operation(operation, &empty).unwrap_err();
+            assert_eq!(error, Error::Protected, "{operation}");
+        }
+        let change = json!({"Statement": "DELETE FROM a WHERE id = '1'"});
+        assert!(Read::operation(EXECUTE_STATEMENT, &change).is_err());
+    }
+
+    #[test]
+    fn only_a_transaction_with_an_identifier_can_start_again() {
+        let token = json!({"ClientRequestToken": "a"});
+        for (operation, body, expected) in [
+            ("TransactWriteItems", &token, true),
+            ("TransactWriteItems", &json!({}), false),
+            ("ExecuteTransaction", &token, false),
+            ("PutItem", &token, false),
+        ] {
+            let request = Write::operation(operation, body, Permit(()));
+            assert_eq!(request.message().is_repeatable, expected, "{operation}");
+            assert_eq!(request.message().access, Access::Write);
         }
     }
 

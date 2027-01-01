@@ -29,13 +29,18 @@ const VERSION: &str = "2012-08-10";
 /// Connects to a region of the service.
 pub(super) fn open(context: Context, control: &Control) -> Result<Box<dyn Backend>, Error> {
     let api = Api::open(context, control)?;
-    Ok(Box::new(DynamoStore { api }))
+    Ok(Box::new(DynamoStore {
+        api,
+        known: console::Known::default(),
+    }))
 }
 
 /// A region of DynamoDB.
 #[derive(Debug)]
 struct DynamoStore {
     api: Api,
+    /// The names for the suggestions of the console.
+    known: console::Known,
 }
 
 impl Backend for DynamoStore {
@@ -49,7 +54,9 @@ impl Backend for DynamoStore {
 
     fn places(&self, parent: Option<&Place>, control: &Control) -> Result<Vec<PlaceEntry>, Error> {
         match parent {
-            None => self.tables(control),
+            None => self
+                .tables(control)
+                .inspect(|entries| self.known.learn_places(entries)),
             Some(_) => Ok(Vec::new()),
         }
     }

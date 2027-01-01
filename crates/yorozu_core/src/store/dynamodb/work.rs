@@ -123,12 +123,10 @@ impl Work<'_> {
                             _ => Ok(Err(rejection)),
                         };
                     }
-                    let pause = FIRST_PAUSE * 2_u32.pow(repetitions);
                     repetitions += 1;
-                    select! {
-                        biased;
-                        () = self.token.cancelled() => Error::Canceled,
-                        () = sleep(pause) => continue,
+                    match self.pause(repetitions - 1).await {
+                        Ok(()) => continue,
+                        Err(error) => error,
                     }
                 }
                 Err(Error::ConnectionLost(reason)) if !was_lost && message.is_repeatable => {
@@ -141,6 +139,17 @@ impl Work<'_> {
                 Err(error) => error,
             };
             return Err(open.map_or(error, Error::ConnectionLost));
+        }
+    }
+
+    /// Waits before the next copy or the next part of a request. The pause is longer after more
+    /// repetitions.
+    pub async fn pause(&self, repetitions: u32) -> Result<(), Error> {
+        let pause = FIRST_PAUSE * 2_u32.pow(repetitions.min(MAX_REPETITIONS));
+        select! {
+            biased;
+            () = self.token.cancelled() => Err(Error::Canceled),
+            () = sleep(pause) => Ok(()),
         }
     }
 

@@ -2,6 +2,7 @@
 //! DynamoDB.
 
 mod changes;
+mod console;
 mod reading;
 
 use std::{

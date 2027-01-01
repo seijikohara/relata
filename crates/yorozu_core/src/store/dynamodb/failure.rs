@@ -138,10 +138,18 @@ impl Rejection {
         self.status.is_server_error()
     }
 
-    /// Creates the error for the user.
+    /// Creates the error for a change that Yorozu made from the values that the user saw.
     pub fn explain(self, access: Access) -> Error {
         let is_conflict = CONFLICT.contains(&self.code.as_str())
             || (self.code == TRANSACTION && self.reasons.iter().any(Reason::is_conflict));
+        match is_conflict {
+            true => Error::Conflict("the item".to_owned()),
+            false => self.report(access),
+        }
+    }
+
+    /// Creates the error for a command of the user, with the text of the server.
+    pub fn report(self, access: Access) -> Error {
         if self.is_sign_in() {
             return Error::Authentication(match self.is_wrong_time() {
                 true => format!(
@@ -151,18 +159,23 @@ impl Rejection {
                 false => self.sentence(),
             });
         }
-        if is_conflict {
-            return Error::Conflict("the item".to_owned());
-        }
         if access == Access::Write && self.is_open() {
             return Error::ConnectionLost(self.sentence());
         }
         if self.code.is_empty() {
             return Error::NotPossible(self.sentence());
         }
+        let reasons = self.reasons.iter().enumerate();
+        let reasons = reasons.filter(|(_, reason)| reason.is_cause());
+        let reasons = reasons.map(|(index, reason)| {
+            let text = format!("Change {}: {} ({})", index + 1, reason.message, reason.code);
+            text.replace("  ", " ")
+        });
+        let detail = reasons.collect::<Vec<_>>().join("\n");
         Error::Server(ServerError {
             message: self.sentence(),
             code: self.code,
+            detail: (!detail.is_empty()).then_some(detail),
             ..ServerError::default()
         })
     }
@@ -186,6 +199,26 @@ impl Rejection {
 /// Returns whether an error is about a missing permission.
 pub(super) fn is_denied(error: &Error) -> bool {
     matches!(error, Error::Server(error) if DENIED.contains(&error.code.as_str()))
+}
+
+/// Finds the line and the column in an explanation such as `Unexpected word at line 1, column 8`.
+/// Most explanations have no position.
+pub(super) fn location(message: &str) -> Option<(usize, usize)> {
+    let message = message.to_ascii_lowercase();
+    message.match_indices("line").find_map(|(index, word)| {
+        let (line, rest) = number(&message[index + word.len()..])?;
+        let rest = rest.trim_start_matches(|character| " ,:;".contains(character));
+        let (column, _) = number(rest.strip_prefix("column")?)?;
+        Some((line, column))
+    })
+}
+
+/// Reads a number after a space or a colon. Returns also the rest of the text.
+fn number(text: &str) -> Option<(usize, &str)> {
+    let text = text.trim_start_matches([' ', ':']);
+    let end = text.find(|character: char| !character.is_ascii_digit());
+    let (number, rest) = text.split_at(end.unwrap_or(text.len()));
+    Some((number.parse().ok()?, rest))
 }
 
 #[cfg(test)]
@@ -242,6 +275,34 @@ mod tests {
         assert!(!rejection.is_temporary());
         let causes: Vec<bool> = rejection.reasons.iter().map(Reason::is_cause).collect();
         assert_eq!(causes, [false, true]);
+    }
+
+    #[test]
+    fn a_command_has_the_reasons_of_the_server() {
+        let Error::Server(error) = read(400, CANCELED).report(Access::Write) else {
+            panic!("the error has another kind");
+        };
+        assert_eq!(error.code, TRANSACTION);
+        assert_eq!(
+            error.detail.as_deref(),
+            Some("Change 2: The conditional request failed (ConditionalCheckFailed)")
+        );
+    }
+
+    #[test]
+    fn a_position_needs_a_line_and_a_column() {
+        for (message, expected) in [
+            ("Expected a name at line 1, column 15", Some((1, 15))),
+            ("An online check: Line 2: Column: 3.", Some((2, 3))),
+            ("Unexpected word at line 2", None),
+            (
+                "Statement wasn't well formed, can't be processed: Unexpected from source",
+                None,
+            ),
+            ("line column 1", None),
+        ] {
+            assert_eq!(location(message), expected, "{message}");
+        }
     }
 
     #[test]

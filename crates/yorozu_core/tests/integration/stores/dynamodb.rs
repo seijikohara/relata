@@ -2,6 +2,7 @@
 //! has license terms that a person has to accept.
 
 mod changes;
+mod console;
 mod places;
 mod reading;
 mod sign_in;
