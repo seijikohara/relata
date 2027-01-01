@@ -544,8 +544,9 @@ fn a_canceled_statement_has_its_state() {
     assert_eq!(canceled("SELECT * FROM t WHERE id = 8"), Error::Canceled);
     let error = canceled("INSERT INTO t (id) VALUES (7)");
     assert!(matches!(error, Error::Incomplete(_)), "{error:?}");
-    // The server receives the change after the cancellation.
-    thread::sleep(SLOW);
+    // The server receives the change after the cancellation. The change can have the connection
+    // of the read, and then waits for both.
+    thread::sleep(2 * SLOW);
     assert_eq!(shell.table("SELECT * FROM t"), "id [[7]]");
 }
 
