@@ -86,7 +86,9 @@ fn a_condition_selects_the_items() {
     assert_eq!(select(&documents.example(&place)), 1);
     assert_eq!(select("id = '2'"), 1);
     assert_eq!(select("id = '3'"), 0);
-    assert_eq!(select("n = 7"), 4);
+    // Moto reads the value of `n = 7` as a text.
+    assert_eq!(select("n >= 7"), 4);
+    assert_eq!(select("n > 7"), 0);
     let error = documents.count(&place, "id = '1'; id", &Control::default());
     assert!(matches!(error, Err(Error::Syntax(_))), "{error:?}");
     // The rejection of the server has its own explanation.
