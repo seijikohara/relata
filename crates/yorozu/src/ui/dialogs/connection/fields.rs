@@ -50,7 +50,7 @@ impl Texts {
             DYNAMO_DB => Self {
                 host_hint: "dynamodb.<region>.amazonaws.com",
                 user: "Access key ID",
-                user_hint: "Leave the field empty for the temporary key of a command",
+                user_hint: "Leave empty for the key of a command",
                 password: "Secret access key",
                 database: Some("Region"),
                 database_hint: "ap-northeast-1",

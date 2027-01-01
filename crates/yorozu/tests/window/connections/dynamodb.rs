@@ -38,10 +38,7 @@ fn the_fields_have_the_words_of_aws(cx: &mut TestAppContext) {
     desk.add_dynamodb();
     for (name, example) in [
         ("Host", "dynamodb.<region>.amazonaws.com"),
-        (
-            "Access key ID",
-            "Leave the field empty for the temporary key of a command",
-        ),
+        ("Access key ID", "Leave empty for the key of a command"),
         ("Region", "ap-northeast-1"),
         ("Secret access key", "Secret access key"),
     ] {
