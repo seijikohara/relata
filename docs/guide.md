@@ -716,7 +716,10 @@ Press <kbd>⌘,</kbd> to open the settings. Each change has an effect at once.
 - **Open editors:** Yorozu opens the texts again at the next start.
 - **Values in the history:** Yorozu hides passwords after known words. All other values stay in the command, for example a password in the values of an `INSERT`.
 - **History of requests:** In a request to a search engine, Yorozu also hides the values of fields such as `password` and `api_key`.
-- **History of DynamoDB:** If a command contains the name `SecretAccessKey` or `SessionToken`, Yorozu hides all values of the command and removes the comments. Yorozu also hides all other names, except the one of the table. The words of the language and the options of the API stay. If Yorozu does not send the command because of a mistake, Yorozu hides the complete command.
+- **History of DynamoDB:** Yorozu changes a command with the name `SecretAccessKey` or `SessionToken` before the history gets the command:
+  - `<hidden>` replaces all values, and all other names except the one of the table.
+  - The comments disappear.
+  - If Yorozu does not send the command because of a mistake, `<hidden>` replaces the complete command.
 - **Addresses in the history:** Yorozu also hides the password in an address such as `https://user:password@host`, except in a command for Redis or Valkey.
 - **Damaged file:** If Yorozu cannot read a file, Yorozu renames the file to a name such as `connections-damaged-20270101-120000.json`.
 
