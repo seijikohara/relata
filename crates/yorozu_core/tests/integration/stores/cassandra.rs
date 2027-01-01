@@ -19,8 +19,8 @@ use std::{
 use scylla::client::{session::Session, session_builder::SessionBuilder};
 use tokio::runtime::Runtime;
 use yorozu_core::{
-    Control, Data, DataStore, Document, DocumentPage, DocumentQuery, Error, Password, Place,
-    PlaceKind, Profile, Server, Target, Tls,
+    ChangeReport, Control, Data, DataStore, Document, DocumentChange, DocumentPage, DocumentQuery,
+    Error, Password, Place, PlaceKind, Profile, Server, Target, Tls,
 };
 
 use crate::servers::{Files, PASSWORD, USER, free_port, program, supervise};
@@ -334,4 +334,30 @@ fn texts(store: &DataStore, place: &Place, filter: &str) -> Vec<String> {
 
 fn data(text: &str) -> Data {
     Data::parse(text).unwrap_or_else(|problem| panic!("{problem}\n{text}"))
+}
+
+fn try_apply(
+    store: &DataStore,
+    place: &Place,
+    changes: &[DocumentChange],
+) -> Result<ChangeReport<DocumentChange>, Error> {
+    let documents = store.documents().unwrap();
+    documents.apply(place, changes, store.permit()?, &Control::default())
+}
+
+/// Performs changes. The report can contain a failure after the first change.
+fn apply(
+    store: &DataStore,
+    place: &Place,
+    changes: &[DocumentChange],
+) -> ChangeReport<DocumentChange> {
+    try_apply(store, place, changes).unwrap_or_else(|error| panic!("{error}\n{changes:?}"))
+}
+
+/// Returns the change that gives a row another content.
+fn replace(row: &Document, after: &str) -> DocumentChange {
+    DocumentChange::Replace {
+        before: row.clone(),
+        after: data(after),
+    }
 }
