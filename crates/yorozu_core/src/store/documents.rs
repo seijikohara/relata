@@ -111,6 +111,13 @@ pub trait Documents: Send + Sync {
         content.clone()
     }
 
+    /// Returns whether the server compares the complete document before an update. By default, the
+    /// server compares only the fields that differ.
+    fn compares_document(&self, before: &Document, after: &Data) -> bool {
+        let _ = (before, after);
+        false
+    }
+
     /// Writes the commands of the changes.
     ///
     /// # Errors
@@ -119,7 +126,8 @@ pub trait Documents: Send + Sync {
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error>;
 
     /// Performs the changes. A change of a document fails if another user changed the
-    /// same fields after the user read them.
+    /// same fields after the user read them. If [`Self::compares_document`] returns `true`, the
+    /// change also fails after a change of another field.
     ///
     /// # Errors
     ///

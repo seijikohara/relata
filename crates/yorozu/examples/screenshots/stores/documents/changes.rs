@@ -114,20 +114,17 @@ fn apply_one(
             Ok(DocumentChange::Insert(before.value.clone()))
         }
         DocumentChange::Replace { before, after } => {
-            let names = changed_fields(&before.value, after);
-            let update = |document: &Data| with_fields(document, after, &names);
-            // The server can only replace the complete document if an update of the fields would
-            // give another result.
-            if update(&before.value) == *after {
+            if compares_document(&before.value, after) {
+                let position = find(documents, before, |document| *document == before.value)?;
+                documents[position] = after.clone();
+            } else {
+                let names = changed_fields(&before.value, after);
                 let is_same = |document: &Data| {
                     let mut names = names.iter();
                     names.all(|name| document.get(name) == before.value.get(name))
                 };
                 let position = find(documents, before, is_same)?;
-                documents[position] = update(&documents[position]);
-            } else {
-                let position = find(documents, before, |document| *document == before.value)?;
-                documents[position] = after.clone();
+                documents[position] = with_fields(&documents[position], after, &names);
             }
             Ok(DocumentChange::Replace {
                 before: as_document(after.clone()),
@@ -135,6 +132,12 @@ fn apply_one(
             })
         }
     }
+}
+
+/// Returns whether an update of the fields would give another result. The server can then only
+/// replace the complete document.
+pub fn compares_document(before: &Data, after: &Data) -> bool {
+    with_fields(before, after, &changed_fields(before, after)) != *after
 }
 
 /// Moves the identifier to the start, as the server does.

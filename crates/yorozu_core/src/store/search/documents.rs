@@ -3,8 +3,8 @@
 use std::{mem, time::Instant};
 
 use super::{
-    ChangePlan, ChangeReport, DocumentChange, DocumentPage, DocumentQuery, Documents, Mark, Permit,
-    Place, SearchStore,
+    ChangePlan, ChangeReport, Document, DocumentChange, DocumentPage, DocumentQuery, Documents,
+    Mark, Permit, Place, SearchStore,
     changes::{self, write_changes},
     failure, filter, json, mapping,
     request::{self, Read},
@@ -322,6 +322,11 @@ impl Documents for SearchStore {
 
     fn settle(&self, content: Data, is_new: bool) -> Result<Data, Error> {
         changes::settle(content, is_new)
+    }
+
+    /// The server has only one version for the complete document.
+    fn compares_document(&self, _: &Document, _: &Data) -> bool {
+        true
     }
 
     fn plan(&self, place: &Place, changes: &[DocumentChange]) -> Result<ChangePlan, Error> {

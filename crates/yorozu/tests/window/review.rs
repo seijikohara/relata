@@ -409,17 +409,19 @@ fn a_change_of_the_order_in_a_transaction_shows_the_conflict(cx: &mut TestAppCon
     let mut desk = Desk::new(cx);
     let server = desk.open_catalog();
     let old = read(&server);
-    server.change(&products(), &old[0].id, "stock", Data::integer(77));
-    let changes = vec![swap(&old[0]), stock(&old[1], 2)];
+    // The server accepts the first change, because another user changed another field.
+    server.change(&products(), &old[0].id, "sku", Data::text("other"));
+    server.change(&products(), &old[1].id, "stock", Data::integer(77));
+    let changes = vec![stock(&old[0], 1), swap(&old[1])];
     desk.review(CATALOG, refused_transaction(), changes);
     desk.click("apply-changes");
-    let conflict = desk.change(0).unwrap();
+    let accepted = desk.change(0).unwrap();
+    assert!(!accepted.contains("now."), "{accepted}");
+    let conflict = desk.change(1).unwrap();
     assert!(
         conflict.ends_with("\nstock. The server has 77 now."),
         "{conflict}"
     );
-    let other = desk.change(1).unwrap();
-    assert!(!other.contains("now."), "{other}");
 }
 
 #[gpui_kit::test]

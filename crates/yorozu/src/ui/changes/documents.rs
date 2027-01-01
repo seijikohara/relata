@@ -215,18 +215,18 @@ impl Subject for DocumentChanges {
             sort: Vec::new(),
             page_size: 1,
         };
-        let page = documents(store)?.page(&self.0, &query, None, control)?;
+        let documents = documents(store)?;
+        let page = documents.page(&self.0, &query, None, control)?;
         let Some(current) = page.documents.into_iter().next() else {
             return Ok(Some(Current::Missing));
         };
         let current = align(self.store(), current.value, &before.value);
-        let all = differences(&before.value, &current);
+        // A deletion always compares the complete document.
+        let after = after.filter(|after| !documents.compares_document(before, after));
         let same = after.map(|after| same_fields(&before.value, after, &current));
         let differences = match same {
             Some(same) if !same.is_empty() || !is_refused => same,
-            // A deletion and a command that replaces the complete document fail after a change
-            // of any field.
-            _ => all,
+            _ => differences(&before.value, &current),
         };
         let values = differences.into_iter().map(|difference| CurrentValue {
             name: difference.name,

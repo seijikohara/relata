@@ -196,6 +196,12 @@ fn replace(collection: &str, before: &Document, after: &Data) -> Result<Step, Er
     })
 }
 
+/// Returns whether the command of an update compares the complete document.
+pub(super) fn compares_document(before: &Document, after: &Data) -> bool {
+    let fields = id_first(after).and_then(|after| fields_only(before, &after));
+    fields.is_ok_and(|fields| fields.is_none())
+}
+
 /// Creates a condition and a change for only the fields that differ. Returns `None` if
 /// an update of single fields cannot create the document `after`.
 fn fields_only(before: &Document, after: &Data) -> Result<Option<(Fields, Fields)>, Error> {
@@ -347,6 +353,10 @@ mod tests {
         step(&orders(), &change).unwrap()
     }
 
+    fn has_complete_comparison(before: &str, after: &str) -> bool {
+        compares_document(&document(before), &Data::parse(after).unwrap())
+    }
+
     /// Returns the arguments of the command without the options.
     fn arguments(step: &Step) -> String {
         let text = step.text.as_deref().unwrap();
@@ -400,13 +410,17 @@ mod tests {
                 r#"{{"_id": {{"$eq": 1}}, "$expr": {{"$eq": [{{"$cmp": ["$$ROOT", {{"$literal": {before}}}]}}, 0]}}}}, [{{"$replaceWith": {{"$literal": {after}}}}}]"#
             );
             assert_eq!(arguments(&step), expected);
+            assert!(has_complete_comparison(before, after), "{after}");
         }
         // An unchanged field with a point does not need the comparison of everything.
-        let step = update(
-            r#"{"_id": 1, "a.b": 1, "c": 1}"#,
-            r#"{"_id": 1, "a.b": 1, "c": 2, "d": 1, "e": 1}"#,
-        );
-        assert!(arguments(&step).contains("$set"));
+        let before = r#"{"_id": 1, "a.b": 1, "c": 1}"#;
+        let after = r#"{"_id": 1, "a.b": 1, "c": 2, "d": 1, "e": 1}"#;
+        assert!(arguments(&update(before, after)).contains("$set"));
+        // The server keeps the identifier at the start.
+        let moved = r#"{"a.b": 1, "c": 2, "_id": 1}"#;
+        for after in [before, after, moved] {
+            assert!(!has_complete_comparison(before, after), "{after}");
+        }
     }
 
     #[test]
