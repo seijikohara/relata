@@ -2,7 +2,7 @@ name: Servers
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, "fix/*-review"]
   pull_request:
 
 permissions:
