@@ -22,7 +22,7 @@ use std::{
 use super::{
     CassandraStore, Console, Permit, Place, filter,
     request::{Read, Write},
-    tokens::tokens,
+    tokens::{TokenKind, tokens},
 };
 use crate::{
     Access, Control, Error, Reply, ServerError, Suggestions, SyntaxProblem,
@@ -44,6 +44,11 @@ const EMPTY: &str = "The text has no statement.";
 const HIDDEN_EXPLANATION: &str = "The server cannot read the statement at this position. Yorozu \
                                   hides the explanation of the server, because the statement \
                                   contains a password.";
+
+/// The first words of the changes that keep every name.
+const KEEPS_NAMES: [&str; 7] = [
+    "begin", "delete", "grant", "insert", "revoke", "truncate", "update",
+];
 
 /// A statement for the server.
 enum Request {
@@ -138,6 +143,10 @@ impl Console for CassandraStore {
         }
     }
 
+    fn changes_names(&self, command: &Command) -> bool {
+        changes_names(&command.text)
+    }
+
     fn suggest(&self, text: &str, offset: usize, place: Option<&Place>) -> Suggestions {
         let known = Known {
             names: &self.api.names,
@@ -180,6 +189,17 @@ impl CassandraStore {
             _ => true,
         });
     }
+}
+
+/// Returns whether a text can change the list of the keyspaces and their tables. `CREATE`,
+/// `ALTER`, and `DROP` do so. An unknown text counts, because nobody knows its effect.
+fn changes_names(text: &str) -> bool {
+    let is_complete = tokens(text)
+        .iter()
+        .all(|token| token.kind != TokenKind::Open);
+    let is_one = selected(text, 0..text.len()).len() == 1;
+    let keeps_names = reads(text) || Words::new(text).is_any(0, &KEEPS_NAMES);
+    !(is_complete && is_one && keeps_names)
 }
 
 /// Explains why the server rejected a statement. A position in the sent text becomes a position

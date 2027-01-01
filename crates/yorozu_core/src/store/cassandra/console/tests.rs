@@ -67,3 +67,35 @@ fn the_type_for_reading_refuses_every_change() {
     let read = Read::command("SELECT * FROM a").unwrap();
     assert_eq!(read.text(), "SELECT * FROM a");
 }
+
+#[test]
+fn only_a_change_of_the_schema_changes_the_names() {
+    for text in [
+        "CREATE TABLE shop.a (b int PRIMARY KEY)",
+        "/* a */ create keyspace shop WITH replication = {'class': 'SimpleStrategy'}",
+        "ALTER TABLE a ADD c int",
+        "DROP MATERIALIZED VIEW by_day",
+        // Nobody knows what the other texts do.
+        "RENAME TABLE a TO b",
+        "INSERT INTO a (b) VALUES ('c",
+        "INSERT INTO a (b) VALUES (1); DROP TABLE a",
+        "\"INSERT\" INTO a (b) VALUES (1)",
+        "",
+    ] {
+        assert!(changes_names(text), "{text}");
+    }
+    for text in [
+        "SELECT * FROM a",
+        "DESC TABLES",
+        "LIST ROLES",
+        "-- DROP TABLE a\ninsert into a (b) VALUES ('CREATE TABLE c')",
+        "UPDATE a SET b = 1 WHERE c = 2",
+        "DELETE FROM a WHERE b = 1",
+        "TRUNCATE TABLE a",
+        "BEGIN BATCH INSERT INTO a (b) VALUES (1); DELETE FROM a WHERE b = 2; APPLY BATCH",
+        "GRANT SELECT ON KEYSPACE shop TO ann",
+        "REVOKE SELECT ON KEYSPACE shop FROM ann",
+    ] {
+        assert!(!changes_names(text), "{text}");
+    }
+}

@@ -24,7 +24,7 @@ use super::{
     remote::Remote,
 };
 use failure::Failure;
-use table::Table;
+use table::{Key, Kind, Table};
 
 pub const REGION: &str = "ap-northeast-1";
 /// The sign-in of the example. The sample server accepts every signature.
@@ -32,6 +32,7 @@ pub const ACCESS_KEY: &str = "EXAMPLE-KEY";
 const SECRET_KEY: &str = "example-secret";
 /// The start of the header with the operation.
 const SERVICE: &str = "DynamoDB_20120810.";
+const NEW_TABLE: &str = "CreateTable";
 const STATEMENT: &str = "ExecuteStatement";
 const TRANSACTION: &str = "TransactWriteItems";
 
@@ -63,10 +64,24 @@ impl Account {
             "DescribeTimeToLive" => Ok(self.table(name)?.time_to_live()),
             "DescribeContinuousBackups" => Ok(self.table(name)?.backups()),
             "Scan" => self.table(name)?.scan(request),
+            NEW_TABLE => self.create(name, &request["KeySchema"]),
             STATEMENT => statement::run(self, request),
             TRANSACTION => transaction::run(self, request),
             _ => Err(failure::unknown_operation()),
         }
+    }
+
+    /// Creates an empty table. The example knows only tables with the text `id` as their key.
+    fn create(&mut self, name: &str, schema: &Value) -> Result<Value, Failure> {
+        if *schema != json!([{ "AttributeName": "id", "KeyType": "HASH" }]) {
+            return Err(failure::invalid("The key of a new table must be id"));
+        }
+        let keys = vec![Key::new("id", Kind::Text)];
+        let table = Table::new(name, keys, std::iter::empty());
+        let answer = json!({ "TableDescription": table.describe() });
+        let position = self.tables.partition_point(|table| *table.name < *name);
+        self.tables.insert(position, table);
+        Ok(answer)
     }
 
     fn list(&self, request: &Value) -> Value {
@@ -108,7 +123,7 @@ impl Service for Account {
                 let statement = request["Statement"].as_str()?;
                 statement::is_change(statement).then(|| statement.to_owned())
             }
-            TRANSACTION => Some(operation.to_owned()),
+            NEW_TABLE | TRANSACTION => Some(operation.to_owned()),
             _ => None,
         }
     }

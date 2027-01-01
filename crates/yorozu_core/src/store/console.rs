@@ -105,6 +105,14 @@ pub trait Console: Send + Sync {
         Ok(None)
     }
 
+    /// Returns whether a command can create, rename, or remove a place. The app then reads the
+    /// names again.
+    ///
+    /// By default, every change counts, because the first document can create its collection.
+    fn changes_names(&self, command: &Command) -> bool {
+        command.access == Access::Write
+    }
+
     /// Suggests names for the position of the cursor in bytes. The function uses the names
     /// that the store read before, so it does not wait for the server.
     fn suggest(&self, text: &str, offset: usize, place: Option<&Place>) -> Suggestions;

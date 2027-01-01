@@ -8,7 +8,7 @@ use yorozu_core::{
 };
 
 use super::*;
-use crate::demo::stores::{CATALOG, DocumentServer, Request, TIMELINE, TimelineServer};
+use crate::demo::stores::{ARCHIVE, CATALOG, DocumentServer, Request, TIMELINE, TimelineServer};
 
 /// The position of "Read the names again" in the menu of a connection.
 const READ_AGAIN: usize = 3;
@@ -297,6 +297,37 @@ fn a_change_in_a_console_reads_the_names_once(cx: &mut TestAppContext) {
     assert_eq!(server.readings(), 2);
     let expected = ["Collection coupons", "Collection orders"];
     assert_eq!(desk.named_rows(), expected);
+}
+
+#[gpui_kit::test]
+fn a_change_of_an_item_does_not_read_the_names(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_archive();
+    let readings = server.count_of(Request::Places);
+    let console = desk.open_console(ARCHIVE, "INSERT INTO \"coupons\" VALUE {'id': 'a-1'}");
+    let create = |name| {
+        format!(
+            r#"{{"TableName": "{name}", "AttributeDefinitions": [{{"AttributeName": "id",
+                "AttributeType": "S"}}], "KeySchema": [{{"AttributeName": "id", "KeyType": "HASH"}}],
+                "BillingMode": "PAY_PER_REQUEST"}}"#
+        )
+    };
+    let (status, _) = server.send("CreateTable", &create("coupons"));
+    assert_eq!(status, 200);
+    desk.press("shift-cmd-enter");
+    assert_eq!(server.execute("SELECT * FROM \"coupons\"").len(), 1);
+    assert_eq!(server.count_of(Request::Places), readings);
+    assert!(!desk.has_row(COUPONS));
+
+    desk.act(|window, cx| {
+        let editor = console.read(cx).editor().clone();
+        let text = format!("CreateTable {}", create("vouchers"));
+        editor.update(cx, |editor, cx| editor.replace_all(text, window, cx));
+    });
+    desk.press("shift-cmd-enter");
+    assert!(desk.has_row("Table vouchers"));
+    assert!(desk.has_row(COUPONS));
+    assert_eq!(server.count_of(Request::Places), readings + 1);
 }
 
 #[gpui_kit::test]
