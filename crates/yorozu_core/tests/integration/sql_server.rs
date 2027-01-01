@@ -12,7 +12,7 @@ use yorozu_core::{
 };
 
 use crate::{
-    changes::{check_conflicts, check_missing_values, check_random_edits},
+    changes::{check_conflicts, check_missing_values, check_new_keys, check_random_edits},
     compare::check_compare,
     exchange::{check_copy, check_large_files},
     protection::{Both, CONTENT, Server as ServerOnly, Text, check, prepare},
@@ -307,6 +307,7 @@ fn edits_apply_and_revert() {
     check_random_edits(&connection);
     check_conflicts(&connection);
     check_missing_values(&connection);
+    check_new_keys(&connection);
 }
 
 #[test]

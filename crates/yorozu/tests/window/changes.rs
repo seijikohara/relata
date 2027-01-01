@@ -135,6 +135,7 @@ fn the_review_names_the_tables_that_lose_values(cx: &mut TestAppContext) {
     for statement in [
         "CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT)",
         "CREATE TABLE members (id INTEGER PRIMARY KEY, team INTEGER \
+         REFERENCES teams ON UPDATE SET NULL, old_team INTEGER \
          REFERENCES teams ON UPDATE SET NULL)",
         "CREATE TABLE badges (id INTEGER PRIMARY KEY, team INTEGER \
          REFERENCES teams ON DELETE CASCADE ON UPDATE CASCADE)",

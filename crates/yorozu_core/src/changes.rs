@@ -11,6 +11,7 @@ use std::{
 use crate::{
     Change, ColumnDefinition, Engine, ForeignKey, RelationKind, Row, TableName, TableStructure,
     Value,
+    structure::REPLACEMENTS,
     writer::{Cells, Writer},
 };
 
@@ -18,9 +19,6 @@ pub use apply::Applied;
 
 /// The actions of a reference that change other rows after a deletion.
 const CASCADES: [&str; 3] = ["CASCADE", "SET NULL", "SET DEFAULT"];
-/// The actions of a reference that replace the values of other rows after a new
-/// key. The undo starts `CASCADE` again, so `CASCADE` also restores the rows.
-const REPLACEMENTS: [&str; 2] = ["SET NULL", "SET DEFAULT"];
 
 /// Explains why the user cannot edit a table, a row, or a cell. The text is
 /// ready for the user.
@@ -544,6 +542,9 @@ impl ChangeSet {
 
     /// Returns the references through which the deletions and the new keys also
     /// delete or change rows of other tables. Yorozu cannot revert these changes.
+    ///
+    /// The result does not contain `ON UPDATE CASCADE`, because the undo starts
+    /// the action again, and so restores the rows.
     pub fn side_effects(&self) -> Vec<&ForeignKey> {
         let plan = self.plan();
         let has_deletion = plan.iter().any(|item| matches!(item, Planned::Delete(_)));
@@ -553,18 +554,29 @@ impl ChangeSet {
         });
         let updated: BTreeSet<usize> = updated.flatten().copied().collect();
         let has_new_value = |name: &String| {
-            let mut columns = updated.iter().map(|index| &self.table.columns[*index]);
-            // SQLite ignores the case of a name.
-            columns.any(|column| column.name.eq_ignore_ascii_case(name))
-        };
-        let references = self.table.referenced_by.iter();
-        references
-            .filter(|key| {
-                has_deletion && CASCADES.contains(&key.on_delete.as_str())
-                    || REPLACEMENTS.contains(&key.on_update.as_str())
-                        && key.target_columns.iter().any(has_new_value)
+            let mut columns = self.table.columns.iter().enumerate();
+            columns.any(|(index, column)| {
+                // A generated column can depend on each other column.
+                let is_new =
+                    updated.contains(&index) || column.generated.is_some() && !updated.is_empty();
+                // SQLite ignores the case of a name.
+                is_new && column.name.eq_ignore_ascii_case(name)
             })
-            .collect()
+        };
+        let references = self.table.referenced_by.iter().filter(|key| {
+            has_deletion && CASCADES.contains(&key.on_delete.as_str())
+                || REPLACEMENTS.contains(&key.on_update.as_str())
+                    && key.target_columns.iter().any(has_new_value)
+        });
+        let distant = self.table.distant_references.iter();
+        let distant = distant.filter(|reference| has_new_value(&reference.column));
+        let mut found: Vec<&ForeignKey> = Vec::new();
+        for key in references.chain(distant.map(|reference| &reference.key)) {
+            if !found.contains(&key) {
+                found.push(key);
+            }
+        }
+        found
     }
 
     /// Returns whether the database creates a number in place of this value of a

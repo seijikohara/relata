@@ -24,12 +24,18 @@ fn and_table(table: Option<&str>) -> String {
 
 /// Returns an expression for the identifier of a table.
 fn table_id(schema: &str, table: &str) -> String {
+    table_ids(schema, &[table])
+}
+
+/// Returns a query for the identifiers of tables.
+fn table_ids(schema: &str, tables: &[&str]) -> String {
+    let names: Vec<String> = tables.iter().map(|table| literal(table)).collect();
     format!(
         "(SELECT c.oid FROM pg_catalog.pg_class AS c \
          JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace \
-         WHERE n.nspname = {} AND c.relname = {})",
+         WHERE n.nspname = {} AND c.relname IN ({}))",
         literal(schema),
-        literal(table)
+        names.join(", ")
     )
 }
 
@@ -148,19 +154,19 @@ impl Catalog for PostgreSql {
         )
     }
 
-    fn foreign_keys(&self, schema: &str, table: Option<&str>) -> String {
-        let (source, target) = match table {
-            Some(table) => {
-                let id = table_id(schema, table);
-                (format!("k.conrelid = {id}"), format!("k.confrelid = {id}"))
-            }
-            None => {
-                let schema = literal(schema);
-                (
-                    format!("sn.nspname = {schema}"),
-                    format!("tn.nspname = {schema}"),
-                )
-            }
+    fn foreign_keys(&self, schema: &str, tables: &[&str]) -> String {
+        let (source, target) = if tables.is_empty() {
+            let schema = literal(schema);
+            (
+                format!("sn.nspname = {schema}"),
+                format!("tn.nspname = {schema}"),
+            )
+        } else {
+            let ids = table_ids(schema, tables);
+            (
+                format!("k.conrelid IN {ids}"),
+                format!("k.confrelid IN {ids}"),
+            )
         };
         format!(
             "SELECT {source}, {target}, k.oid, k.conname, \

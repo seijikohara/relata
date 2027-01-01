@@ -15,7 +15,7 @@ use yorozu_core::{
 };
 
 use crate::{
-    changes::{check_conflicts, check_missing_values, check_random_edits, read},
+    changes::{check_conflicts, check_missing_values, check_new_keys, check_random_edits, read},
     compare::check_compare,
     exchange::{check_copy, check_large_files},
     servers::{change, create_numbers, events, rows, rows_of, try_run, value, write},
@@ -378,45 +378,33 @@ fn the_database_chooses_the_missing_values() {
 }
 
 #[test]
-fn a_new_key_names_the_tables_that_lose_their_reference() {
+fn a_new_key_names_the_changed_tables() {
+    let (_folder, connection) = database();
+    check_new_keys(&connection);
+}
+
+#[test]
+fn the_names_in_a_reference_have_any_case() {
     let (_folder, connection) = database();
     let session = connection.main();
     for statement in [
         "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)",
-        "CREATE TABLE orders (id INTEGER PRIMARY KEY, person INTEGER \
-         REFERENCES People (ID) ON UPDATE SET NULL)",
-        "CREATE TABLE visits (id INTEGER PRIMARY KEY, person INTEGER \
-         REFERENCES people ON UPDATE CASCADE)",
-        "INSERT INTO people VALUES (1, 'Ann')",
-        "INSERT INTO orders VALUES (1, 1)",
-        "INSERT INTO visits VALUES (1, 1)",
+        "CREATE TABLE orders (person INTEGER REFERENCES People (ID) ON UPDATE SET NULL)",
+        // A reference without a column points to the primary key.
+        "CREATE TABLE members (person INTEGER PRIMARY KEY REFERENCES PEOPLE ON UPDATE CASCADE)",
+        "CREATE TABLE badges (person INTEGER REFERENCES Members (Person) ON UPDATE SET DEFAULT)",
     ] {
         write(session, statement);
     }
     let table = structure(session, "people");
     let mut changes = ChangeSet::new(connection.engine(), &table).unwrap();
     let ann = vec![Value::Integer(1), text("Ann")];
+    changes.set(&ann, 1, text("Bob")).unwrap();
+    assert_eq!(changes.side_effects().len(), 0);
     changes.set(&ann, 0, Value::Integer(2)).unwrap();
-    let names: Vec<&str> = changes
-        .side_effects()
-        .iter()
-        .map(|key| key.table.name.as_str())
-        .collect();
-    assert_eq!(names, ["orders"]);
-
-    let person = |table: &str| value(session, &format!("SELECT person FROM {table}"));
-    let applied = session.apply_changes(&changes, &Control::default());
-    assert_eq!(
-        [person("orders"), person("visits")],
-        [Value::Null, Value::Integer(2)]
-    );
-    let undo = applied.unwrap().undo.unwrap();
-    session.apply(undo, &Control::default()).unwrap();
-    // The warning names the only table that stays different.
-    assert_eq!(
-        [person("orders"), person("visits")],
-        [Value::Null, Value::Integer(1)]
-    );
+    let effects = changes.side_effects();
+    let names: Vec<&str> = effects.iter().map(|key| key.table.name.as_str()).collect();
+    assert_eq!(names, ["orders", "badges"]);
 }
 
 #[test]
@@ -481,28 +469,38 @@ fn a_rule_of_the_table_deletes_no_other_row() {
 fn the_rule_of_a_trigger_keeps_its_effect() {
     let (_folder, connection) = database();
     let session = connection.main();
-    for statement in [
-        "CREATE TABLE prices (id INTEGER PRIMARY KEY, price INTEGER)",
-        "CREATE TABLE latest (id INTEGER PRIMARY KEY, price INTEGER)",
-        "CREATE TRIGGER keep_latest AFTER UPDATE ON prices BEGIN \
-         INSERT OR REPLACE INTO latest VALUES (NEW.id, NEW.price); END",
-        "INSERT INTO prices VALUES (1, 10)",
-        "INSERT INTO latest VALUES (1, 10)",
-    ] {
-        write(session, statement);
+    let statements = |rule: &str| {
+        [
+            "DROP TABLE IF EXISTS prices".to_owned(),
+            "DROP TABLE IF EXISTS latest".to_owned(),
+            format!("CREATE TABLE prices (id INTEGER PRIMARY KEY, conflict INTEGER UNIQUE {rule})"),
+            "CREATE TABLE latest (id INTEGER PRIMARY KEY, price INTEGER)".to_owned(),
+            "CREATE TRIGGER keep_latest AFTER UPDATE ON prices BEGIN \
+             INSERT OR REPLACE INTO latest VALUES (NEW.id, NEW.conflict); END"
+                .to_owned(),
+            "INSERT INTO prices VALUES (1, 10)".to_owned(),
+            "INSERT INTO latest VALUES (1, 10)".to_owned(),
+        ]
+    };
+    let change = |rule: &str| {
+        for statement in statements(rule) {
+            write(session, &statement);
+        }
+        let table = structure(session, "prices");
+        let mut changes = ChangeSet::new(connection.engine(), &table).unwrap();
+        let row = vec![Value::Integer(1), Value::Integer(10)];
+        changes.set(&row, 1, Value::Integer(11)).unwrap();
+        let result = session.apply_changes(&changes, &Control::default());
+        let price = value(session, "SELECT price FROM latest");
+        (result.map(drop), price)
+    };
+    for rule in ["", "ON CONFLICT ABORT", "/* ON CONFLICT REPLACE */"] {
+        assert_eq!(change(rule), (Ok(()), Value::Integer(11)), "{rule}");
     }
-    let table = structure(session, "prices");
-    assert!(!table.has_conflict_rules);
-    let mut changes = ChangeSet::new(connection.engine(), &table).unwrap();
-    let row = vec![Value::Integer(1), Value::Integer(10)];
-    changes.set(&row, 1, Value::Integer(11)).unwrap();
-    session
-        .apply_changes(&changes, &Control::default())
-        .unwrap();
-    assert_eq!(
-        value(session, "SELECT price FROM latest"),
-        Value::Integer(11)
-    );
+    // SQLite also ignores the rule of the trigger if Yorozu ignores the one of the table.
+    let (result, price) = change("ON CONFLICT REPLACE");
+    assert!(matches!(result, Err(Error::Server(_))), "{result:?}");
+    assert_eq!(price, Value::Integer(10));
 }
 
 #[test]

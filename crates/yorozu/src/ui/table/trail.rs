@@ -331,6 +331,7 @@ mod tests {
                 key("orders", &["customer_id"], "customers", &["id"]),
             ],
             referenced_by: vec![key("items", &["order_id"], "orders", &["id"])],
+            distant_references: Vec::new(),
             triggers: Vec::new(),
             has_conflict_rules: false,
         }

@@ -161,12 +161,14 @@ impl Catalog for MySql {
         )
     }
 
-    fn foreign_keys(&self, schema: &str, table: Option<&str>) -> String {
+    fn foreign_keys(&self, schema: &str, tables: &[&str]) -> String {
+        let names: Vec<String> = tables.iter().map(|table| literal(table)).collect();
         let condition = |prefix: &str| {
-            let table = table.map_or(String::new(), |table| {
-                format!(" AND k.{prefix}TABLE_NAME = {}", literal(table))
-            });
-            format!("k.{prefix}TABLE_SCHEMA = {}{table}", literal(schema))
+            let tables = match names.as_slice() {
+                [] => String::new(),
+                names => format!(" AND k.{prefix}TABLE_NAME IN ({})", names.join(", ")),
+            };
+            format!("k.{prefix}TABLE_SCHEMA = {}{tables}", literal(schema))
         };
         let (source, target) = (condition(""), condition("REFERENCED_"));
         format!(

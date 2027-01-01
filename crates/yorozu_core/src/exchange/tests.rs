@@ -144,6 +144,7 @@ fn table() -> TableStructure {
         indexes: Vec::new(),
         foreign_keys: Vec::new(),
         referenced_by: Vec::new(),
+        distant_references: Vec::new(),
         triggers: Vec::new(),
         has_conflict_rules: false,
     }

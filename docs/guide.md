@@ -287,7 +287,7 @@ Yorozu collects your changes, and sends nothing to the database before your revi
 
 - **Length:** The sheet shows the first 300 changes, and applies all of them.
 - **SQL databases:** The database applies all changes in one transaction, or none.
-- **SQLite tables with a rule such as `ON CONFLICT REPLACE`:** The rule deletes another row with the same value. Yorozu does not use the rule, so the database refuses the change or the import.
+- **SQLite tables with a rule such as `ON CONFLICT REPLACE`:** The rule deletes another row with the same value. Yorozu does not use the rule, so the database refuses the change or the import. SQLite then also ignores `OR REPLACE` and `OR IGNORE` in the triggers of the table.
 - **MongoDB without a replica set:** A single server has no transactions. If an edit fails, the earlier edits of the sheet stay, and Yorozu shows how many edits the server applied.
 - **Cassandra, Elasticsearch, and OpenSearch:** The servers have no transaction for several edits. If an edit fails, the earlier edits of the sheet stay, and Yorozu shows how many edits the server applied.
 - **DynamoDB:** One transaction contains up to 100 changes or 4 MB. Yorozu divides a longer list into several transactions. If one transaction fails, the earlier ones stay.
@@ -307,7 +307,7 @@ Each command contains the values that you saw. If another user changed a value i
 After the success, a message offers **Undo…** for 8 seconds. The button opens a sheet with the commands that restore the earlier state.
 
 - **Missing offer:** The message has no button if the server cannot restore the earlier state exactly.
-- **Rows of other tables:** A foreign key can delete or change rows of other tables after a deletion or after a new key. Yorozu cannot restore the rows, except after `ON UPDATE CASCADE`. The sheet names the tables before you apply the changes.
+- **Rows of other tables:** A foreign key can delete or change rows of other tables after a deletion or after a new key. Yorozu cannot restore the rows, except after `ON UPDATE CASCADE`. Before you apply the changes, the sheet warns you, and names the tables that refer to the changed rows.
 - **MySQL `TIMESTAMP` values:** At the end of the daylight saving time, one hour occurs twice. After the undo of a deletion, a time in the hour can be one hour earlier or later.
 - **MySQL rows with the number 0:** MySQL creates a new number for 0 in an auto-increment column. After the deletion or the insertion of a row with the number 0, the message has no button.
 - **Part of the changes:** If the server applied only a part, the sheet offers **Undo … changes…** for the part.

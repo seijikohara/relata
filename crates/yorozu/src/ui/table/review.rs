@@ -169,11 +169,14 @@ impl TableTab {
             return;
         };
         let title = edits::describe(&changes.table().name, changes.summary());
-        let side_effects = changes
-            .side_effects()
-            .iter()
-            .map(|key| key.table.name.clone().into())
-            .collect();
+        // A table can have several references to the changed rows.
+        let mut side_effects: Vec<SharedString> = Vec::new();
+        for key in changes.side_effects() {
+            let name = SharedString::from(key.table.name.clone());
+            if !side_effects.contains(&name) {
+                side_effects.push(name);
+            }
+        }
         let texts = [
             script(&self.connection, self.statements().into_iter()).into(),
             script(&self.connection, changes.undo_preview().into_iter()).into(),
