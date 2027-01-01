@@ -183,8 +183,10 @@ fn the_changes_have_a_way_back_and_find_a_conflict() {
     assert_eq!((report.applied, report.failure), (3, None));
     assert_eq!(server.execute(select).len(), 2);
     // The same changes do not fit any more, and the server performs none of them.
-    let error = documents.apply(&place, &changes, permit, &control);
-    assert!(matches!(error, Err(Error::Conflict(_))), "{error:?}");
+    let refusal = documents.apply(&place, &changes, permit, &control).unwrap();
+    assert_eq!((refusal.applied, refusal.refused), (0, Some(0)));
+    let error = refusal.failure;
+    assert!(matches!(error, Some(Error::Conflict(_))), "{error:?}");
     let undo = documents.apply(&place, &report.undo, permit, &control);
     assert_eq!(undo.unwrap().failure, None);
     assert_eq!(server.execute(select), before);

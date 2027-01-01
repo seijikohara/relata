@@ -112,6 +112,16 @@ impl Table {
         self.items.iter().position(is_same)
     }
 
+    /// Returns the present items with the keys of a request.
+    pub fn find(&self, keys: &Value) -> Vec<&Item> {
+        let keys = keys.as_array().into_iter().flatten();
+        let positions = keys.filter_map(|key| {
+            let key: Item = serde_json::from_value(key.clone()).ok()?;
+            self.position(&key)
+        });
+        positions.map(|position| &self.items[position]).collect()
+    }
+
     /// Returns whether a key has all attributes of the table, with the types of the table.
     pub fn is_complete(&self, key: &Item) -> bool {
         let mut keys = self.keys.iter();

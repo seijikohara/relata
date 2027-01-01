@@ -64,11 +64,21 @@ impl Account {
             "DescribeTimeToLive" => Ok(self.table(name)?.time_to_live()),
             "DescribeContinuousBackups" => Ok(self.table(name)?.backups()),
             "Scan" => self.table(name)?.scan(request),
+            "BatchGetItem" => self.items(&request["RequestItems"]),
             NEW_TABLE => self.create(name, &request["KeySchema"]),
             STATEMENT => statement::run(self, request),
             TRANSACTION => transaction::run(self, request),
             _ => Err(failure::unknown_operation()),
         }
+    }
+
+    /// Reads items by their keys. The answer leaves out the missing ones.
+    fn items(&self, requests: &Value) -> Result<Value, Failure> {
+        let mut answer = json!({ "Responses": {}, "UnprocessedKeys": {} });
+        for (name, request) in requests.as_object().into_iter().flatten() {
+            answer["Responses"][name] = json!(self.table(name)?.find(&request["Keys"]));
+        }
+        Ok(answer)
     }
 
     /// Creates an empty table. The example knows only tables with the text `id` as their key.
