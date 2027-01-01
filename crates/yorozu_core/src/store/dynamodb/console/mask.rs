@@ -1,9 +1,9 @@
 //! Hides the secrets in the text of the console.
 //!
 //! A command can contain temporary credentials of AWS, for example as the attributes of an item.
-//! The secret can be far from its name, such as in the values of the placeholders. A command with
-//! the name of a secret therefore keeps only the parts that are certainly no values: the words of
-//! the language, the names, the placeholders, and the options of the API.
+//! The secret can be far from its name, such as in the values of the placeholders. A mistake can
+//! also put the secret at the place of a name. A command with the name of a secret therefore keeps
+//! only known parts: the signs, the words of the language, the options of the API, and the table.
 
 use std::ops::Range;
 
@@ -11,15 +11,14 @@ use serde_json::Value;
 
 use super::{
     parse::parse,
-    scan::{Form, Kind, Token, commands, tokens},
+    scan::{Form, Kind, SOURCES, Token, commands, name, tokens},
     words::{FIELDS, FUNCTIONS, KEYWORDS, STATEMENTS},
 };
 use crate::store::mask::MASK;
 
 /// The names of the fields with a secret, in lower case. Temporary credentials of AWS use them.
 const SECRETS: [&str; 2] = ["secretaccesskey", "sessiontoken"];
-/// The fields of the API with values of the user. The values have names of their own, except after
-/// a mistake.
+/// The fields of the API with values of the user.
 const VALUES: [&str; 6] = [
     "ExclusiveStartKey",
     "ExpressionAttributeValues",
@@ -28,19 +27,18 @@ const VALUES: [&str; 6] = [
     "Keys",
     "Parameters",
 ];
-/// The words before a name. Only expressions have the word `ADD`.
-const BEFORE_NAMES: [&str; 13] = [
-    "ADD", "AND", "BY", "DELETE", "FROM", "INTO", "NOT", "OR", "REMOVE", "SELECT", "SET", "UPDATE",
-    "WHERE",
+/// The types of the values in the API.
+const TYPES: [&str; 10] = ["B", "BOOL", "BS", "L", "M", "N", "NS", "NULL", "S", "SS"];
+/// The words of an expression that PartiQL does not have.
+const EXPRESSION_WORDS: [&str; 4] = [
+    "ADD",
+    "attribute_exists",
+    "attribute_not_exists",
+    "if_not_exists",
 ];
-/// The functions that PartiQL does not have.
-const EXPRESSION_FUNCTIONS: [&str; 3] =
-    ["attribute_exists", "attribute_not_exists", "if_not_exists"];
-/// The signs that end a value without quotation marks.
-const ENDS: &str = ",;&()[]{}<>";
 
 /// Returns the text of a command for the history. A command with the name of a secret loses its
-/// comments, and a placeholder replaces each value.
+/// comments, and a placeholder replaces each unknown part.
 pub(super) fn mask_secrets(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     if !SECRETS.iter().any(|name| lower.contains(name)) {
@@ -51,10 +49,9 @@ pub(super) fn mask_secrets(text: &str) -> String {
     let Some(command) = commands.first().filter(|_| parse(text).is_ok()) else {
         return MASK.to_owned();
     };
-    let text = without_comments(text, &command.tokens);
     match command.form {
-        Form::Operation => mask_request(&text),
-        Form::Statement | Form::Unknown => mask_expression(&text),
+        Form::Operation => mask_request(&without_comments(text, &command.tokens)),
+        Form::Statement | Form::Unknown => mask_words(&text[command.range()], true),
     }
 }
 
@@ -103,18 +100,20 @@ impl<'a> Edited<'a> {
 #[derive(Clone, Copy)]
 enum Kept {
     All,
-    /// The parts of an expression that are no values.
-    Structure,
+    /// The known words of a statement or of an expression.
+    Words {
+        has_table: bool,
+    },
     Nothing,
 }
 
 impl Kept {
     fn of(field: &str) -> Self {
-        let is_option = FIELDS.contains(&field) && !VALUES.contains(&field);
         if field == "Statement" || field.ends_with("Expression") {
-            Self::Structure
-        } else if is_option || field.starts_with('#') {
-            // A placeholder with the sign `#` has the name of an attribute.
+            Self::Words {
+                has_table: field == "Statement",
+            }
+        } else if FIELDS.contains(&field) && !VALUES.contains(&field) {
             Self::All
         } else {
             Self::Nothing
@@ -122,7 +121,7 @@ impl Kept {
     }
 }
 
-/// Hides the values in the body of an operation.
+/// Hides the values of the user, and their names, in the body of an operation.
 fn mask_request(text: &str) -> String {
     let commands = commands(text);
     // The first token is the name of the operation.
@@ -142,7 +141,12 @@ fn mask_request(text: &str) -> String {
             Kind::Sign(':') => {}
             Kind::Text if tokens.get(next).is_some_and(|next| next.is_sign(':')) => {
                 let field = serde_json::from_str::<String>(&text[token.range.clone()]);
-                kept = field.map_or(Kept::Nothing, |field| Kept::of(&field));
+                let field = field.unwrap_or_default();
+                kept = Kept::of(&field);
+                let mut known = FIELDS.into_iter().chain(TYPES);
+                if !is_secret(&field) && !known.any(|known| known == field) {
+                    masked.replace(token.range.clone(), MASK);
+                }
             }
             _ => {
                 // A number can have several tokens.
@@ -154,11 +158,11 @@ fn mask_request(text: &str) -> String {
                 let range = token.range.start..tokens[next - 1].range.end;
                 match (kept, serde_json::from_str::<String>(&text[range.clone()])) {
                     (Kept::All, _) => {}
-                    (Kept::Structure, Ok(expression)) => {
-                        let expression = Value::from(mask_expression(&expression));
-                        masked.replace(range, &expression.to_string());
+                    (Kept::Words { has_table }, Ok(words)) => {
+                        let words = Value::from(mask_words(&words, has_table));
+                        masked.replace(range, &words.to_string());
                     }
-                    (Kept::Structure | Kept::Nothing, _) => masked.replace(range, MASK),
+                    (Kept::Words { .. } | Kept::Nothing, _) => masked.replace(range, MASK),
                 }
             }
         }
@@ -167,213 +171,69 @@ fn mask_request(text: &str) -> String {
     masked.finish()
 }
 
-/// Hides the values of a statement or of an expression. Each word at another place than a name
-/// counts as a value, because the user can forget the quotation marks.
-fn mask_expression(text: &str) -> String {
-    let text = without_comments(text, &tokens(text));
-    let expression = Expression {
-        tokens: tokens(&text),
-        text: &text,
-    };
-    expression.mask()
-}
-
-/// What the next word of an expression is.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Next {
-    /// The name of an attribute or of a table.
-    Name,
-    /// A value, except after a sign that continues the name before it.
-    Path,
-    Value,
-}
-
-/// An expression without comments.
-struct Expression<'a> {
-    text: &'a str,
-    tokens: Vec<Token>,
-}
-
-impl Expression<'_> {
-    fn mask(&self) -> String {
-        let mut masked = Edited::new(self.text, 0);
-        // The open brackets, each with what follows the last one.
-        let mut open: Vec<(char, Next)> = Vec::new();
-        let (mut next, mut is_range) = (Next::Name, false);
-        let mut index = 0;
-        while let Some(token) = self.tokens.get(index) {
-            let mut length = 1;
-            let mut is_value = false;
-            next = match token.kind {
-                Kind::Sign(sign @ (':' | '#')) if self.is_placeholder(index, &open) => {
-                    length = 2;
-                    match sign {
-                        '#' => Next::Path,
-                        _ => Next::Value,
-                    }
-                }
-                Kind::Sign('(') => {
-                    open.push(('(', Next::Value));
-                    let is_argument = index > 0 && self.is_function(index - 1);
-                    match next == Next::Name || is_argument {
-                        true => Next::Name,
-                        false => Next::Value,
-                    }
-                }
-                Kind::Sign('{') => {
-                    open.push(('{', Next::Value));
-                    Next::Name
-                }
-                // The position in a list, such as in `a[0]`.
-                Kind::Sign('[') if next == Next::Path && self.is_attached(index) => {
-                    open.push(('[', Next::Path));
-                    Next::Name
-                }
-                Kind::Sign('[') => {
-                    open.push(('[', Next::Value));
-                    Next::Value
-                }
-                // The command comes from the history.
-                Kind::Sign('<') if self.text[token.range.start..].starts_with(MASK) => {
-                    length = tokens(MASK).len();
-                    Next::Value
-                }
-                // A set starts with `<<`.
-                Kind::Sign('<') if self.is_double(index) => {
-                    length = 2;
-                    open.push(('<', Next::Value));
-                    Next::Value
-                }
-                Kind::Sign(')' | ']' | '}') => open.pop().map_or(Next::Value, |(_, next)| next),
-                Kind::Sign('>') if self.is_double(index) => {
-                    length = 2;
-                    open.pop();
-                    Next::Value
-                }
-                Kind::Sign(',') => match open.last() {
-                    None | Some(('{', _)) => Next::Name,
-                    Some(_) => Next::Value,
-                },
-                Kind::Sign('.') if next == Next::Path => Next::Name,
-                Kind::Sign('+' | '-' | '/') if next != Next::Name => {
-                    is_value = self.is_attached(index + 1) && self.is_word(index + 1);
-                    Next::Value
-                }
-                Kind::Sign(_) => Next::Value,
-                Kind::Word if self.is_keyword(index) => {
-                    let is = |keyword| token.is(self.text, keyword);
-                    // The second value of `BETWEEN` follows `AND`.
-                    let is_second = is_range && is("AND");
-                    is_range = is("BETWEEN") || (is_range && !is_second);
-                    match !is_second && BEFORE_NAMES.into_iter().any(is) {
-                        true => Next::Name,
-                        false => Next::Value,
-                    }
-                }
-                Kind::Word if self.is_function(index) => Next::Value,
-                // The name of a field in an object.
-                Kind::Text if next == Next::Name && self.is_sign(index + 1, ':') => Next::Value,
-                Kind::Word | Kind::Name if self.is_name(index, next) => Next::Path,
-                _ => {
-                    is_value = true;
-                    Next::Value
-                }
-            };
-            if is_value {
-                length = self.value_length(index);
-                let last = &self.tokens[index + length - 1];
-                masked.replace(token.range.start..last.range.end, MASK);
-            }
-            index += length;
+/// Hides the unknown words of a statement or of an expression, with their quotation marks. The
+/// comments disappear.
+fn mask_words(text: &str, has_table: bool) -> String {
+    let tokens = tokens(text);
+    let table = has_table.then(|| find_table(text, &tokens)).flatten();
+    let mut masked = Edited::new(text, 0);
+    let mut mask_end = 0;
+    for (index, token) in tokens.iter().enumerate() {
+        let range = token.range.clone();
+        // The command comes from the history.
+        if text[range.start..].starts_with(MASK) {
+            mask_end = range.start + MASK.len();
         }
-        masked.finish()
+        match token.kind {
+            Kind::Comment => masked.replace(range, " "),
+            Kind::Sign(_) => {}
+            _ if range.start < mask_end
+                || table == Some(index)
+                || is_known(text, &tokens, index) => {}
+            _ => masked.replace(range, MASK),
+        }
     }
+    masked.finish()
+}
 
-    fn word(&self, index: usize) -> &str {
-        &self.text[self.tokens[index].range.clone()]
-    }
+/// Returns the position of the table in a statement. A comment before the table is not certain,
+/// because a comment with a wrong end can hide the table. The server accepts only some signs in
+/// the name. Another sign is there after a mistake, such as a quotation mark at the wrong place.
+fn find_table(text: &str, tokens: &[Token]) -> Option<usize> {
+    let is_source = |token: &Token| SOURCES.iter().any(|word| token.is(text, word));
+    let table = tokens.iter().position(is_source)? + 1;
+    let name = name(text, tokens.get(table)?)?;
+    let is_plain = |sign: char| sign.is_ascii_alphanumeric() || "_-.".contains(sign);
+    name.chars().all(is_plain).then_some(table)
+}
 
-    fn is_word(&self, index: usize) -> bool {
-        let token = self.tokens.get(index);
-        token.is_some_and(|token| token.kind == Kind::Word)
+/// Returns whether a token is the name of a secret or a word of the language.
+fn is_known(text: &str, tokens: &[Token], index: usize) -> bool {
+    let token = &tokens[index];
+    let Range { start, end } = token.range;
+    if is_secret(text[start..end].trim_matches(['"', '\''])) {
+        return true;
     }
+    // A secret is a text in Base64. Without quotation marks, it can contain the same letters
+    // between its signs.
+    let is_part = tokens[index.saturating_sub(1)..]
+        .iter()
+        .take(3)
+        .filter(|other| other.range.end == start || other.range.start == end)
+        .any(|other| matches!(other.kind, Kind::Sign('+' | '/' | '=')));
+    let words = KEYWORDS.iter().flat_map(|words| words.split(' '));
+    let mut words = words
+        .chain(STATEMENTS)
+        .chain(FUNCTIONS)
+        .chain(EXPRESSION_WORDS);
+    !is_part && words.any(|word| token.is(text, word))
+}
 
-    fn is_sign(&self, index: usize, sign: char) -> bool {
-        let token = self.tokens.get(index);
-        token.is_some_and(|token| token.is_sign(sign))
-    }
-
-    /// Returns whether a token follows another one without a space.
-    fn is_attached(&self, index: usize) -> bool {
-        let before = index
-            .checked_sub(1)
-            .and_then(|index| self.tokens.get(index));
-        let pair = before.zip(self.tokens.get(index));
-        pair.is_some_and(|(before, token)| before.range.end == token.range.start)
-    }
-
-    /// Returns whether a sign follows the same one without a space.
-    fn is_double(&self, index: usize) -> bool {
-        self.is_attached(index + 1) && self.tokens[index].kind == self.tokens[index + 1].kind
-    }
-
-    /// Returns whether a token is a sign inside of a value without quotation marks.
-    fn is_inside(&self, index: usize) -> bool {
-        let token = self.tokens.get(index);
-        let is_part =
-            |token: &Token| matches!(token.kind, Kind::Sign(sign) if !ENDS.contains(sign));
-        self.is_attached(index) && token.is_some_and(is_part)
-    }
-
-    /// Returns whether a token is a word of the language. A value can start with the same
-    /// letters, such as `set/a+b`.
-    fn is_keyword(&self, index: usize) -> bool {
-        let words = KEYWORDS.iter().flat_map(|words| words.split(' '));
-        let mut words = words.chain(STATEMENTS).chain(BEFORE_NAMES);
-        let token = &self.tokens[index];
-        !self.is_inside(index + 1) && words.any(|word| token.is(self.text, word))
-    }
-
-    fn is_function(&self, index: usize) -> bool {
-        let mut functions = FUNCTIONS.into_iter().chain(EXPRESSION_FUNCTIONS);
-        let token = &self.tokens[index];
-        self.is_sign(index + 1, '(') && functions.any(|function| token.is(self.text, function))
-    }
-
-    /// Returns whether a sign starts a placeholder, such as `:a` or `#a`. The same sign can
-    /// separate the name of a field from its value.
-    fn is_placeholder(&self, index: usize, open: &[(char, Next)]) -> bool {
-        let before = index.checked_sub(1).map(|index| self.tokens[index].kind);
-        let is_in_object = matches!(open.last(), Some(('{', _)));
-        let can_start = match before {
-            None | Some(Kind::Sign(_)) => true,
-            Some(_) => !is_in_object && !self.is_attached(index),
-        };
-        can_start && self.is_attached(index + 1) && self.is_word(index + 1)
-    }
-
-    /// Returns whether a word or a text between quotation marks is a name. The name of a secret
-    /// is no value at every place.
-    fn is_name(&self, index: usize, next: Next) -> bool {
-        let word = self.word(index);
-        // A name without its last quotation mark contains the next parts of the expression.
-        let is_complete = self.tokens[index].is_closed && !word.contains(['\'', '=']);
-        let name = word.trim_matches('"').to_ascii_lowercase();
-        is_complete && (next == Next::Name || SECRETS.contains(&name.as_str()))
-    }
-
-    /// Returns the number of the tokens in a value. A value without quotation marks can contain
-    /// signs, such as `a/b+c=`.
-    fn value_length(&self, index: usize) -> usize {
-        let is_quoted = matches!(self.tokens[index].kind, Kind::Text | Kind::Name);
-        let is_sign =
-            |index: usize| matches!(self.tokens.get(index).map(|t| t.kind), Some(Kind::Sign(_)));
-        let is_part = |index: &usize| match is_sign(*index) {
-            true => !is_quoted && self.is_inside(*index),
-            false => self.is_attached(*index),
-        };
-        1 + (index + 1..).take_while(is_part).count()
-    }
+/// Returns whether a name is the one of a secret.
+fn is_secret(name: &str) -> bool {
+    SECRETS
+        .iter()
+        .any(|secret| name.eq_ignore_ascii_case(secret))
 }
 
 #[cfg(test)]
