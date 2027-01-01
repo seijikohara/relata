@@ -3,12 +3,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{Context, Window};
-use yorozu_core::{Data, Document, PlaceKind, StoreKind, field};
+use yorozu_core::{Data, DataStore, Document, Place, PlaceKind, StoreKind, field};
 
 use super::{
     DocumentsTab,
     aligned::{aligned_change, find_key},
     columns::{ADDRESS, ID, INDEX, ROUTING, has_key_fields},
+    documents,
     edits::Origin,
     grid::Body,
     pending::{Change, Key},
@@ -34,7 +35,28 @@ pub(super) enum Finding {
     Unknown,
 }
 
-/// Compares a change with the document on the server.
+/// Compares a change with the document on the server. The comparison ignores the differences
+/// without an effect.
+fn compare(store: &DataStore, place: &Place, change: &Change, document: &Document) -> Finding {
+    let kind = store.kind();
+    let change = aligned_change(store, place, document, change);
+    let (Change::Added { number, value }, Ok(documents)) = (&change, documents(store)) else {
+        return find(kind, &change, Some(document));
+    };
+    // A new row has the static values of its partition, which the user did not write.
+    let own = |value: &Data| documents.copy(place, value);
+    let change = Change::Added {
+        number: *number,
+        value: own(value).into(),
+    };
+    let document = Document {
+        value: own(&document.value),
+        ..document.clone()
+    };
+    find(kind, &change, Some(&document))
+}
+
+/// Compares a change with the content that the server has.
 fn find(kind: StoreKind, change: &Change, present: Option<&Document>) -> Finding {
     let Some(present) = present else {
         return Finding::Unknown;
@@ -285,14 +307,12 @@ impl DocumentsTab {
                 }
             }
         };
-        let found = self.pending.resolve(|change, earlier| {
-            let Some(stored) = present(change, earlier) else {
-                return find(kind, change, None);
-            };
-            let document = &*stored.document;
-            let change = aligned_change(store, place, document, change);
-            find(kind, &change, Some(document))
-        });
+        let found = self
+            .pending
+            .resolve(|change, earlier| match present(change, earlier) {
+                Some(stored) => compare(store, place, change, &stored.document),
+                None => find(kind, change, None),
+            });
         if found.is_empty() {
             return;
         }

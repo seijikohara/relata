@@ -85,6 +85,35 @@ fn a_time_has_several_texts(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_new_row_has_the_static_values_of_its_partition(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_timeline();
+    server.add_shelves();
+    desk.open_place(TIMELINE, &table("shelves"));
+    for number in [2, 3] {
+        desk.click("add-document");
+        desk.write_text(&format!(
+            "{{\"store\": \"west\", \"number\": {number}, \"category\": \"Books\"}}"
+        ));
+    }
+    let insert = |number, category| {
+        format!(
+            "INSERT INTO shop.shelves (store, number, city, category) VALUES ('west', {number}, \
+             'Osaka', '{category}')"
+        )
+    };
+    desk.lose_the_rows(&server, &[insert(2, "Books"), insert(3, "Maps")]);
+    // The user did not write the city. Another user added the second row.
+    assert_eq!(
+        desk.pending_documents().unwrap(),
+        "1 change in shelves: 1 added"
+    );
+    assert!(desk.is_unclear());
+    let row = desk.row_with("number", |number| *number == Data::integer(2));
+    assert_eq!(desk.document_value(row, "city"), Some(Data::text("Osaka")));
+}
+
+#[gpui_kit::test]
 fn a_missing_row_proves_nothing(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let server = desk.open_rows(&table(CUSTOMERS));
