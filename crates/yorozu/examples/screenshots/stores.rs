@@ -13,8 +13,12 @@ mod cypher;
 mod documents;
 #[path = "stores/graph.rs"]
 mod graph;
+#[path = "stores/host.rs"]
+mod host;
 #[path = "stores/keys.rs"]
 mod keys;
+#[path = "stores/remote.rs"]
+mod remote;
 #[path = "stores/search.rs"]
 mod search;
 #[path = "stores/shop.rs"]
