@@ -93,28 +93,6 @@ The Japanese word *yorozu* means "all kinds of things".
 > [!NOTE]
 > Yorozu does not update itself. To update the app, repeat the steps.
 
-### Change from Relata
-
-Relata is the earlier name of Yorozu.
-
-1. Quit Relata.
-2. Install Yorozu:
-
-   | Installation of Relata | Action |
-   | --- | --- |
-   | The cask `relata` | Run `brew trust --cask seijikohara/tap/yorozu`, and then `brew upgrade --cask yorozu`. |
-   | The cask `relata@nightly` | Run `brew trust --cask seijikohara/tap/yorozu@nightly`, and then `brew upgrade --cask yorozu@nightly`. |
-   | Without Homebrew | Download Yorozu, and move **Relata** to the Trash. |
-
-3. [Approve the app](#approve-the-app).
-
-Homebrew needs the trust of the new cask, because you trusted only the old name. The upgrade replaces the old app.
-
-Yorozu takes over the data of Relata:
-
-- **Connections, history, and settings:** Yorozu copies the data at the first start. The old files stay in `~/Library/Application Support/Relata/`.
-- **Passwords:** At the first connection, macOS asks whether Yorozu can read the password of Relata. Select **Allow**.
-
 ### Approve the app
 
 macOS blocks the first start of Yorozu, because Apple has not notarized the app.

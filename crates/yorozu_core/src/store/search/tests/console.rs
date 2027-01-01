@@ -335,7 +335,8 @@ const PPL: &str = "POST /_plugins/_ppl\n{\"query\": \"source=orders\"}";
 const EMPTY_LOOKS: usize = 4;
 
 /// Starts a server with a statement that the list of the server does not show at first. The
-/// value tells whether the statement ended.
+/// last search of the statement continues after the answer. The value tells whether the search
+/// ended.
 fn host_with_statement(end: End) -> (Host, Arc<AtomicBool>) {
     let has_ended = Arc::new(AtomicBool::new(false));
     let is_released = AtomicBool::new(false);
@@ -346,7 +347,7 @@ fn host_with_statement(end: End) -> (Host, Arc<AtomicBool>) {
         move |line, head, _| match line {
             "GET /" => ok(OPEN_SEARCH),
             "GET /_tasks?group_by=none" => {
-                if looks.fetch_add(1, SeqCst) < EMPTY_LOOKS {
+                if looks.fetch_add(1, SeqCst) < EMPTY_LOOKS || has_ended.load(SeqCst) {
                     return ok(NO_TASKS);
                 }
                 if matches!(end, End::Loss) {
@@ -354,13 +355,21 @@ fn host_with_statement(end: End) -> (Host, Arc<AtomicBool>) {
                     return ok(NO_TASKS);
                 }
                 let tag = lock(&tag).clone();
+                let task = match is_released.load(SeqCst) {
+                    false => r#""id": 7"#,
+                    true => r#""id": 8, "parent_task_id": "n1:7""#,
+                };
                 ok(format!(
-                    r#"{{"tasks": [{{"node": "n1", "id": 7, "cancellable": true, "headers":
+                    r#"{{"tasks": [{{"node": "n1", {task}, "cancellable": true, "headers":
                     {{"X-Opaque-Id": "{tag}"}}}}]}}"#
                 ))
             }
             "POST /_tasks/n1%3A7/_cancel" => {
                 is_released.store(true, SeqCst);
+                ok("{}")
+            }
+            "POST /_tasks/n1%3A8/_cancel" => {
+                has_ended.store(true, SeqCst);
                 ok("{}")
             }
             _ => {
@@ -370,7 +379,6 @@ fn host_with_statement(end: End) -> (Host, Arc<AtomicBool>) {
                 while !is_released.load(SeqCst) {
                     thread::sleep(PAUSE);
                 }
-                has_ended.store(true, SeqCst);
                 match end {
                     End::Answer(status, body) => Answer::Json(status, body.to_owned()),
                     End::Loss => Answer::Close,
@@ -382,9 +390,9 @@ fn host_with_statement(end: End) -> (Host, Arc<AtomicBool>) {
 }
 
 /// The list of the server shows nothing before the first search of a statement, although the
-/// statement continues.
+/// statement continues. After the answer, the list can still contain the last search.
 #[test]
-fn a_canceled_statement_ends_with_its_answer() {
+fn a_canceled_statement_ends_with_its_searches() {
     let rows = r#"{"columns": [{"name": "1", "type": "integer"}], "rows": [[1]]}"#;
     let canceled = r#"{"error": {"type": "task_cancelled_exception",
         "reason": "by user request"}, "status": 500}"#;
@@ -395,7 +403,7 @@ fn a_canceled_statement_ends_with_its_answer() {
             assert!(has_ended.load(SeqCst), "{text} {end:?}");
             assert!(host.requests("/_tasks?").len() > EMPTY_LOOKS);
             assert_eq!(host.requests(text.lines().next().unwrap()).len(), 1);
-            assert!(!host.requests("/_cancel").is_empty());
+            assert_eq!(host.requests("/_cancel").len(), 2);
         }
     }
 }

@@ -213,28 +213,38 @@ impl Work<'_> {
 struct Task {
     id: String,
     /// Whether the server accepts a cancellation. The parts of an operation end together
-    /// with it.
+    /// with it, but a part can also continue after the end of the operation.
     can_end: bool,
 }
 
 impl Task {
     /// Finds the operations with a tag in the list of the server.
     fn of(answer: &Data, tag: &str) -> Vec<Self> {
-        let tasks = json::list_at(answer, &["tasks"]).iter();
+        let tasks = json::list_at(answer, &["tasks"]);
+        let ids: Vec<String> = tasks.iter().map(identifier).collect();
         tasks
-            .filter(|task| json::text_at(task, &["headers", "X-Opaque-Id"]) == Some(tag))
-            .map(|task| {
-                let node = json::text_at(task, &["node"]).unwrap_or_default();
-                let number = task.get("id").map(json::plain).unwrap_or_default();
+            .iter()
+            .zip(&ids)
+            .filter(|(task, _)| json::text_at(task, &["headers", "X-Opaque-Id"]) == Some(tag))
+            .map(|(task, id)| {
+                let parent = json::text_at(task, &["parent_task_id"]);
+                let has_parent = parent.is_some_and(|parent| ids.iter().any(|id| id == parent));
                 Self {
-                    id: format!("{node}:{number}"),
+                    id: id.clone(),
                     can_end: json::is(task.get("cancellable"), true)
                         && !json::is(task.get("cancelled"), true)
-                        && task.get("parent_task_id").is_none(),
+                        && !has_parent,
                 }
             })
             .collect()
     }
+}
+
+/// Returns the name of an operation in the list of the server.
+fn identifier(task: &Data) -> String {
+    let node = json::text_at(task, &["node"]).unwrap_or_default();
+    let number = task.get("id").map(json::plain).unwrap_or_default();
+    format!("{node}:{number}")
 }
 
 /// Creates the value for the sign-in. A password without a user name is an API key.
@@ -272,13 +282,22 @@ mod tests {
             {"node": "n1", "id": 9, "cancellable": true, "cancelled": true,
              "headers": {"X-Opaque-Id": "y-1."}},
             {"node": "n1", "id": 10, "cancellable": true, "headers": {"X-Opaque-Id": "y-12."}},
-            {"node": "n1", "id": 11, "cancellable": true, "headers": {}}]}"#;
+            {"node": "n1", "id": 11, "cancellable": true, "headers": {}},
+            {"node": "n2", "id": 12, "action": "indices:data/read/search", "cancellable": true,
+             "parent_task_id": "n1:6", "headers": {"X-Opaque-Id": "y-1."}}]}"#;
         let tasks = Task::of(&Data::parse(answer).unwrap(), "y-1.");
         let tasks: Vec<(&str, bool)> = tasks
             .iter()
             .map(|task| (task.id.as_str(), task.can_end))
             .collect();
-        assert_eq!(tasks, [("n1:7", true), ("n2:8", false), ("n1:9", false)]);
+        let expected = [
+            ("n1:7", true),
+            ("n2:8", false),
+            ("n1:9", false),
+            // The list does not contain the parent of the operation.
+            ("n2:12", true),
+        ];
+        assert_eq!(tasks, expected);
     }
 
     #[test]

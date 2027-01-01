@@ -200,7 +200,8 @@ impl Api {
 
     /// Waits for the answer to a statement with SQL or PPL. The server continues a statement
     /// after the end of its connection, and the list of the server shows nothing before the
-    /// first search of the statement. Only the answer proves the end.
+    /// first search of the statement. Only the answer proves the end of the statement. The last
+    /// search of the statement can continue after the answer.
     fn finish_statement<T>(
         &self,
         statement: &Work<'_>,
@@ -226,7 +227,8 @@ impl Api {
                 error = stop => Err(Some(error)),
             };
         });
-        result.map_err(cancel_failed)
+        result.map_err(cancel_failed)?;
+        self.confirm_end(&statement.tag)
     }
 
     /// Waits until the server has no request of an operation.

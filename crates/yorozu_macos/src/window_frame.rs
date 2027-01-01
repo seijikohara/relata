@@ -29,7 +29,7 @@ pub struct WindowFrame {
 
 impl WindowFrame {
     /// The name of the frame in the user defaults.
-    pub const KEY: &str = "WindowFrame";
+    const KEY: &str = "WindowFrame";
 
     /// Returns `None` if `window` has no AppKit window, for example in a test.
     pub fn new(window: &impl HasWindowHandle) -> Option<Self> {
