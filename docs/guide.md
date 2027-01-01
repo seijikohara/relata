@@ -183,7 +183,7 @@ In a protected SQL connection, Yorozu also refuses `COMMIT` and the other statem
 | Add a condition | Press <kbd>⌘F</kbd>, select the column and the operator, enter the value, and press <kbd>Return</kbd>. |
 | Find the rows with the value of a cell | Right-click the cell, and select **Filter by this value**. |
 | Change a condition | Click the condition. |
-| Remove one condition or all conditions | Click **×** in the condition, or click **Clear**. |
+| Remove one condition or all conditions | Click the cross in the condition, or click **Clear**. |
 | Write a condition in SQL | Click **SQL**, type a condition such as `total > 100 AND note IS NULL`, and press <kbd>Return</kbd>. |
 | Sort by a column | Click the arrows in the header. The order changes from descending to ascending, and then to no order. |
 | Sort by more columns | <kbd>⇧</kbd>-click the arrows in the other headers. |
@@ -324,7 +324,7 @@ Press <kbd>⌘T</kbd> to open an editor. The button above the text selects the c
 
 - **Several results:** Each result has a tab. **Messages** lists the statements without rows, the notices of the server, and the errors.
 - **Errors:** To go to the error in the text, click the button with the line and the column.
-- **More rows:** A result pauses after 1,000 rows by default. To continue, click **Load 1,000 more**.
+- **More rows:** A result pauses after 1,000 rows by default. To continue, click **Load 1,000 more**. You can change the number in the [settings](#change-the-settings).
 - **Export:** An export contains all rows of the result. If the result paused, Yorozu runs the statement again.
 
 ### Answer the question before a dangerous statement
@@ -697,3 +697,59 @@ The menus show the same functions. <kbd>⌘K</kbd> lists all commands, tables, a
 | <kbd>⌘Y</kbd> | Show the history |
 | <kbd>⌘+</kbd>, <kbd>⌘-</kbd>, <kbd>⌘0</kbd> | Larger text, smaller text, original size |
 | <kbd>⌘,</kbd> | Open the settings |
+| <kbd>⌘M</kbd> | Minimize the window |
+| <kbd>⌘H</kbd>, <kbd>⌥⌘H</kbd> | Hide Yorozu, or hide the other apps |
+| <kbd>⌘Q</kbd> | Quit Yorozu |
+
+### Sidebar
+
+The shortcuts also work in the lists and the trees of the other pages.
+
+| Shortcut | Action |
+| --- | --- |
+| <kbd>↑</kbd>, <kbd>↓</kbd> | Select the previous or the next name |
+| <kbd>→</kbd>, <kbd>←</kbd> | Show or hide the content of a name |
+| <kbd>Return</kbd> | Open the selected name |
+
+### Rows, documents, and elements
+
+| Shortcut | Action |
+| --- | --- |
+| <kbd>Return</kbd> | Edit the value |
+| <kbd>⌥⌘⌫</kbd> | Set the value to `NULL` |
+| <kbd>⇧⌘N</kbd> | Add a row |
+| <kbd>⌘D</kbd> | Duplicate the selected rows |
+| <kbd>⌘⌫</kbd> | Delete or keep the selected rows |
+| <kbd>⌘Z</kbd>, <kbd>⇧⌘Z</kbd> | Undo or redo a change |
+| <kbd>⌘↓</kbd> | Go to the referenced row |
+| <kbd>⌘↑</kbd> | Go back |
+| <kbd>⌘A</kbd> | Select all rows |
+| <kbd>⌘C</kbd> | Copy the selected cells |
+| <kbd>⇧</kbd> with an arrow key | Select more cells |
+| <kbd>⇧F10</kbd> | Open the menu of the selected cell |
+| <kbd>⌘S</kbd> | Review the changes |
+| <kbd>⇧⌘E</kbd> | Export the rows |
+
+### Editing field
+
+| Shortcut | Action |
+| --- | --- |
+| <kbd>Return</kbd> | Accept the value. In a field with several lines, add a line. |
+| <kbd>⌘Return</kbd> | Accept the value |
+| <kbd>Tab</kbd>, <kbd>⇧Tab</kbd> | Accept the value, and edit the next or the previous column |
+| <kbd>Esc</kbd> | Close the field without a change |
+| <kbd>⌘Z</kbd>, <kbd>⇧⌘Z</kbd> | Undo or redo the typing |
+| <kbd>⌘⌫</kbd> | Delete the text before the insertion point in the line |
+
+### Editor for SQL and commands
+
+| Shortcut | Action |
+| --- | --- |
+| <kbd>⌘Return</kbd> | Run the selected text, or the statement at the cursor |
+| <kbd>⇧⌘Return</kbd> | Run all statements |
+| <kbd>⌘.</kbd> | Stop the running statement |
+| <kbd>⌥⌘E</kbd> | See the plan of the statement |
+| <kbd>⇧⌘F</kbd> | Format the SQL statements |
+| <kbd>⌘/</kbd> | Make the line a comment, or remove the comment sign |
+| <kbd>⌃Space</kbd> | Complete a name |
+| <kbd>⌘F</kbd> | Search in the text |
