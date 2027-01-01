@@ -76,3 +76,37 @@ fn an_old_change_does_not_start_again() {
         assert_eq!(host.requests("DescribeTable").len(), 2, "{index}");
     }
 }
+
+#[test]
+fn an_answer_is_an_object() {
+    for body in [json!([]), json!("ok"), json!(1), Value::Null] {
+        let answer = body.clone();
+        let host = Host::start_with(Password::text("s3cret"), move |request| {
+            ok(match request.operation.as_str() {
+                "ListTables" => json!({"TableNames": []}),
+                _ => answer.clone(),
+            })
+        })
+        .unwrap();
+        let control = Control::default();
+        let documents = host.store.documents().unwrap();
+        for error in [
+            documents.count(&orders(), "", &control).unwrap_err(),
+            host.store.structure(&orders(), &control).unwrap_err(),
+        ] {
+            assert!(
+                matches!(&error, Error::NotPossible(text) if text.contains("cannot read the answer")),
+                "{body}: {error:?}"
+            );
+        }
+        let error = send(&host, change().message(), SignedDuration::ZERO).unwrap_err();
+        assert!(
+            matches!(error, Err(Error::Incomplete(_))),
+            "{body}: {error:?}"
+        );
+
+        let answer = body.clone();
+        let host = Host::start_with(Password::text("s3cret"), move |_| ok(answer.clone()));
+        assert!(host.is_err(), "{body}");
+    }
+}

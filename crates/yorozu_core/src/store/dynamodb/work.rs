@@ -203,12 +203,16 @@ impl Work<'_> {
         if !status.is_success() {
             return Ok(Err(Rejection::read(status, &body)));
         }
-        serde_json::from_slice(&body).map(Ok).map_err(|error| {
-            let text = format!("Yorozu cannot read the answer of the server: {error}.");
-            match message.access {
-                Access::Read => Error::NotPossible(text),
-                Access::Write => Error::Incomplete(text),
-            }
+        // Every answer of the service is an object, and the callers take its parts.
+        let problem = match serde_json::from_slice::<Value>(&body) {
+            Ok(answer) if answer.is_object() => return Ok(Ok(answer)),
+            Ok(_) => "the content is not a JSON object".to_owned(),
+            Err(error) => error.to_string(),
+        };
+        let text = format!("Yorozu cannot read the answer of the server: {problem}.");
+        Err(match message.access {
+            Access::Read => Error::NotPossible(text),
+            Access::Write => Error::Incomplete(text),
         })
     }
 }
