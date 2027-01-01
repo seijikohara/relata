@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use yorozu_core::{Direction, SyntaxProblem};
 
-use super::{DocumentsTab, View, order, reading::Query};
+use super::{DocumentsTab, View, order, reading::Query, render::problem_text};
 use crate::{
     assets::IconName,
     theme::CAPTION,
@@ -153,7 +153,7 @@ impl DocumentsTab {
     }
 
     /// Shows the fields for the condition and for the order.
-    pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let mono = theme.mono_font_family.clone();
         let is_wrong = self.condition_problem.is_some() || self.sorting_problem.is_some();
@@ -215,12 +215,12 @@ impl DocumentsTab {
                         )
                     }),
             )
-            .children(self.render_problem(cx))
+            .children(self.render_problem(window, cx))
             .into_any_element()
     }
 
     /// Explains why the app cannot read the documents of the texts.
-    fn render_problem(&self, cx: &App) -> Option<AnyElement> {
+    fn render_problem(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let text = self.condition.read(cx).value();
         let (message, excerpt) = match (&self.condition_problem, &self.sorting_problem) {
             (Some(problem), _) => {
@@ -251,7 +251,11 @@ impl DocumentsTab {
                         .flex_none()
                         .text_color(red),
                 )
-                .child(div().min_w_0().text_color(red).child(message))
+                .child(div().min_w_0().text_color(red).child(problem_text(
+                    "condition-problem",
+                    message,
+                    self.problem_height(window),
+                )))
                 .children(excerpt.map(|(word, excerpt)| {
                     h_flex()
                         .flex_none()

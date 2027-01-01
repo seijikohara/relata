@@ -8,6 +8,7 @@ mod editing;
 mod files;
 mod graph;
 mod menu;
+mod narrow;
 mod notices;
 mod refusals;
 mod search;
