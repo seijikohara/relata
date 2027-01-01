@@ -17,7 +17,7 @@ use crate::{Access, Control, Data, Error, SyntaxProblem};
 /// The largest number that the API accepts for `Limit`.
 const MAX_LIMIT: usize = i32::MAX as usize;
 /// The largest size of a page, in bytes. A page with larger items has fewer of them.
-const MAX_PAGE: usize = 32 * 1024 * 1024;
+pub(super) const MAX_PAGE: usize = 32 * 1024 * 1024;
 /// The value in an example.
 const SAMPLE: &str = "42";
 
@@ -55,7 +55,7 @@ fn wrong_mark() -> Error {
 
 /// Returns the value of a field. The server omits the field or writes `null` at the end of a
 /// list.
-fn some(value: &Value) -> Option<&Value> {
+pub(super) fn some(value: &Value) -> Option<&Value> {
     Some(value).filter(|value| !value.is_null())
 }
 
@@ -219,6 +219,7 @@ impl Documents for DynamoStore {
             work.page(place, query, position).await
         })?;
         let elapsed = start.elapsed();
+        self.known.learn_items(place.root(), &items);
         let keys = table.key_names();
         Ok(DocumentPage {
             elapsed,
