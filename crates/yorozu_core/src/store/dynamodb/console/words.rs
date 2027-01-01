@@ -110,7 +110,7 @@ pub(super) const OPERATIONS: [&str; 62] = [
     "UpdateTimeToLive",
 ];
 /// The usual names in the body of an operation.
-pub(super) const FIELDS: [&str; 62] = [
+pub(super) const FIELDS: [&str; 64] = [
     "AttributeDefinitions",
     "AttributeName",
     "AttributeType",
@@ -162,6 +162,7 @@ pub(super) const FIELDS: [&str; 62] = [
     "ScanIndexForward",
     "Select",
     "Statement",
+    "Statements",
     "StreamEnabled",
     "StreamSpecification",
     "StreamViewType",
@@ -170,6 +171,7 @@ pub(super) const FIELDS: [&str; 62] = [
     "Tags",
     "TimeToLiveSpecification",
     "TransactItems",
+    "TransactStatements",
     "Update",
     "UpdateExpression",
     "WriteCapacityUnits",

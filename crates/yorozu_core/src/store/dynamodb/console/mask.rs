@@ -12,15 +12,16 @@ use serde_json::Value;
 use super::{
     parse::parse,
     scan::{Form, Kind, SOURCES, Token, commands, name, tokens},
-    words::{FIELDS, FUNCTIONS, KEYWORDS, STATEMENTS},
+    words::{FIELDS, FUNCTIONS, KEYWORDS, OPERATIONS, STATEMENTS},
 };
 use crate::store::mask::MASK;
 
 /// The names of the fields with a secret, in lower case. Temporary credentials of AWS use them.
 const SECRETS: [&str; 2] = ["secretaccesskey", "sessiontoken"];
-/// The fields of the API with values of the user.
-const VALUES: [&str; 6] = [
+/// The fields of the API with names or values of the user.
+const VALUES: [&str; 7] = [
     "ExclusiveStartKey",
+    "ExpressionAttributeNames",
     "ExpressionAttributeValues",
     "Item",
     "Key",
@@ -50,7 +51,14 @@ pub(super) fn mask_secrets(text: &str) -> String {
         return MASK.to_owned();
     };
     match command.form {
-        Form::Operation => mask_request(&without_comments(text, &command.tokens)),
+        Form::Operation => {
+            // The parser accepts an unknown name, because the server can know a newer operation.
+            let name = &command.tokens[0];
+            if !OPERATIONS.iter().any(|known| name.is(text, known)) {
+                return MASK.to_owned();
+            }
+            mask_request(&without_comments(text, &command.tokens))
+        }
         Form::Statement | Form::Unknown => mask_words(&text[command.range()], true),
     }
 }
@@ -99,6 +107,7 @@ impl<'a> Edited<'a> {
 /// What the history keeps from the value of a field.
 #[derive(Clone, Copy)]
 enum Kept {
+    /// The options of the API.
     All,
     /// The known words of a statement or of an expression.
     Words {
@@ -108,15 +117,15 @@ enum Kept {
 }
 
 impl Kept {
-    fn of(field: &str) -> Self {
-        if field == "Statement" || field.ends_with("Expression") {
-            Self::Words {
+    /// Returns what the history keeps from a field of an object. An attribute of the user can have
+    /// the name of an option, so only an object of the API has options.
+    fn of(field: &str, object: Self) -> Self {
+        match object {
+            Self::All if field == "Statement" || field.ends_with("Expression") => Self::Words {
                 has_table: field == "Statement",
-            }
-        } else if FIELDS.contains(&field) && !VALUES.contains(&field) {
-            Self::All
-        } else {
-            Self::Nothing
+            },
+            Self::All if FIELDS.contains(&field) && !VALUES.contains(&field) => Self::All,
+            _ => Self::Nothing,
         }
     }
 }
@@ -129,7 +138,8 @@ fn mask_request(text: &str) -> String {
         .first()
         .map_or(&[][..], |command| &command.tokens[1..]);
     let mut masked = Edited::new(text, 0);
-    let (mut kept, mut open) = (Kept::Nothing, Vec::new());
+    // The body is an object of the API.
+    let (mut kept, mut open) = (Kept::All, Vec::new());
     let mut index = 0;
     while let Some(token) = tokens.get(index) {
         let mut next = index + 1;
@@ -142,7 +152,7 @@ fn mask_request(text: &str) -> String {
             Kind::Text if tokens.get(next).is_some_and(|next| next.is_sign(':')) => {
                 let field = serde_json::from_str::<String>(&text[token.range.clone()]);
                 let field = field.unwrap_or_default();
-                kept = Kept::of(&field);
+                kept = Kept::of(&field, open.last().copied().unwrap_or(Kept::Nothing));
                 let mut known = FIELDS.into_iter().chain(TYPES);
                 if !is_secret(&field) && !known.any(|known| known == field) {
                     masked.replace(token.range.clone(), MASK);

@@ -193,15 +193,32 @@ fn a_request_keeps_the_options_of_the_api() {
         // The user forgot the types, which the server needs.
         (
             r#"PutItem {"Item": {"SessionToken": "REAL", "TableName": -1.5e3, "b": -1.5e3}, "Key": "REAL"}"#,
-            r#"PutItem {"Item": {"SessionToken": <hidden>, "TableName": -1.5e3, <hidden>: <hidden>}, "Key": <hidden>}"#,
+            r#"PutItem {"Item": {"SessionToken": <hidden>, "TableName": <hidden>, <hidden>: <hidden>}, "Key": <hidden>}"#,
+        ),
+        // An attribute has the name of an option.
+        (
+            r#"PutItem {"Item": {"SessionToken": {"S": "a"}, "Tags": ["REAL"], "Statement": "select", "Put": {"Limit": 5}}, "ReturnValues": "ALL_OLD"}"#,
+            r#"PutItem {"Item": {"SessionToken": {"S": <hidden>}, "Tags": [<hidden>], "Statement": <hidden>, "Put": {"Limit": <hidden>}}, "ReturnValues": "ALL_OLD"}"#,
         ),
         (
-            r##"Query {"KeyConditionExpression": "#a = :b AND size(SessionToken) > :c", "ExpressionAttributeNames": {"#a": "REAL"}, "ExpressionAttributeValues": {":b": {"S": "REAL"}, "#c": "REAL"}}"##,
-            r##"Query {"KeyConditionExpression": "#<hidden> = :<hidden> AND size(SessionToken) > :<hidden>", "ExpressionAttributeNames": {<hidden>: <hidden>}, "ExpressionAttributeValues": {<hidden>: {"S": <hidden>}, <hidden>: <hidden>}}"##,
+            r#"TransactWriteItems {"TransactItems": [{"Put": {"Item": {"SessionToken": {"S": "REAL"}}, "TableName": "a"}}, {"Delete": {"Key": {"b": {"S": "REAL"}}, "TableName": "c"}}]}"#,
+            r#"TransactWriteItems {"TransactItems": [{"Put": {"Item": {"SessionToken": {"S": <hidden>}}, "TableName": "a"}}, {"Delete": {"Key": {<hidden>: {"S": <hidden>}}, "TableName": "c"}}]}"#,
+        ),
+        (
+            r##"Query {"KeyConditionExpression": "#a = :b AND size(SessionToken) > :c", "ExpressionAttributeNames": {"#a": "REAL", "Tags": "REAL"}, "ExpressionAttributeValues": {":b": {"S": "REAL"}, "#c": "REAL"}}"##,
+            r##"Query {"KeyConditionExpression": "#<hidden> = :<hidden> AND size(SessionToken) > :<hidden>", "ExpressionAttributeNames": {<hidden>: <hidden>, "Tags": <hidden>}, "ExpressionAttributeValues": {<hidden>: {"S": <hidden>}, <hidden>: <hidden>}}"##,
         ),
         (
             r#"ExecuteStatement {"Statement": "UPDATE a SET \"SessionToken\" = ? WHERE b = 'c'", "Parameters": ["REAL", {"S": "REAL"}]}"#,
             r#"ExecuteStatement {"Statement": "UPDATE a SET \"SessionToken\" = ? WHERE <hidden> = <hidden>", "Parameters": [<hidden>, {"S": <hidden>}]}"#,
+        ),
+        (
+            r#"ExecuteTransaction {"TransactStatements": [{"Statement": "DELETE FROM a WHERE b = 'c'"}, {"Statement": "UPDATE a SET SessionToken = 'REAL'"}]}"#,
+            r#"ExecuteTransaction {"TransactStatements": [{"Statement": "DELETE FROM a WHERE <hidden> = <hidden>"}, {"Statement": "UPDATE a SET SessionToken = <hidden>"}]}"#,
+        ),
+        (
+            r#"batchexecutestatement {"Statements": [{"Statement": "SELECT SessionToken FROM a WHERE b = 'REAL'"}]}"#,
+            r#"batchexecutestatement {"Statements": [{"Statement": "SELECT SessionToken FROM a WHERE <hidden> = <hidden>"}]}"#,
         ),
         // An expression has no table.
         (
@@ -229,6 +246,8 @@ fn a_command_with_a_mistake_has_no_text() {
         "SELECT * FROM a WHERE \"SessionToken\" = ? AND b = 'REAL'",
         "PutItem {\"Item\": {\"SessionToken\": {\"S\": \"REAL\"}}",
         "PutItem {'SessionToken': 'REAL'}",
+        // The server can have an operation that the app does not know.
+        "REAL {\"SessionToken\": \"a\"}",
         "SELECT 'REAL' FROM a; SELECT SessionToken FROM a",
     ] {
         assert_eq!(mask_secrets(text), MASK, "{text}");
