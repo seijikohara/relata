@@ -62,9 +62,20 @@ pub(super) fn build(
             PopupMenuItem::new(label).on_click(move |_, window, cx| copy(text(), &name, window, cx))
         };
         let (value, document) = (target.value.clone(), target.document.clone());
-        let is_first = state.content.columns.list().first() == Some(&target.column);
-        let condition =
-            commands::condition(kind, place, &target.column, is_first, target.value.as_ref());
+        let mut keys = state
+            .content
+            .columns
+            .list()
+            .iter()
+            .filter(|column| column.is_key());
+        let is_whole_key = keys.next() == Some(&target.column) && keys.next().is_none();
+        let condition = commands::condition(
+            kind,
+            place,
+            &target.column,
+            is_whole_key,
+            target.value.as_ref(),
+        );
         let can_remove = can_change && state.accepts_null(&target.column);
         let graph = commands::graph(&target.document);
         let edited = target.key.clone();

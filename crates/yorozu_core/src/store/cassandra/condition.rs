@@ -11,8 +11,9 @@ use crate::Data;
 
 /// Writes the condition for the rows with a value of a column, in CQL.
 ///
-/// `is_partition_key` tells that the server finds the rows with the condition alone. Without
-/// the key, the server compares all rows, so the condition permits it with `ALLOW FILTERING`.
+/// `is_partition_key` tells that the column is the complete partition key, so that the server
+/// finds the rows with the condition alone. Otherwise, the server can need to compare all rows,
+/// so the condition permits it with `ALLOW FILTERING`.
 ///
 /// Returns nothing for null and for a missing value, because CQL has no condition for them.
 /// Collections, tuples, and user-defined types have no condition either, because the value does

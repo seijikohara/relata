@@ -16,13 +16,13 @@ const CONDITION_LIMIT: usize = 1_000;
 /// Writes the condition for all documents with a value. `None` means that the documents do not
 /// have the field. Returns nothing if the language has no such condition.
 ///
-/// `is_first` tells that the column is the first one of the table. In Cassandra, the first column
-/// is a part of the partition key.
+/// `is_whole_key` tells that the key of the table has no other column. In Cassandra, the column is
+/// then the complete partition key.
 pub fn condition(
     store: StoreKind,
     place: PlaceKind,
     column: &Column,
-    is_first: bool,
+    is_whole_key: bool,
     value: Option<&Data>,
 ) -> Option<String> {
     match store {
@@ -30,11 +30,10 @@ pub fn condition(
             return in_one_line(dynamodb::write_condition(column.sort_name()?, value)?);
         }
         StoreKind::Cassandra => {
-            let is_key = is_first && column.is_key();
             return in_one_line(cassandra::write_condition(
                 column.sort_name()?,
                 value,
-                is_key,
+                is_whole_key,
             )?);
         }
         StoreKind::MongoDb | StoreKind::Redis | StoreKind::Neo4j | StoreKind::Search => {}
@@ -227,8 +226,8 @@ mod tests {
 
     #[test]
     fn a_condition_of_a_table_fits_into_the_field() {
-        let write = |store, column: &Column, is_first, value: Option<&Data>| {
-            condition(store, PlaceKind::Table, column, is_first, value)
+        let write = |store, column: &Column, is_whole_key, value: Option<&Data>| {
+            condition(store, PlaceKind::Table, column, is_whole_key, value)
         };
         let (key, other) = (
             Column::Key("customer".to_owned()),
@@ -247,21 +246,20 @@ mod tests {
             dynamodb(&other, Some(&Data::Null)).unwrap(),
             r#""order" IS NULL"#
         );
-        let cassandra = |column: &Column, is_first, value: Option<&Data>| {
-            write(StoreKind::Cassandra, column, is_first, value)
+        let cassandra = |column: &Column, is_whole_key, value: Option<&Data>| {
+            write(StoreKind::Cassandra, column, is_whole_key, value)
         };
         assert_eq!(
             cassandra(&key, true, Some(&paid)).unwrap(),
             "customer = 'paid'"
         );
-        // The second part of a key does not select a partition.
+        // A part of a key does not always select a partition.
         assert_eq!(
             cassandra(&key, false, Some(&paid)).unwrap(),
             "customer = 'paid' ALLOW FILTERING"
         );
-        // A table can be without a key that the app knows.
         assert_eq!(
-            cassandra(&other, true, Some(&paid)).unwrap(),
+            cassandra(&other, false, Some(&paid)).unwrap(),
             "\"order\" = 'paid' ALLOW FILTERING"
         );
         assert_eq!(cassandra(&other, false, None), None);
