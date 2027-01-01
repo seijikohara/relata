@@ -2,6 +2,9 @@
 //!
 //! A condition can compare the attributes that the user saw, but it cannot refuse other ones. A
 //! deletion would also remove an attribute that another user added in the meantime.
+//!
+//! The comparison is a request of its own before the deletion. An attribute that arrives between
+//! the two requests gets lost, because DynamoDB has no way to prevent it.
 
 use serde_json::Value;
 
