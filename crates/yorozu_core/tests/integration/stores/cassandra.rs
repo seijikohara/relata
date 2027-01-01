@@ -1,6 +1,7 @@
 //! Apache Cassandra.
 
 mod changes;
+mod console;
 mod documents;
 mod places;
 mod sign_in;
