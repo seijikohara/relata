@@ -162,6 +162,10 @@ impl<S: Service> Console for Sample<Remote<S>> {
         })
     }
 
+    fn changes_names(&self, command: &Command) -> bool {
+        self.data().store.console().changes_names(command)
+    }
+
     fn suggest(&self, text: &str, offset: usize, place: Option<&Place>) -> Suggestions {
         self.data().store.console().suggest(text, offset, place)
     }

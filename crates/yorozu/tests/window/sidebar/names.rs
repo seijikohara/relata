@@ -8,7 +8,7 @@ use yorozu_core::{
 };
 
 use super::*;
-use crate::demo::stores::{CATALOG, DocumentServer, Request, TIMELINE, TimelineServer};
+use crate::demo::stores::{ARCHIVE, CATALOG, DocumentServer, Request, TIMELINE, TimelineServer};
 
 /// The position of "Read the names again" in the menu of a connection.
 const READ_AGAIN: usize = 3;
@@ -216,6 +216,81 @@ fn the_end_of_a_transaction_reads_the_names(cx: &mut TestAppContext) {
     assert!(desk.has_row("Table vouchers"));
 }
 
+impl Desk<'_> {
+    /// Opens a transaction that renames a table. Another tab then creates a table. The table is
+    /// temporary, because SQLite accepts only one transaction with changes. The table of another
+    /// user tells whether the app read the names.
+    fn change_names_in_two_tabs(&mut self) -> Entity<SqlTab> {
+        self.connect("staging");
+        self.create_elsewhere();
+        let first = self.run_sql("BEGIN; ALTER TABLE search_terms RENAME TO words");
+        self.run_sql("CREATE TEMP TABLE notes (id INTEGER)");
+        assert!(!self.has_row(COUPONS));
+        first
+    }
+
+    /// Shows the first tab, which has the open transaction.
+    fn show_transaction(&mut self) {
+        self.press("cmd-1");
+        assert!(self.has("commit"));
+    }
+
+    /// Checks that no later run reads the names without a reason.
+    fn finishes_the_reading(&mut self) {
+        assert!(self.has_row(COUPONS));
+        self.stored("staging", "CREATE TABLE vouchers (id INTEGER)");
+        self.run_sql("SELECT 1");
+        assert!(!self.has_row("Table vouchers"));
+    }
+}
+
+#[gpui_kit::test]
+fn the_names_wait_for_the_transaction_of_another_tab(cx: &mut TestAppContext) {
+    for (button, name) in [
+        ("commit", "Table words"),
+        ("roll-back", "Table search_terms"),
+    ] {
+        let mut desk = Desk::new(cx);
+        desk.change_names_in_two_tabs();
+        // A statement that changes no name does not read the names either.
+        desk.run_sql("SELECT 1");
+        assert!(!desk.has_row(COUPONS));
+        desk.show_transaction();
+        desk.click(button);
+        assert!(desk.has_row(name));
+        desk.finishes_the_reading();
+    }
+}
+
+#[gpui_kit::test]
+fn the_names_wait_for_the_end_of_a_tab_with_a_transaction(cx: &mut TestAppContext) {
+    for is_running in [false, true] {
+        let mut desk = Desk::new(cx);
+        drop(desk.change_names_in_two_tabs());
+        desk.show_transaction();
+        if is_running {
+            desk.begin(|window, cx| window.press("cmd-enter", cx));
+        }
+        desk.begin(|window, cx| window.press("cmd-w", cx));
+        desk.begin(|window, cx| window.click("perform", cx));
+        desk.finish();
+        assert!(!desk.has("commit"));
+        assert!(desk.has_row("Table search_terms"));
+        desk.finishes_the_reading();
+    }
+}
+
+#[gpui_kit::test]
+fn the_menu_does_not_wait_for_a_transaction(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.change_names_in_two_tabs();
+    desk.read_names_again("Shop staging, connected");
+    assert!(desk.has_row(COUPONS));
+    desk.show_transaction();
+    desk.click("commit");
+    assert!(desk.has_row("Table words"));
+}
+
 #[gpui_kit::test]
 fn the_menu_reads_the_names_again(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
@@ -297,6 +372,37 @@ fn a_change_in_a_console_reads_the_names_once(cx: &mut TestAppContext) {
     assert_eq!(server.readings(), 2);
     let expected = ["Collection coupons", "Collection orders"];
     assert_eq!(desk.named_rows(), expected);
+}
+
+#[gpui_kit::test]
+fn a_change_of_an_item_does_not_read_the_names(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let server = desk.open_archive();
+    let readings = server.count_of(Request::Places);
+    let console = desk.open_console(ARCHIVE, "INSERT INTO \"coupons\" VALUE {'id': 'a-1'}");
+    let create = |name| {
+        format!(
+            r#"{{"TableName": "{name}", "AttributeDefinitions": [{{"AttributeName": "id",
+                "AttributeType": "S"}}], "KeySchema": [{{"AttributeName": "id", "KeyType": "HASH"}}],
+                "BillingMode": "PAY_PER_REQUEST"}}"#
+        )
+    };
+    let (status, _) = server.send("CreateTable", &create("coupons"));
+    assert_eq!(status, 200);
+    desk.press("shift-cmd-enter");
+    assert_eq!(server.execute("SELECT * FROM \"coupons\"").len(), 1);
+    assert_eq!(server.count_of(Request::Places), readings);
+    assert!(!desk.has_row(COUPONS));
+
+    desk.act(|window, cx| {
+        let editor = console.read(cx).editor().clone();
+        let text = format!("CreateTable {}", create("vouchers"));
+        editor.update(cx, |editor, cx| editor.replace_all(text, window, cx));
+    });
+    desk.press("shift-cmd-enter");
+    assert!(desk.has_row("Table vouchers"));
+    assert!(desk.has_row(COUPONS));
+    assert_eq!(server.count_of(Request::Places), readings + 1);
 }
 
 #[gpui_kit::test]

@@ -24,9 +24,20 @@ use super::{
 };
 use crate::{Access, Command, Console, Control, Error, Language, Reply, Suggestions};
 use parse::{Parsed, parse};
+use words::OPERATIONS;
 
 pub(super) use scan::is_selection;
 pub(super) use suggest::Known;
+
+/// The operations that change the list of the tables and their indexes.
+const NAMING: [&str; 6] = [
+    "CreateTable",
+    "DeleteTable",
+    "ImportTable",
+    "RestoreTableFromBackup",
+    "RestoreTableToPointInTime",
+    "UpdateTable",
+];
 
 impl Console for DynamoStore {
     fn language(&self) -> Language {
@@ -84,6 +95,10 @@ impl Console for DynamoStore {
         Ok(start.elapsed())
     }
 
+    fn changes_names(&self, command: &Command) -> bool {
+        changes_names(&command.text)
+    }
+
     fn suggest(&self, text: &str, offset: usize, place: Option<&Place>) -> Suggestions {
         let keys = |table: &str| {
             let table = self.api.known(table);
@@ -96,6 +111,16 @@ impl Console for DynamoStore {
     fn mask_secrets(&self, text: &str) -> String {
         mask::mask_secrets(text)
     }
+}
+
+/// Returns whether a command can change the list of the tables and their indexes. A statement
+/// of PartiQL changes only items. A text with a mistake and an unknown operation count.
+fn changes_names(text: &str) -> bool {
+    let Ok(parsed) = parse(text) else {
+        return true;
+    };
+    let operation = parsed.operation.as_str();
+    NAMING.contains(&operation) || !OPERATIONS.contains(&operation)
 }
 
 /// Adds the position in the text of the user to an error of the server.
@@ -111,4 +136,43 @@ fn locate(error: Error, text: &str, parsed: &Parsed) -> Error {
         error.line = Some(before.matches('\n').count());
     }
     Error::Server(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_operation_on_a_table_changes_the_names() {
+        for text in [
+            r#"CreateTable {"TableName": "orders"}"#,
+            r#"updatetable {"TableName": "orders"}"#,
+            r#"DeleteTable {"TableName": "orders"}"#,
+            "ImportTable {}",
+            "RestoreTableFromBackup {}",
+            "RestoreTableToPointInTime {}",
+            // The server can know a newer operation.
+            "RenameTable {}",
+            // Nobody knows what a text with a mistake does.
+            "CreateTable {",
+            "INSERT INTO \"orders",
+            "",
+        ] {
+            assert!(changes_names(text), "{text}");
+        }
+        for text in [
+            "SELECT * FROM \"orders\"",
+            "INSERT INTO \"orders\" VALUE {'id': 'CreateTable'}",
+            "UPDATE \"orders\" SET a = 1 WHERE id = 'a'",
+            "DELETE FROM \"orders\" WHERE id = 'a'",
+            r#"ExecuteStatement {"Statement": "DELETE FROM \"orders\" WHERE id = 'a'"}"#,
+            r#"PutItem {"TableName": "orders"}"#,
+            r#"BatchWriteItem {"RequestItems": {}}"#,
+            r#"UpdateTimeToLive {"TableName": "orders"}"#,
+            "CreateBackup {}",
+            "ListTables",
+        ] {
+            assert!(!changes_names(text), "{text}");
+        }
+    }
 }

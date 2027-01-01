@@ -133,6 +133,8 @@ pub enum Request {
 pub struct Sample<T> {
     data: Arc<Mutex<T>>,
     faults: Arc<Mutex<Vec<(Request, Fault)>>>,
+    /// The kinds of all requests so far.
+    requests: Arc<Mutex<Vec<Request>>>,
 }
 
 /// What happens to the next request of a kind.
@@ -147,6 +149,7 @@ impl<T> Sample<T> {
         Self {
             data: Arc::new(Mutex::new(data)),
             faults: Arc::default(),
+            requests: Arc::default(),
         }
     }
 
@@ -163,6 +166,12 @@ impl<T> Sample<T> {
         lock(&self.faults).push((request, Fault::Hang));
     }
 
+    /// Returns how many requests of the kind the app sent.
+    pub fn count_of(&self, request: Request) -> usize {
+        let requests = lock(&self.requests);
+        requests.iter().filter(|kind| **kind == request).count()
+    }
+
     /// Answers a request.
     fn request<R>(
         &self,
@@ -173,6 +182,7 @@ impl<T> Sample<T> {
         if control.is_canceled() {
             return Err(Error::Canceled);
         }
+        lock(&self.requests).push(request);
         let fault = {
             let mut faults = lock(&self.faults);
             let position = faults.iter().position(|(kind, _)| *kind == request);
@@ -203,6 +213,7 @@ impl<T> Clone for Sample<T> {
         Self {
             data: self.data.clone(),
             faults: self.faults.clone(),
+            requests: self.requests.clone(),
         }
     }
 }

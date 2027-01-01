@@ -133,14 +133,14 @@ pub(super) fn read_host(
     is_valid.then_some(host).ok_or(REGION_MISSING.into())
 }
 
-/// Returns the text for the field with the host of a saved connection. The field stays empty
-/// for the host that the region selects, so another region also selects another host.
-pub(super) fn shown_host(kind: DatabaseKind, server: &Server) -> String {
-    let is_selected = |region: &str| server.host == host_of_region(region);
-    if kind == DYNAMO_DB && server.database.as_deref().is_some_and(is_selected) {
+/// Returns the text for the field with the host of a saved connection or a URL. The field stays
+/// empty for the host that the region selects, so another region also selects another host.
+pub(super) fn shown_host(kind: DatabaseKind, host: String, database: Option<&str>) -> String {
+    let is_selected = |region: &str| host == host_of_region(region);
+    if kind == DYNAMO_DB && database.is_some_and(is_selected) {
         return String::new();
     }
-    server.host.clone()
+    host
 }
 
 /// Returns a name for a connection without one.
@@ -200,6 +200,19 @@ mod tests {
                 copy
             );
         }
+    }
+
+    #[test]
+    fn the_field_hides_only_the_host_of_the_region() {
+        let host = "dynamodb.us-east-1.amazonaws.com";
+        let show = |host: &str, region| shown_host(DYNAMO_DB, host.to_owned(), region);
+        assert_eq!(show(host, Some("us-east-1")), "");
+        // Only the host contains the region, so an empty field would lose it.
+        assert_eq!(show(host, None), host);
+        assert_eq!(show(host, Some("eu-west-1")), host);
+        assert_eq!(show("localhost", Some("local")), "localhost");
+        let other = DatabaseKind::Store(StoreKind::Search);
+        assert_eq!(shown_host(other, host.to_owned(), Some("us-east-1")), host);
     }
 
     #[test]

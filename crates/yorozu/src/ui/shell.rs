@@ -75,8 +75,8 @@ pub struct Shell {
     next_editor: usize,
     /// Saves the texts of the editors after a delay.
     saving: Option<Task<()>>,
-    /// The window closes after the servers have ended the connections.
-    is_closing: bool,
+    /// Ends after the servers have ended the connections. The window closes earlier.
+    ending: Option<Task<()>>,
     /// The last question whether the window can close.
     question: Option<DialogId>,
     _subscriptions: Vec<Subscription>,
@@ -115,12 +115,16 @@ impl Shell {
         ];
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            shell
-                .update(cx, |shell, cx| {
-                    shell.close(window, cx);
-                    false
-                })
-                .unwrap_or(true)
+            if shell.upgrade().is_none() {
+                return true;
+            }
+            // AppKit uses the window until the answer, so the window closes later.
+            let shell = shell.clone();
+            let closing = window.spawn(cx, async move |cx| {
+                let _ = shell.update_in(cx, |shell, window, cx| shell.close(window, cx));
+            });
+            closing.detach();
+            false
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -141,7 +145,7 @@ impl Shell {
             history: cx.new(|_| history),
             next_editor: 0,
             saving: None,
-            is_closing: false,
+            ending: None,
             question: None,
             _subscriptions: subscriptions,
         };
@@ -520,7 +524,7 @@ impl Shell {
 
     /// Closes the window, unless the user wants to keep unfinished work.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_closing && self.can_close(window, cx) {
+        if self.can_close(window, cx) {
             self.end(window, cx);
         }
     }
@@ -548,9 +552,6 @@ impl Shell {
     /// A logout waits for the answer of this function, so it does not wait for the
     /// servers.
     pub fn can_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.is_closing {
-            return true;
-        }
         let can_quit = self.can_close(window, cx);
         if can_quit {
             self.save_editors(cx);
@@ -562,24 +563,27 @@ impl Shell {
         can_quit
     }
 
-    /// Ends the connections, and closes the window.
+    /// Closes the window, and ends the connections.
+    ///
+    /// The window does not wait for the servers. If the user opens the app meanwhile, macOS
+    /// informs only an app without a window. See [`Self::take_ending`].
     fn end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_editors(cx);
-        self.is_closing = true;
-        cx.notify();
         let closing = self
             .connections
             .update(cx, |connections, cx| connections.close_all(cx));
         let timer = cx.background_executor().timer(CLOSE_TIME);
         // The task ends after one of both.
-        let first = cx.background_spawn(async move {
+        self.ending = Some(cx.background_spawn(async move {
             select(closing, pin!(timer)).await;
-        });
-        cx.spawn_in(window, async move |_, cx| {
-            first.await;
-            let _ = cx.update(|window, _| window.remove_window());
-        })
-        .detach();
+        }));
+        window.remove_window();
+    }
+
+    /// Returns the task that ends the connections after the window closed. The app quits after
+    /// the end of the task. Returns `None` if nothing closes the connections.
+    pub fn take_ending(&mut self) -> Option<Task<()>> {
+        self.ending.take()
     }
 
     fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -786,16 +790,6 @@ impl Render for Shell {
                     .bg(accent.opacity(0.12))
                     .group_drag_over::<ExternalPaths>(DROP_GROUP, |style| style.visible()),
             )
-            .when(self.is_closing, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .bg(background.opacity(0.85))
-                        .child(super::elements::reading("Ending the connections…", cx)),
-                )
-            })
     }
 }
 

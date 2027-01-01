@@ -75,10 +75,7 @@ impl Desk<'_> {
         server
     }
 
-    pub(super) fn show_store<T>(&mut self, id: &str, server: &Sample<T>)
-    where
-        Sample<T>: Backend + 'static,
-    {
+    pub(super) fn show_store(&mut self, id: &str, server: &(impl Backend + Clone + 'static)) {
         let connections = self.connections();
         let backend = Box::new(server.clone());
         self.act(|_, cx| {
