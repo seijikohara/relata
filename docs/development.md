@@ -46,6 +46,7 @@ The workflow [`servers.yml`](../.github/workflows/servers.yml) runs the tests on
    | `YOROZU_TEST_VALKEY` | The path of `valkey-server` with TLS | `stores::redis::` |
    | `YOROZU_TEST_NEO4J` | The folder of Neo4j with `bin/neo4j`. The server needs Java 21 or later. | `stores::neo4j::` |
    | `YOROZU_TEST_OPENSEARCH` | The folder of OpenSearch with `bin/opensearch` and its own Java in `jdk`. The plugin `opensearch-security` must be present. | `stores::search::` |
+   | `YOROZU_TEST_MOTO` | The path of `moto_server` from the Python package `moto[dynamodb,server]`. Moto imitates DynamoDB. | `stores::dynamodb::` |
 
 3. Run the tests of the server:
 
